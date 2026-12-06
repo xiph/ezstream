@@ -35,7 +35,8 @@ START_TEST(test_program_config_type)
 {
 	const char	*errstr = NULL;
 
-	ck_assert_int_eq(cfg_set_program_config_type(-2, &errstr), -1);
+	ck_assert_int_eq(cfg_set_program_config_type(
+	    (enum cfg_config_type)(CFG_TYPE_MAX + 1), &errstr), -1);
 	ck_assert_str_eq(errstr, "invalid");
 	ck_assert_int_eq(cfg_set_program_config_type(CFG_TYPE_XMLFILE, NULL),
 	    0);
