@@ -218,7 +218,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 {
 	FILE		*filep = NULL;
 	char		 extension[25];
-	char		*p = NULL;
+	unsigned char	*p;
 	const char	*dot;
 	char		*pCommandString = NULL;
 	mdata_t 	 md;
@@ -261,8 +261,8 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	dot = strrchr(filename, '.');
 	if (dot != NULL)
 		strlcpy(extension, dot, sizeof(extension));
-	for (p = extension; *p != '\0'; p++)
-		*p = (char)tolower((int)*p);
+	for (p = (unsigned char *)extension; *p != '\0'; p++)
+		*p = (unsigned char)tolower(*p);
 
 	if (strlen(extension) == 0) {
 		log_error("%s: cannot determine file type", filename);

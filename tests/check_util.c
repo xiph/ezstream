@@ -131,6 +131,10 @@ START_TEST(test_util_strrcmp)
 
 	ck_assert_int_eq(util_strrcmp("playlist.m3u", ".m3u"), 0);
 	ck_assert_int_eq(util_strrcasecmp("playlist.m3u", ".m3u"), 0);
+
+	ck_assert_int_eq(util_strrcasecmp("\xc3\x9c\xc3\xbc.M3U", ".m3u"), 0);
+	ck_assert_int_eq(util_strrcasecmp("playlist.\xc3\x9c", ".\xc3\x9c"), 0);
+	ck_assert_int_ne(util_strrcasecmp("playlist.\xc3\x9c", ".\xc3\xbc"), 0);
 }
 END_TEST
 

@@ -249,16 +249,16 @@ util_strrcmp(const char *s, const char *sub)
 int
 util_strrcasecmp(const char *s, const char *sub)
 {
-	char	*s_cpy = xstrdup(s);
-	char	*sub_cpy = xstrdup(sub);
-	char	*p;
-	int	 ret;
+	char		*s_cpy = xstrdup(s);
+	char		*sub_cpy = xstrdup(sub);
+	unsigned char	*p;
+	int		 ret;
 
-	for (p = s_cpy; *p != '\0'; p++)
-		*p = (char)tolower((int)*p);
+	for (p = (unsigned char *)s_cpy; *p != '\0'; p++)
+		*p = (unsigned char)tolower(*p);
 
-	for (p = sub_cpy; *p != '\0'; p++)
-		*p = (char)tolower((int)*p);
+	for (p = (unsigned char *)sub_cpy; *p != '\0'; p++)
+		*p = (unsigned char)tolower(*p);
 
 	ret = util_strrcmp(s_cpy, sub_cpy);
 
