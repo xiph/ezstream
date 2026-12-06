@@ -468,8 +468,6 @@ cfgfile_xml_parse(const char *config_file)
 	xmlNodePtr	cur = NULL;
 	int		error = 0;
 
-	xmlLineNumbersDefault(1);
-
 	if (0 > cfg_file_check(config_file))
 		goto error;
 

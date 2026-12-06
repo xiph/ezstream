@@ -99,7 +99,6 @@ parseConfig(const char *fileName)
 			 refresh_set;
 	unsigned int	 config_error;
 
-	xmlLineNumbersDefault(1);
 	if ((doc = xmlParseFile(fileName)) == NULL) {
 		log_error("%s: Parse error (not well-formed XML.)\n", fileName);
 		return (0);
