@@ -1,14 +1,66 @@
+#include <sys/types.h>
 #include <sys/file.h>
 
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 
 #include <check.h>
 
 #include "util.h"
+#include "util_private.h"
 #include "xalloc.h"
 
 Suite * util_suite(void);
+
+static int	_fail_ftruncate(int, off_t);
+static int	_fail_fprintf(FILE *, const char *, ...);
+static int	_fail_fflush(FILE *);
+static int	_fail_atexit(void (*)(void));
+static void	_check_pid_file_error(const char *, int);
+
+static int
+_fail_ftruncate(int fd, off_t length)
+{
+	(void)fd;
+	(void)length;
+	errno = EIO;
+	return (-1);
+}
+
+static int
+_fail_fprintf(FILE *fp, const char *fmt, ...)
+{
+	(void)fp;
+	(void)fmt;
+	errno = ENOSPC;
+	return (-1);
+}
+
+static int
+_fail_fflush(FILE *fp)
+{
+	(void)fp;
+	errno = EFBIG;
+	return (EOF);
+}
+
+static int
+_fail_atexit(void (*function)(void))
+{
+	(void)function;
+	errno = ENOMEM;
+	return (-1);
+}
+
+static void
+_check_pid_file_error(const char *path, int error)
+{
+	errno = 0;
+	ck_assert_int_ne(util_write_pid_file(path), 0);
+	ck_assert_int_eq(errno, error);
+	ck_assert_int_ne(access(path, F_OK), 0);
+}
 
 START_TEST(test_util_get_progname)
 {
@@ -28,14 +80,41 @@ START_TEST(test_util_write_pid_file)
 	ck_assert_ptr_ne(pidfile_2, NULL);
 	ck_assert_int_eq(flock(fileno(pidfile_2), LOCK_EX), 0);
 	ck_assert_int_ne(util_write_pid_file(BUILDDIR "/check_util-write_pid_file2.pid"), 0);
+	ck_assert_int_eq(access(BUILDDIR "/check_util-write_pid_file2.pid", F_OK), 0);
+	ck_assert_int_eq(fseek(pidfile_2, 0L, SEEK_END), 0);
+	ck_assert_int_eq(ftell(pidfile_2), 0);
 	ck_assert_int_eq(flock(fileno(pidfile_2), LOCK_UN), 0);
 	ck_assert_int_eq(fclose(pidfile_2), 0);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-write_pid_file2.pid"), 0);
 
 	unlink(BUILDDIR "/check_util-write_pid_file.pid");
 	ck_assert_int_eq(util_write_pid_file(BUILDDIR "/check_util-write_pid_file.pid"), 0);
 	ck_assert_int_eq(util_write_pid_file(BUILDDIR "/check_util-write_pid_file.pid"), 0);
 	ck_assert_int_eq(unlink(BUILDDIR "/check_util-write_pid_file.pid"), 0);
 	ck_assert_int_ne(access(BUILDDIR "/check_util-write_pid_file.pid", F_OK), 0);
+}
+END_TEST
+
+START_TEST(test_util_write_pid_file_errors)
+{
+	const char		*path = BUILDDIR "/check_util-write_pid_file3.pid";
+	const struct util_libc	 libc = util_libc;
+
+	util_libc.ftruncate = _fail_ftruncate;
+	_check_pid_file_error(path, EIO);
+	util_libc = libc;
+	util_libc.fprintf = _fail_fprintf;
+	_check_pid_file_error(path, ENOSPC);
+	util_libc = libc;
+	util_libc.fflush = _fail_fflush;
+	_check_pid_file_error(path, EFBIG);
+	util_libc = libc;
+	util_libc.atexit = _fail_atexit;
+	_check_pid_file_error(path, ENOMEM);
+	util_libc = libc;
+
+	ck_assert_int_eq(util_write_pid_file(path), 0);
+	ck_assert_int_eq(unlink(path), 0);
 }
 END_TEST
 
@@ -124,6 +203,7 @@ util_suite(void)
 
 	tc_util = tcase_create("Util");
 	tcase_add_test(tc_util, test_util_get_progname);
+	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_write_pid_file);
 	tcase_add_test(tc_util, test_util_strrcmp);
 	tcase_add_test(tc_util, test_util_utf8sanity);

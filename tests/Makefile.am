@@ -68,8 +68,14 @@ check_stream_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_stream_LDADD = $(check_stream_DEPENDENCIES) @CHECK_LIBS@
 
 check_util_SOURCES = check_util.c
-check_util_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_util_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_util_DEPENDENCIES = $(top_builddir)/src/libcommon_test.la
 check_util_LDADD = $(check_util_DEPENDENCIES) @CHECK_LIBS@
+
+$(top_builddir)/src/libcommon_test.la: FORCE
+	cd $(top_builddir)/src && $(MAKE) $(AM_MAKEFLAGS) libcommon_test.la
+
+FORCE:
 
 check_xalloc_SOURCES = check_xalloc.c
 check_xalloc_DEPENDENCIES = $(top_builddir)/src/libezstream.la

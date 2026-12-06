@@ -9,6 +9,7 @@ Changes in 1.1.0, released on YYYY-MM-DD:
    file location instead of the current working directory. From Dan Sanford
    on GitLab (#2283).
  * Fix regression that prevented normalizing strings
+ * Make unwritable pidfiles a fatal error
  * Various bug fixes
 
 

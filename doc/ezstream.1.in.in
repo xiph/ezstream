@@ -56,7 +56,7 @@ A file lock is maintained until the main
 process terminates.
 If the file cannot be written for any reason,
 .Nm
-will log this, but not consider it a fatal error.
+will exit with an error.
 .It Fl q
 Be more quiet.
 Suppress the output that external programs send to standard error.

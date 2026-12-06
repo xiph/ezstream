@@ -37,11 +37,22 @@
 
 #include "log.h"
 #include "util.h"
+#include "util_private.h"
 #include "xalloc.h"
 
 #ifndef BUFSIZ
 # define BUFSIZ 1024
 #endif
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct util_libc	 util_libc = {
+	ftruncate,
+	fprintf,
+	fflush,
+	atexit
+};
 
 static char		*pidfile_path;
 static FILE		*pidfile_file;
@@ -179,21 +190,31 @@ util_write_pid_file(const char *path)
 
 	if (NULL != pidfile_file)
 		fclose(pidfile_file);
-	if (NULL == (pidfile_file = fopen(pidfile_path, "w"))) {
+	if (NULL == (pidfile_file = fopen(pidfile_path, "a+"))) {
 		xfree(pidfile_path);
 		pidfile_path = NULL;
 		return (-1);
 	}
 
+	if (0 > flock(fileno(pidfile_file), LOCK_EX | LOCK_NB)) {
+		save_errno = errno;
+		(void)fclose(pidfile_file);
+		pidfile_file = NULL;
+		xfree(pidfile_path);
+		pidfile_path = NULL;
+		errno = save_errno;
+		return (-1);
+	}
+
 	pid = getpid();
-	if (0 >= fprintf(pidfile_file, "%ld\n", (long)pid) ||
-	    0 > fflush(pidfile_file) ||
-	    0 > flock(fileno(pidfile_file), LOCK_EX | LOCK_NB))
+	if (0 > util_libc.ftruncate(fileno(pidfile_file), 0) ||
+	    0 >= util_libc.fprintf(pidfile_file, "%ld\n", (long)pid) ||
+	    0 > util_libc.fflush(pidfile_file))
 		goto error;
 
 	if (0 == pidfile_numlocks) {
 		pidfile_pid = pid;
-		if (0 != atexit(_util_cleanup_pidfile))
+		if (0 != util_libc.atexit(_util_cleanup_pidfile))
 			goto error;
 		pidfile_numlocks++;
 	}

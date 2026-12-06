@@ -817,8 +817,11 @@ main(int argc, char *argv[])
 		return (ez_shutdown(1));
 	}
 
-	if (0 > util_write_pid_file(cfg_get_program_pid_file()))
-		log_syserr(WARNING, errno, cfg_get_program_pid_file());
+	if (0 > util_write_pid_file(cfg_get_program_pid_file())) {
+		log_syserr(ERROR, errno, cfg_get_program_pid_file());
+		stream_destroy(&main_stream);
+		return (ez_shutdown(1));
+	}
 
 	if (0 > stream_connect(main_stream)) {
 		log_error("initial server connection failed");

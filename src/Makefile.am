@@ -19,6 +19,7 @@ noinst_HEADERS	 = \
 	playlist.h \
 	stream.h \
 	util.h \
+	util_private.h \
 	xalloc.h
 
 libcommon_la_SOURCES = \
@@ -32,6 +33,13 @@ libcommon_la_SOURCES = \
 	log.c \
 	util.c \
 	xalloc.c
+
+check_LTLIBRARIES = libcommon_test.la
+libcommon_test_la_SOURCES = $(libcommon_la_SOURCES)
+libcommon_test_la_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+libcommon_test_la_DEPENDENCIES = $(top_builddir)/compat/libcompat.la
+libcommon_test_la_LIBADD = @EZ_LIBS@ \
+	$(libcommon_test_la_DEPENDENCIES)
 
 libezstream_la_SOURCES = \
 	cmdline.c \
