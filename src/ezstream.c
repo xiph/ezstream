@@ -833,7 +833,8 @@ main(int argc, char *argv[])
 		}
 		if (quit)
 			break;
-		if (cfg_intake_get_stream_once(cfg_intake))
+		if (cfg_intake_get_stream_once(cfg_intake) ||
+		    CFG_INTAKE_STDIN == cfg_intake_get_type(cfg_intake))
 			break;
 	} while (cont);
 

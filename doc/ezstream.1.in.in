@@ -490,6 +490,7 @@ Shuffle the playlist prior to streaming its content.
 Boolean setting of whether
 .Nm
 should exit after streaming its media input, or start over.
+Streaming from standard input always exits at the end of the input.
 .Pp
 .Bl -tag -width 0|NO|FALSE -compact
 .It Ar 0|No|False
