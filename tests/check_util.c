@@ -1,9 +1,11 @@
 #include <sys/types.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -19,7 +21,10 @@ static int	_fail_ftruncate(int, off_t);
 static int	_fail_fprintf(FILE *, const char *, ...);
 static int	_fail_fflush(FILE *);
 static int	_fail_atexit(void (*)(void));
+static int	_fail_stat(const char *, struct stat *);
+static int	_foreign_owner_stat(const char *, struct stat *);
 static void	_check_pid_file_error(const char *, int);
+static void	_write_program(const char *);
 
 static int
 _fail_ftruncate(int fd, off_t length)
@@ -53,6 +58,38 @@ _fail_atexit(void (*function)(void))
 	(void)function;
 	errno = ENOMEM;
 	return (-1);
+}
+
+static int
+_fail_stat(const char *path, struct stat *sb)
+{
+	(void)path;
+	(void)sb;
+	errno = EIO;
+	return (-1);
+}
+
+static int
+_foreign_owner_stat(const char *path, struct stat *sb)
+{
+	int	ret;
+
+	ret = stat(path, sb);
+	sb->st_uid = geteuid() + 1;
+	return (ret);
+}
+
+static void
+_write_program(const char *path)
+{
+	FILE	*fp;
+
+	(void)unlink(path);
+	fp = fopen(path, "w");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_ge(fputs("#!/bin/sh\nexit 0\n", fp), 0);
+	ck_assert_int_eq(fclose(fp), 0);
+	ck_assert_int_eq(chmod(path, 0755), 0);
 }
 
 static void
@@ -230,6 +267,105 @@ START_TEST(test_util_shellquote_program)
 }
 END_TEST
 
+START_TEST(test_util_trusted_program_resolves)
+{
+	char	*expected;
+	char	*resolved;
+
+	_write_program(BUILDDIR "/check_util-program.sh");
+	(void)unlink(BUILDDIR "/check_util-link.sh");
+	ck_assert_int_eq(symlink("check_util-program.sh",
+	    BUILDDIR "/check_util-link.sh"), 0);
+	expected = realpath(BUILDDIR "/check_util-program.sh", NULL);
+	ck_assert_ptr_ne(expected, NULL);
+
+	resolved = util_trusted_program(BUILDDIR "/check_util-program.sh");
+	ck_assert_str_eq(resolved, expected);
+	xfree(resolved);
+
+	resolved = util_trusted_program("check_util-program.sh");
+	ck_assert_str_eq(resolved, expected);
+	xfree(resolved);
+
+	resolved = util_trusted_program(BUILDDIR "/check_util-link.sh");
+	ck_assert_str_eq(resolved, expected);
+	xfree(resolved);
+
+	free(expected);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-link.sh"), 0);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
+}
+END_TEST
+
+START_TEST(test_util_trusted_program_rejects)
+{
+	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-nonexistent"),
+	    NULL);
+	ck_assert_ptr_eq(util_trusted_program(SRCDIR "/playlist.txt"), NULL);
+
+	_write_program(BUILDDIR "/check_util-program.sh");
+	ck_assert_int_eq(chmod(BUILDDIR "/check_util-program.sh", 0777), 0);
+	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
+	    NULL);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
+}
+END_TEST
+
+START_TEST(test_util_trusted_program_directories)
+{
+	char	*resolved;
+
+	(void)unlink(BUILDDIR "/check_util-shared/program.sh");
+	(void)rmdir(BUILDDIR "/check_util-shared");
+	ck_assert_int_eq(mkdir(BUILDDIR "/check_util-shared", 0700), 0);
+	_write_program(BUILDDIR "/check_util-shared/program.sh");
+	(void)unlink(BUILDDIR "/check_util-link.sh");
+	ck_assert_int_eq(symlink("check_util-shared/program.sh",
+	    BUILDDIR "/check_util-link.sh"), 0);
+
+	ck_assert_int_eq(chmod(BUILDDIR "/check_util-shared", 0777), 0);
+	ck_assert_ptr_eq(util_trusted_program(
+	    BUILDDIR "/check_util-shared/program.sh"), NULL);
+	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-link.sh"),
+	    NULL);
+
+	ck_assert_int_eq(chmod(BUILDDIR "/check_util-shared", 01777), 0);
+	resolved = util_trusted_program(BUILDDIR "/check_util-link.sh");
+	ck_assert_ptr_ne(resolved, NULL);
+	xfree(resolved);
+
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-link.sh"), 0);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-shared/program.sh"), 0);
+	ck_assert_int_eq(rmdir(BUILDDIR "/check_util-shared"), 0);
+}
+END_TEST
+
+START_TEST(test_util_trusted_program_owner)
+{
+	const struct util_libc	 libc = util_libc;
+
+	_write_program(BUILDDIR "/check_util-program.sh");
+	util_libc.stat = _foreign_owner_stat;
+	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
+	    NULL);
+	util_libc = libc;
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
+}
+END_TEST
+
+START_TEST(test_util_trusted_program_stat_error)
+{
+	const struct util_libc	 libc = util_libc;
+
+	_write_program(BUILDDIR "/check_util-program.sh");
+	util_libc.stat = _fail_stat;
+	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
+	    NULL);
+	util_libc = libc;
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
+}
+END_TEST
+
 Suite *
 util_suite(void)
 {
@@ -247,6 +383,11 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
 	tcase_add_test(tc_util, test_util_shellquote_program);
+	tcase_add_test(tc_util, test_util_trusted_program_resolves);
+	tcase_add_test(tc_util, test_util_trusted_program_rejects);
+	tcase_add_test(tc_util, test_util_trusted_program_directories);
+	tcase_add_test(tc_util, test_util_trusted_program_owner);
+	tcase_add_test(tc_util, test_util_trusted_program_stat_error);
 	suite_add_tcase(s, tc_util);
 
 	return (s);

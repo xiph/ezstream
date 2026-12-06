@@ -2,6 +2,7 @@
 
 #include <check.h>
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -14,6 +15,7 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static void	_check_program_at(const char *);
+static void	_write_program(const char *);
 
 START_TEST(test_playlist_file)
 {
@@ -135,6 +137,52 @@ START_TEST(test_playlist_program_relative)
 }
 END_TEST
 
+static void
+_write_program(const char *path)
+{
+	FILE	*fp;
+
+	(void)unlink(path);
+	fp = fopen(path, "w");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_ge(fputs("#!/bin/sh\necho track.ogg\n", fp), 0);
+	ck_assert_int_eq(fclose(fp), 0);
+	ck_assert_int_eq(chmod(path, 0755), 0);
+}
+
+START_TEST(test_playlist_program_world_writeable_dir)
+{
+	(void)unlink(BUILDDIR "/check_playlist-shared/play.sh");
+	(void)rmdir(BUILDDIR "/check_playlist-shared");
+	ck_assert_int_eq(mkdir(BUILDDIR "/check_playlist-shared", 0700), 0);
+	_write_program(BUILDDIR "/check_playlist-shared/play.sh");
+	ck_assert_int_eq(chmod(BUILDDIR "/check_playlist-shared", 0777), 0);
+
+	ck_assert_ptr_eq(playlist_program(
+	    BUILDDIR "/check_playlist-shared/play.sh"), NULL);
+
+	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-shared/play.sh"), 0);
+	ck_assert_int_eq(rmdir(BUILDDIR "/check_playlist-shared"), 0);
+}
+END_TEST
+
+START_TEST(test_playlist_program_recheck)
+{
+	playlist_t	p;
+
+	_write_program(BUILDDIR "/check_playlist-recheck.sh");
+	p = playlist_program(BUILDDIR "/check_playlist-recheck.sh");
+	ck_assert_ptr_ne(p, NULL);
+	ck_assert_str_eq(playlist_get_next(p), "track.ogg");
+
+	ck_assert_int_eq(chmod(BUILDDIR "/check_playlist-recheck.sh", 0777), 0);
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+
+	playlist_free(&p);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-recheck.sh"), 0);
+}
+END_TEST
+
 START_TEST(test_playlist_free)
 {
 	playlist_t	p;
@@ -162,6 +210,8 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program);
 	tcase_add_test(tc_playlist, test_playlist_program_space);
 	tcase_add_test(tc_playlist, test_playlist_program_relative);
+	tcase_add_test(tc_playlist, test_playlist_program_world_writeable_dir);
+	tcase_add_test(tc_playlist, test_playlist_program_recheck);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	suite_add_tcase(s, tc_playlist);
 

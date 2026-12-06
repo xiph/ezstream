@@ -16,6 +16,7 @@
 #define __UTIL_PRIVATE_H__
 
 #include <sys/types.h>
+#include <sys/stat.h>
 
 #include <stdio.h>
 
@@ -30,6 +31,7 @@ struct util_libc {
 		    ATTRIBUTE_FORMAT(printf, 2, 3);
 	int	(*fflush)(FILE *);
 	int	(*atexit)(void (*)(void));
+	int	(*stat)(const char *, struct stat *);
 };
 
 #ifdef EZ_TEST_HOOKS

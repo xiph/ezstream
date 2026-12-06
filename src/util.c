@@ -21,6 +21,7 @@
 
 #include <sys/types.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 
 #include <ctype.h>
 #include <errno.h>
@@ -28,6 +29,7 @@
 #include <limits.h>
 #include <locale.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -51,7 +53,8 @@ struct util_libc	 util_libc = {
 	ftruncate,
 	fprintf,
 	fflush,
-	atexit
+	atexit,
+	stat
 };
 
 static char		*pidfile_path;
@@ -61,6 +64,8 @@ static unsigned int	 pidfile_numlocks;
 
 static char *	_util_iconvert(const char *, const char *, const char *);
 static void	_util_cleanup_pidfile(void);
+static int	_util_others_can_modify(const struct stat *);
+static int	_util_check_trusted(const char *, struct stat *);
 
 static char *
 _util_iconvert(const char *in_str, const char *from, const char *to)
@@ -149,6 +154,34 @@ _util_cleanup_pidfile(void)
 		(void)unlink(pidfile_path);
 		(void)fclose(pidfile_file);
 	}
+}
+
+static int
+_util_others_can_modify(const struct stat *st)
+{
+	if (S_ISDIR(st->st_mode) && (st->st_mode & S_ISVTX))
+		return (0);
+
+	return ((st->st_mode & S_IWOTH) != 0);
+}
+
+static int
+_util_check_trusted(const char *path, struct stat *st)
+{
+	if (0 > util_libc.stat(path, st)) {
+		log_error("%s: %s", path, strerror(errno));
+		return (-1);
+	}
+	if (0 != st->st_uid && geteuid() != st->st_uid) {
+		log_error("%s: not owned by root or the current user", path);
+		return (-1);
+	}
+	if (_util_others_can_modify(st)) {
+		log_error("%s: world writeable", path);
+		return (-1);
+	}
+
+	return (0);
 }
 
 const char *
@@ -402,4 +435,37 @@ util_shellquote_program(const char *path)
 	xfree(program);
 
 	return (quoted);
+}
+
+char *
+util_trusted_program(const char *path)
+{
+	char		 resolved[PATH_MAX];
+	char		 dir[PATH_MAX];
+	char		*slash;
+	struct stat	 st;
+
+	if (NULL == realpath(path, resolved)) {
+		log_error("%s: %s", path, strerror(errno));
+		return (NULL);
+	}
+	if (0 > _util_check_trusted(resolved, &st))
+		return (NULL);
+	if (!(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) {
+		log_error("%s: not an executable program", resolved);
+		return (NULL);
+	}
+
+	(void)strlcpy(dir, resolved, sizeof(dir));
+	while (0 != strcmp(dir, "/")) {
+		slash = strrchr(dir, '/');
+		if (slash == dir)
+			slash[1] = '\0';
+		else
+			*slash = '\0';
+		if (0 > _util_check_trusted(dir, &st))
+			return (NULL);
+	}
+
+	return (xstrdup(resolved));
 }

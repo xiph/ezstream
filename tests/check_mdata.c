@@ -15,6 +15,7 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static void	_check_run_program_at(const char *);
+static void	_write_program(const char *);
 
 mdata_t md;
 
@@ -187,6 +188,35 @@ START_TEST(test_mdata_run_program_relative)
 }
 END_TEST
 
+static void
+_write_program(const char *path)
+{
+	FILE	*fp;
+
+	(void)unlink(path);
+	fp = fopen(path, "w");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_ge(fputs("#!/bin/sh\nexit 0\n", fp), 0);
+	ck_assert_int_eq(fclose(fp), 0);
+	ck_assert_int_eq(chmod(path, 0755), 0);
+}
+
+START_TEST(test_mdata_run_program_world_writeable_dir)
+{
+	(void)unlink(BUILDDIR "/check_mdata-shared/meta.sh");
+	(void)rmdir(BUILDDIR "/check_mdata-shared");
+	ck_assert_int_eq(mkdir(BUILDDIR "/check_mdata-shared", 0700), 0);
+	_write_program(BUILDDIR "/check_mdata-shared/meta.sh");
+	ck_assert_int_eq(chmod(BUILDDIR "/check_mdata-shared", 0777), 0);
+
+	ck_assert_int_ne(mdata_run_program(md,
+	    BUILDDIR "/check_mdata-shared/meta.sh"), 0);
+
+	ck_assert_int_eq(unlink(BUILDDIR "/check_mdata-shared/meta.sh"), 0);
+	ck_assert_int_eq(rmdir(BUILDDIR "/check_mdata-shared"), 0);
+}
+END_TEST
+
 START_TEST(test_mdata_strformat)
 {
 	char	buf[BUFSIZ];
@@ -244,6 +274,7 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_space);
 	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);
 	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
+	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
 	tcase_add_test(tc_mdata, test_mdata_strformat);
 	suite_add_tcase(s, tc_mdata);
 

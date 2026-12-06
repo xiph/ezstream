@@ -20,7 +20,6 @@
 
 #include "compat.h"
 
-#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <errno.h>
@@ -361,28 +360,20 @@ mdata_parse_file(struct mdata *md, const char *filename)
 int
 mdata_run_program(struct mdata *md, const char *program)
 {
-	struct stat	 st;
-	char		*artist, *album, *title, *songinfo;
+	char	*resolved;
+	char	*artist, *album, *title, *songinfo;
 
-	if (stat(program, &st) == -1) {
-		log_error("%s: %s", program, strerror(errno));
+	resolved = util_trusted_program(program);
+	if (NULL == resolved)
 		return (-1);
-	}
-	if (st.st_mode & S_IWOTH) {
-		log_error("%s: world writeable", program);
-		return (-1);
-	}
-	if (!(st.st_mode & (S_IEXEC | S_IXGRP | S_IXOTH))) {
-		log_error("%s: not an executable program", program);
-		return (-1);
-	}
 
 	artist = album = title = songinfo = NULL;
-	if (NULL == (artist   = _mdata_run(program, MDATA_ARTIST)) ||
-	    NULL == (album    = _mdata_run(program, MDATA_ALBUM)) ||
-	    NULL == (title    = _mdata_run(program, MDATA_TITLE)) ||
-	    NULL == (songinfo = _mdata_run(program, MDATA_SONGINFO)))
+	if (NULL == (artist   = _mdata_run(resolved, MDATA_ARTIST)) ||
+	    NULL == (album    = _mdata_run(resolved, MDATA_ALBUM)) ||
+	    NULL == (title    = _mdata_run(resolved, MDATA_TITLE)) ||
+	    NULL == (songinfo = _mdata_run(resolved, MDATA_SONGINFO)))
 		goto error;
+	xfree(resolved);
 
 	_mdata_clear(md);
 	md->filename = xstrdup(program);
@@ -416,6 +407,7 @@ mdata_run_program(struct mdata *md, const char *program)
 	return (0);
 
 error:
+	xfree(resolved);
 	xfree(artist);
 	xfree(album);
 	xfree(title);

@@ -18,7 +18,6 @@
 # include "config.h"
 #endif
 
-#include <sys/stat.h>
 #ifdef HAVE_SYS_TYPES_H
 # include <sys/types.h>
 #endif
@@ -41,11 +40,6 @@
 #include "playlist.h"
 #include "util.h"
 #include "xalloc.h"
-
-/* Usually defined in <sys/stat.h>. */
-#ifndef S_IEXEC
-# define S_IEXEC	S_IXUSR
-#endif /* !S_IEXEC */
 
 struct playlist {
 	char	 *filename;
@@ -133,9 +127,14 @@ _playlist_run_program(struct playlist *pl)
 {
 	FILE	*filep;
 	char	 buf[PATH_MAX + 1];
+	char	*program;
 	char	*command;
 
-	command = util_shellquote_program(pl->filename);
+	program = util_trusted_program(pl->filename);
+	if (NULL == program)
+		return (NULL);
+	command = util_shellquote_program(program);
+	xfree(program);
 	fflush(NULL);
 	errno = 0;
 	log_debug("running command: %s", command);
@@ -271,20 +270,12 @@ struct playlist *
 playlist_program(const char *filename)
 {
 	struct playlist *pl;
-	struct stat	 st;
+	char		*program;
 
-	if (stat(filename, &st) == -1) {
-		log_error("%s: %s", filename, strerror(errno));
+	program = util_trusted_program(filename);
+	if (NULL == program)
 		return (NULL);
-	}
-	if (st.st_mode & S_IWOTH) {
-		log_error("%s: world writeable", filename);
-		return (NULL);
-	}
-	if (!(st.st_mode & (S_IEXEC | S_IXGRP | S_IXOTH))) {
-		log_error("%s: not an executable program", filename);
-		return (NULL);
-	}
+	xfree(program);
 
 	pl = _playlist_create(filename);
 	pl->program = 1;

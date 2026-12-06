@@ -688,6 +688,12 @@ ways explained here.
 .It
 The program must be an executable file.
 .It
+The program and every directory on its path must be owned by root or by the
+user running
+.Nm ,
+and must not be writable by others
+.Pq except directories with the sticky bit set .
+.It
 The program must write one line to standard output and exit.
 .It
 The program must not require arbitrary command line options to function.
