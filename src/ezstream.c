@@ -721,8 +721,11 @@ streamPlaylist(stream_t stream)
 			if (cfg_intake_get_shuffle(cfg_intake))
 				playlist_shuffle(playlist);
 			else {
-				playlist_goto_entry(playlist, song_prev);
-				playlist_skip_next(playlist);
+				if (playlist_goto_entry(playlist, song_prev))
+					playlist_skip_next(playlist);
+				else
+					log_notice("%s: no longer in playlist; starting from the top",
+					    song_prev);
 			}
 			continue;
 		}
