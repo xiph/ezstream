@@ -26,6 +26,10 @@ if [ -d /usr/local/share/aclocal ]; then
 	EXTRA="${EXTRA} -I /usr/local/share/aclocal"
 fi
 
+if [ -d /usr/local/share/gettext/m4 ]; then
+	EXTRA="${EXTRA} -I /usr/local/share/gettext/m4"
+fi
+
 aclocal ${EXTRA} || exit 1
 autoconf || exit 1
 autoheader || exit 1
