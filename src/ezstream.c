@@ -645,6 +645,7 @@ int
 streamPlaylist(stream_t stream)
 {
 	int		 ret;
+	int		 have_entry = 0;
 	const char	*song_next;
 	char		 song_prev[PATH_MAX];
 	char		*song_path;
@@ -683,6 +684,7 @@ streamPlaylist(stream_t stream)
 		playlist_shuffle(playlist);
 
 	while ((song_next = playlist_get_next(playlist)) != NULL) {
+		have_entry = 1;
 		strlcpy(song_prev, song_next, sizeof(song_prev));
 
 		if ('/' == song_next[0] ||
@@ -718,6 +720,12 @@ streamPlaylist(stream_t stream)
 			}
 			continue;
 		}
+	}
+
+	if (!have_entry) {
+		log_error("%s: nothing to stream; giving up",
+		    cfg_intake_get_filename(cfg_intake));
+		return (0);
 	}
 
 	return (1);
