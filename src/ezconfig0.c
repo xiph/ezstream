@@ -647,7 +647,7 @@ unsigned int
 checkDecoderLine(const char *str, const char *file, long line)
 {
 	unsigned int	  errors;
-	char		 *p;
+	const char	 *p;
 	int		  have_track = 0;
 
 	errors = 0;
@@ -703,7 +703,7 @@ unsigned int
 checkEncoderLine(const char *str, const char *file, long line)
 {
 	unsigned int	   errors;
-	char		  *p;
+	const char	  *p;
 
 	errors = 0;
 	if ((p = strstr(str, TRACK_PLACEHOLDER)) != NULL) {
@@ -748,7 +748,7 @@ unsigned int
 checkFormatLine(const char *str, const char *file, long line)
 {
 	unsigned int	   errors;
-	char		  *p;
+	const char	  *p;
 
 	errors = 0;
 	if ((p = strstr(str, METADATA_PLACEHOLDER)) != NULL) {

@@ -219,6 +219,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	FILE		*filep = NULL;
 	char		 extension[25];
 	char		*p = NULL;
+	const char	*dot;
 	char		*pCommandString = NULL;
 	mdata_t 	 md;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
@@ -255,9 +256,9 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		*isStdin = 0;
 
 	extension[0] = '\0';
-	p = strrchr(filename, '.');
-	if (p != NULL)
-		strlcpy(extension, p, sizeof(extension));
+	dot = strrchr(filename, '.');
+	if (dot != NULL)
+		strlcpy(extension, dot, sizeof(extension));
 	for (p = extension; *p != '\0'; p++)
 		*p = (char)tolower((int)*p);
 

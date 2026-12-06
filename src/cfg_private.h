@@ -148,7 +148,7 @@ struct cfg {
 } while (0)
 
 #define CHECKPH_DUPLICATE(s, p)	do {				\
-	char	*c;							\
+	const char	*c;						\
 	if (NULL != (c = strstr((s), (p)))) {				\
 		c += strlen((p));					\
 		if (NULL != strstr(c, (p))) {				\
