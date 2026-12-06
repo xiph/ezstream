@@ -233,6 +233,8 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	    strcasecmp(filename, "stdin") == 0) {
 		if (cfg_get_metadata_program()) {
 			md = mdata_create();
+			mdata_set_normalize_strings(md,
+			    cfg_get_metadata_normalize_strings());
 
 			if (0 > mdata_run_program(md, cfg_get_metadata_program()) ||
 			    0 > stream_set_metadata(stream, md, NULL)) {
@@ -268,6 +270,8 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	}
 
 	md = mdata_create();
+	mdata_set_normalize_strings(md,
+	    cfg_get_metadata_normalize_strings());
 	if (cfg_get_metadata_program()) {
 		if (0 > mdata_run_program(md, cfg_get_metadata_program()))
 			mdata_destroy(&md);
@@ -610,6 +614,8 @@ streamFile(stream_t stream, const char *fileName)
 					log_info("running metadata program: %s",
 					    cfg_get_metadata_program());
 					md = mdata_create();
+					mdata_set_normalize_strings(md,
+					    cfg_get_metadata_normalize_strings());
 					if (0 > mdata_run_program(md, cfg_get_metadata_program()) ||
 					    0 > stream_set_metadata(stream, md, &mdataStr)) {
 						mdata_destroy(&md);

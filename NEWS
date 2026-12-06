@@ -8,6 +8,8 @@ Changes in 1.1.0, released on YYYY-MM-DD:
  * Add <rel_to_list /> setting to look for files relative to the playlist
    file location instead of the current working directory. From Dan Sanford
    on GitLab (#2283).
+ * Fix regression that prevented normalizing strings
+ * Various bug fixes
 
 
 
