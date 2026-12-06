@@ -851,5 +851,5 @@ main(int argc, char *argv[])
 
 	playlist_free(&playlist);
 
-	return (ez_shutdown(0));
+	return (ez_shutdown(quit || cont ? 0 : 1));
 }
