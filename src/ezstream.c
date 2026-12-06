@@ -694,11 +694,7 @@ streamPlaylist(stream_t stream)
 			    playlist_get_location(playlist), song_next);
 
 		song_path = realpath(tmp_path, NULL);
-		if (NULL == song_path) {
-			log_warning("%s: %s", song_next, strerror(errno));
-			return (0);
-		}
-		ret = streamFile(stream, song_path);
+		ret = streamFile(stream, song_path ? song_path : tmp_path);
 		free(song_path);
 
 		if (!ret)
