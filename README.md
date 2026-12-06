@@ -135,7 +135,3 @@ These are also used in the example configuration files:
 
  - Xiph.org Gitlab: https://gitlab.xiph.org/xiph/ezstream/
  - GitHub mirror: https://github.com/xiph/ezstream/
- - Travis CI: https://travis-ci.org/xiph/ezstream/
- - CircleCI: https://circleci.com/gh/xiph/ezstream/
- - Codecov: https://codecov.io/gh/xiph/ezstream/
- - Coverity: https://scan.coverity.com/projects/xiph-ezstream/
