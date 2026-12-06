@@ -345,7 +345,7 @@ util_shellquote(const char *in, size_t outlen_max)
 	size_t		 out_len;
 	const char	*in_p;
 
-	if (!outlen_max || outlen_max > SHELLQUOTE_OUTLEN_MAX)
+	if (!outlen_max)
 		outlen_max = SHELLQUOTE_OUTLEN_MAX;
 	out_len = outlen_max;
 
@@ -380,4 +380,26 @@ util_shellquote(const char *in, size_t outlen_max)
 	*out_p++ = '\'';
 
 	return (out);
+}
+
+char *
+util_shellquote_program(const char *path)
+{
+	const char	*prefix;
+	size_t		 len;
+	char		*program;
+	char		*quoted;
+
+	if (NULL == strchr(path, '/'))
+		prefix = "./";
+	else
+		prefix = "";
+
+	len = strlen(prefix) + strlen(path);
+	program = xmalloc(len + 1);
+	(void)snprintf(program, len + 1, "%s%s", prefix, path);
+	quoted = util_shellquote(program, 4 * len + 2);
+	xfree(program);
+
+	return (quoted);
 }

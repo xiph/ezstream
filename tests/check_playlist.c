@@ -1,4 +1,9 @@
+#include <sys/stat.h>
+
 #include <check.h>
+
+#include <stdlib.h>
+#include <unistd.h>
 
 #include "cfg.h"
 #include "log.h"
@@ -7,6 +12,8 @@
 Suite * playlist_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
+
+static void	_check_program_at(const char *);
 
 START_TEST(test_playlist_file)
 {
@@ -93,6 +100,41 @@ START_TEST(test_playlist_program)
 }
 END_TEST
 
+static void
+_check_program_at(const char *path)
+{
+	char		*target;
+	playlist_t	 p;
+
+	(void)unlink(path);
+	target = realpath(EXAMPLESDIR "/play.sh", NULL);
+	ck_assert_ptr_ne(target, NULL);
+	ck_assert_int_eq(symlink(target, path), 0);
+	free(target);
+
+	p = playlist_program(path);
+	ck_assert_ptr_ne(p, NULL);
+	ck_assert_str_eq(playlist_get_next(p), "Great_Artist_-_Great_Song.ogg");
+	playlist_free(&p);
+	ck_assert_int_eq(unlink(path), 0);
+}
+
+START_TEST(test_playlist_program_space)
+{
+	(void)unlink(BUILDDIR "/check_playlist-space dir/play.sh");
+	(void)rmdir(BUILDDIR "/check_playlist-space dir");
+	ck_assert_int_eq(mkdir(BUILDDIR "/check_playlist-space dir", 0755), 0);
+	_check_program_at(BUILDDIR "/check_playlist-space dir/play.sh");
+	ck_assert_int_eq(rmdir(BUILDDIR "/check_playlist-space dir"), 0);
+}
+END_TEST
+
+START_TEST(test_playlist_program_relative)
+{
+	_check_program_at("check_playlist-play.sh");
+}
+END_TEST
+
 START_TEST(test_playlist_free)
 {
 	playlist_t	p;
@@ -118,6 +160,8 @@ playlist_suite(void)
 	tcase_add_checked_fixture(tc_playlist, setup_checked, teardown_checked);
 	tcase_add_test(tc_playlist, test_playlist_file);
 	tcase_add_test(tc_playlist, test_playlist_program);
+	tcase_add_test(tc_playlist, test_playlist_program_space);
+	tcase_add_test(tc_playlist, test_playlist_program_relative);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	suite_add_tcase(s, tc_playlist);
 

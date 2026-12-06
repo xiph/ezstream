@@ -39,6 +39,7 @@
 
 #include "log.h"
 #include "playlist.h"
+#include "util.h"
 #include "xalloc.h"
 
 /* Usually defined in <sys/stat.h>. */
@@ -132,19 +133,23 @@ _playlist_run_program(struct playlist *pl)
 {
 	FILE	*filep;
 	char	 buf[PATH_MAX + 1];
+	char	*command;
 
+	command = util_shellquote_program(pl->filename);
 	fflush(NULL);
 	errno = 0;
-	log_debug("running command: %s", pl->filename);
-	if ((filep = popen(pl->filename, "r")) == NULL) {
+	log_debug("running command: %s", command);
+	if ((filep = popen(command, "r")) == NULL) {
 		/* popen() does not set errno reliably ... */
 		if (errno)
 			log_error("execution error: %s: %s", pl->filename,
 			    strerror(errno));
 		else
 			log_error("execution error: %s", pl->filename);
+		xfree(command);
 		return (NULL);
 	}
+	xfree(command);
 
 	if (NULL == fgets(buf, (int)sizeof(buf), filep)) {
 		if (ferror(filep))

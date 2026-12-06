@@ -1,6 +1,10 @@
+#include <sys/stat.h>
+
 #include <check.h>
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include "cfg.h"
 #include "log.h"
@@ -9,6 +13,8 @@
 Suite * mdata_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
+
+static void	_check_run_program_at(const char *);
 
 mdata_t md;
 
@@ -141,6 +147,46 @@ START_TEST(test_mdata_run_program)
 }
 END_TEST
 
+static void
+_check_run_program_at(const char *path)
+{
+	char	*target;
+
+	(void)unlink(path);
+	target = realpath(SRCDIR "/test-meta01.sh", NULL);
+	ck_assert_ptr_ne(target, NULL);
+	ck_assert_int_eq(symlink(target, path), 0);
+	free(target);
+
+	ck_assert_int_eq(mdata_run_program(md, path), 0);
+	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
+	ck_assert_int_eq(unlink(path), 0);
+}
+
+START_TEST(test_mdata_run_program_space)
+{
+	(void)unlink(BUILDDIR "/check_mdata-space dir/meta.sh");
+	(void)rmdir(BUILDDIR "/check_mdata-space dir");
+	ck_assert_int_eq(mkdir(BUILDDIR "/check_mdata-space dir", 0755), 0);
+	_check_run_program_at(BUILDDIR "/check_mdata-space dir/meta.sh");
+	ck_assert_int_eq(rmdir(BUILDDIR "/check_mdata-space dir"), 0);
+}
+END_TEST
+
+START_TEST(test_mdata_run_program_metachar)
+{
+	(void)unlink(BUILDDIR "/check_mdata-injected");
+	_check_run_program_at(BUILDDIR "/check_mdata-meta;touch check_mdata-injected");
+	ck_assert_int_ne(access(BUILDDIR "/check_mdata-injected", F_OK), 0);
+}
+END_TEST
+
+START_TEST(test_mdata_run_program_relative)
+{
+	_check_run_program_at("check_mdata-meta.sh");
+}
+END_TEST
+
 START_TEST(test_mdata_strformat)
 {
 	char	buf[BUFSIZ];
@@ -195,6 +241,9 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_md);
 	tcase_add_test(tc_mdata, test_mdata_parse_file);
 	tcase_add_test(tc_mdata, test_mdata_run_program);
+	tcase_add_test(tc_mdata, test_mdata_run_program_space);
+	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);
+	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
 	tcase_add_test(tc_mdata, test_mdata_strformat);
 	suite_add_tcase(s, tc_mdata);
 

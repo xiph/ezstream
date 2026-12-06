@@ -2,7 +2,9 @@
 #include <sys/file.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <check.h>
@@ -197,6 +199,37 @@ START_TEST(test_util_shellquote)
 }
 END_TEST
 
+START_TEST(test_util_shellquote_program)
+{
+	char	 path[PATH_MAX];
+	char	*str;
+
+	str = util_shellquote_program("/usr/local/bin/meta.sh");
+	ck_assert_str_eq(str, "'/usr/local/bin/meta.sh'");
+	xfree(str);
+
+	str = util_shellquote_program("scripts/meta.sh");
+	ck_assert_str_eq(str, "'scripts/meta.sh'");
+	xfree(str);
+
+	str = util_shellquote_program("meta.sh");
+	ck_assert_str_eq(str, "'./meta.sh'");
+	xfree(str);
+
+	str = util_shellquote_program("/a dir/x;y'z $(id)");
+	ck_assert_str_eq(str, "'/a dir/x;y'\\''z $(id)'");
+	xfree(str);
+
+	memset(path, '\'', sizeof(path) - 1);
+	path[0] = '/';
+	path[sizeof(path) - 1] = '\0';
+	str = util_shellquote_program(path);
+	ck_assert_uint_eq(strlen(str), 2 + 1 + 4 * (sizeof(path) - 2));
+	ck_assert_int_eq(str[strlen(str) - 1], '\'');
+	xfree(str);
+}
+END_TEST
+
 Suite *
 util_suite(void)
 {
@@ -213,6 +246,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_utf8sanity);
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
+	tcase_add_test(tc_util, test_util_shellquote_program);
 	suite_add_tcase(s, tc_util);
 
 	return (s);

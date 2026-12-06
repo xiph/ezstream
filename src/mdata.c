@@ -200,35 +200,45 @@ _mdata_normalize_strings(struct mdata *md)
 static char *
 _mdata_run(const char *program, enum mdata_request md_req)
 {
-	char	 cmd[PATH_MAX + sizeof(" artist")];
-	char	 buf[BUFSIZ];
-	FILE	*fp;
-	int	 ret;
+	const char	*arg;
+	char		*quoted, *cmd;
+	size_t		 cmd_size;
+	char		 buf[BUFSIZ];
+	FILE		*fp;
+	int		 ret;
 
 	switch (md_req) {
 	case MDATA_ARTIST:
-		snprintf(cmd, sizeof(cmd), "%s artist", program);
+		arg = " artist";
 		break;
 	case MDATA_ALBUM:
-		snprintf(cmd, sizeof(cmd), "%s album", program);
+		arg = " album";
 		break;
 	case MDATA_TITLE:
-		snprintf(cmd, sizeof(cmd), "%s title", program);
+		arg = " title";
 		break;
 	case MDATA_SONGINFO:
 	default:
-		snprintf(cmd, sizeof(cmd), "%s", program);
+		arg = "";
 		break;
 	}
+
+	quoted = util_shellquote_program(program);
+	cmd_size = strlen(quoted) + strlen(arg) + 1;
+	cmd = xmalloc(cmd_size);
+	(void)snprintf(cmd, cmd_size, "%s%s", quoted, arg);
+	xfree(quoted);
 
 	fflush(NULL);
 	log_debug("running metadata command: %s", cmd);
 	errno = ENOMEM;
 	if ((fp = popen(cmd, "r")) == NULL) {
-		log_error("%s: execution error: %s", cmd,
+		log_error("%s%s: execution error: %s", program, arg,
 		    strerror(errno));
+		xfree(cmd);
 		return (NULL);
 	}
+	xfree(cmd);
 
 	memset(buf, 0, sizeof(buf));
 	if (NULL == fgets(buf, (int)sizeof(buf), fp) &&
@@ -253,7 +263,7 @@ _mdata_run(const char *program, enum mdata_request md_req)
 	}
 
 	if (strlen(buf) == sizeof(buf) - 1)
-		log_warning("metadata output truncated: %s", cmd);
+		log_warning("metadata output truncated: %s%s", program, arg);
 
 	buf[strcspn(buf, "\n")] = '\0';
 	buf[strcspn(buf, "\r")] = '\0';
