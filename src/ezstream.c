@@ -454,8 +454,7 @@ sendStream(stream_t stream, FILE *filepstream, const char *fileName,
 			break;
 		if (rereadPlaylist_notify) {
 			rereadPlaylist_notify = 0;
-			if (CFG_INTAKE_PLAYLIST == cfg_intake_get_type(cfg_intake))
-				log_notice("HUP signal received: playlist re-read scheduled");
+			log_info("HUP signal received: playlist re-read scheduled");
 		}
 		if (skipTrack) {
 			skipTrack = 0;
