@@ -162,7 +162,7 @@ _build_reencode_cmd(const char *extension, const char *filename,
 		if (!cfg_get_metadata_program() &&
 		    strstr(cfg_decoder_get_program(decoder),
 			PLACEHOLDER_TITLE) != NULL) {
-			custom_songinfo = xstrdup("");
+			custom_songinfo = util_shellquote("");
 		} else {
 			custom_songinfo = xstrdup(songinfo);
 		}
@@ -185,7 +185,7 @@ _build_reencode_cmd(const char *extension, const char *filename,
 	    strstr(cfg_encoder_get_program(encoder),
 		PLACEHOLDER_TITLE) != NULL) {
 		xfree(custom_songinfo);
-		dicts[4].to = custom_songinfo = xstrdup("");
+		dicts[4].to = custom_songinfo = util_shellquote("");
 	}
 
 	dec_str = util_expand_words(cfg_decoder_get_program(decoder), dicts);
