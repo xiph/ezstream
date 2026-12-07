@@ -863,7 +863,10 @@ main(int argc, char *argv[])
 		if (quit)
 			break;
 		if (cfg_intake_get_stream_once(cfg_intake) ||
-		    CFG_INTAKE_STDIN == cfg_intake_get_type(cfg_intake))
+		    CFG_INTAKE_STDIN == cfg_intake_get_type(cfg_intake) ||
+		    (!playlistMode &&
+			0 == strcasecmp(cfg_intake_get_filename(cfg_intake),
+			    "stdin")))
 			break;
 	} while (cont);
 
