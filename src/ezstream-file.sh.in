@@ -4,7 +4,7 @@
 # Convenience/wrapper script that uses ezstream to stream one or more files
 # given on the command line.
 
-# Copyright (c) 2009, 2015 Moritz Grimm <mgrimm@mrsserver.net>
+# Copyright (c) 2009, 2015, 2026 Moritz Grimm <mgrimm@mrsserver.net>
 #
 # Permission to use, copy, modify, and distribute this software for any
 # purpose with or without fee is hereby granted, provided that the above
@@ -18,13 +18,13 @@
 # ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 # OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-_myname="$(basename $0)"
+_myname="$(basename "$0")"
 _filename_placeholder="%FILENAME%"
 
 _opt_string="hp:qrT:Vv"
 print_usage()
 {
-	echo "usage: ${_myname} [-hqrVv] [-T cfg_template] [file ...]" >&2
+	echo "usage: ${_myname} [-hqrVv] [-p pidfile] [-T cfg_template] [file ...]" >&2
 }
 
 print_usage_help()
@@ -47,52 +47,46 @@ See the ezstream-file.sh(1) manual for detailed information.
 __EOT
 }
 
-_pidfile=""
 _pidfile_arg=""
 _quiet=""
 _rtstatus=""
 _verbose=""
 _cfg_template="${EZSTREAM_TEMPLATE}"
 
-_args=`getopt ${_opt_string} $*`
-if [ $? -ne 0 ]; then
-	print_usage
-	exit 2
-fi
-set -- ${_args}
-while [ $# -ge 0 ]
+while getopts "${_opt_string}" _opt
 do
-	case "$1" in
-	-h)
+	case "${_opt}" in
+	h)
 		print_usage
 		print_usage_help
 		exit 0
 		;;
-	-p)
-		_pidfile="-p"
-		_pidfile_arg="$2"
-		shift; shift ;;
-	-q)
-		_quiet="-q"; shift ;;
-	-r)
-		_rtstatus="-r"; shift ;;
-	-T)
-		_cfg_template="$2"; shift; shift ;;
-	-V)
+	p)
+		_pidfile_arg="${OPTARG}" ;;
+	q)
+		_quiet="-q" ;;
+	r)
+		_rtstatus="-r" ;;
+	T)
+		_cfg_template="${OPTARG}" ;;
+	V)
 		echo "${_myname} @PACKAGE_VERSION@"
 		exit 0
 		;;
-	-v)
+	v)
 		if [ -z "${_verbose}" ]; then
 			_verbose="-v"
 		else
 			_verbose="${_verbose}v"
 		fi
-		shift ;;
-	--)
-		shift; break ;;
+		;;
+	*)
+		print_usage
+		exit 2
+		;;
 	esac
 done
+shift $((OPTIND - 1))
 
 if [ -z "${_cfg_template}" ]; then
 	echo "${_myname}: No configuration template supplied." >&2
@@ -103,7 +97,7 @@ if [ ! -e "${_cfg_template}" ]; then
 	echo "${_myname}: Configuration template ${_cfg_template} does not exist." >&2
 	exit 2
 fi
-if [ -z "$(grep ${_filename_placeholder} ${_cfg_template})" ]; then
+if [ -z "$(grep "${_filename_placeholder}" "${_cfg_template}")" ]; then
 	echo "${_myname}: ${_cfg_template} lacks the ${_filename_placeholder} placeholder." >&2
 	exit 2
 fi
@@ -119,16 +113,19 @@ if [ $? -ne 0 ]; then
 	echo "${_myname}: Unable to create temporary directory." >&2
 	exit 1
 fi
-trap 'rm -rf ${_temp_dir}' 0
-trap 'rm -rf ${_temp_dir}; exit 1' 2 15
+trap 'rm -rf "${_temp_dir}"' 0
+trap 'rm -rf "${_temp_dir}"; exit 1' 2 15
 
 _cfg="${_temp_dir}/config.xml"
 _playlist="${_temp_dir}/playlist.txt"
+_playlist_xml="$(printf '%s\n' "${_playlist}" | sed -e 's/&/\&amp;/g' \
+	-e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+_playlist_sed="$(printf '%s\n' "${_playlist_xml}" | sed -e 's/[\\&,]/\\&/g')"
 
 touch "${_cfg}" || exit 1
 chmod 0600 "${_cfg}" || exit 1
 
-sed -e "s,${_filename_placeholder},${_playlist},g" \
+sed -e "s,${_filename_placeholder},${_playlist_sed},g" \
 	< "${_cfg_template}" \
 	> "${_cfg}"
 if [ $? -ne 0 ]; then
@@ -136,19 +133,23 @@ if [ $? -ne 0 ]; then
 	exit 1
 fi
 
-if [ -n "$1" ]; then
-	for _file in $*
+if [ $# -gt 0 ]; then
+	for _file in "$@"
 	do
-		echo "${_file}" >> "${_playlist}"
+		printf '%s\n' "${_file}" >> "${_playlist}"
 	done
 else
-	while read _file
+	while IFS= read -r _file
 	do
-		echo "${_file}" >> "${_playlist}"
+		printf '%s\n' "${_file}" >> "${_playlist}"
 	done
 fi
 
-${EZSTREAM} ${_quiet} ${_rtstatus} ${_verbose} ${_pidfile} ${_pidfile_arg} \
-    -c "${_cfg}"
+if [ -n "${_pidfile_arg}" ]; then
+	"${EZSTREAM}" ${_quiet} ${_rtstatus} ${_verbose} \
+	    -p "${_pidfile_arg}" -c "${_cfg}"
+else
+	"${EZSTREAM}" ${_quiet} ${_rtstatus} ${_verbose} -c "${_cfg}"
+fi
 
 exit $?
