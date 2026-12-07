@@ -3,7 +3,7 @@ dnl # va_copy will at least be defined to something working.
 dnl # This requires stdarg.h, which is assumed to exist.
 
 
-dnl # Copyright (c) 2008 Moritz Grimm <mgrimm@mrsserver.net>
+dnl # Copyright (C) 2008 - 2015 Moritz Grimm <mgrimm@mrsserver.net>
 dnl #
 dnl # Permission to use, copy, modify, and distribute this software for any
 dnl # purpose with or without fee is hereby granted, provided that the above

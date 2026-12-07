@@ -5,7 +5,7 @@ dnl # by Karl Heyes of the Icecast project, in action. The end result turned
 dnl # out to be quite similar ...
 
 
-dnl # Copyright (c) 2008, 2009 Moritz Grimm <mgrimm@mrsserver.net>
+dnl # Copyright (C) 2008 - 2015 Moritz Grimm <mgrimm@mrsserver.net>
 dnl #
 dnl # Permission to use, copy, modify, and distribute this software for any
 dnl # purpose with or without fee is hereby granted, provided that the above

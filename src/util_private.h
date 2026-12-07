@@ -1,6 +1,6 @@
 /*
  *  ezstream - source client for Icecast with external en-/decoder support
- *  Copyright (C) 2026                    Moritz Grimm <mgrimm@mrsserver.net>
+ *  Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 2 as

@@ -4,7 +4,7 @@ dnl # LIBXML2_CFLAGS, LIBXML2_CPPFLAGS, LIBXML2_LDFLAGS and LIBXML2_LIBS
 dnl # variables accordingly.
 
 
-dnl # Copyright (c) 2008, 2009 Moritz Grimm <mgrimm@mrsserver.net>
+dnl # Copyright (C) 2008 - 2015 Moritz Grimm <mgrimm@mrsserver.net>
 dnl #
 dnl # Permission to use, copy, modify, and distribute this software for any
 dnl # purpose with or without fee is hereby granted, provided that the above

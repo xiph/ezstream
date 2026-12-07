@@ -2,7 +2,7 @@ dnl # Check whether libc defines __progname. Defines HAVE___PROGNAME, if
 dnl # applicable. This check is heavily inspired by the one in OpenNTPd
 dnl # (portable.)
 
-dnl # Copyright (c) 2008 Moritz Grimm <mgrimm@mrsserver.net>
+dnl # Copyright (C) 2008 - 2015 Moritz Grimm <mgrimm@mrsserver.net>
 dnl #
 dnl # Permission to use, copy, modify, and distribute this software for any
 dnl # purpose with or without fee is hereby granted, provided that the above

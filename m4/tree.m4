@@ -1,7 +1,7 @@
 dnl # Check for sys/tree.h and if it is recent enough by looking at a certain
 dnl # macro. Defines HAVE_SYS_TREE_H if all conditions are met.
 
-dnl # Copyright (c) 2008 Moritz Grimm <mgrimm@mrsserver.net>
+dnl # Copyright (C) 2008 - 2015 Moritz Grimm <mgrimm@mrsserver.net>
 dnl #
 dnl # Permission to use, copy, modify, and distribute this software for any
 dnl # purpose with or without fee is hereby granted, provided that the above
