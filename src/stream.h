@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2017 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -33,6 +33,7 @@ void	stream_destroy(stream_t *);
 int	stream_configure(stream_t);
 
 int	stream_set_metadata(stream_t, mdata_t, char **);
+void	stream_forget_metadata(stream_t);
 
 const char *
 	stream_get_name(stream_t);

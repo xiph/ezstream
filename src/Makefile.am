@@ -18,6 +18,7 @@ noinst_HEADERS	 = \
 	mdata.h \
 	playlist.h \
 	stream.h \
+	stream_private.h \
 	util.h \
 	util_private.h \
 	xalloc.h
@@ -53,6 +54,7 @@ libezstream_la_LIBADD = @EZ_LIBS@ \
 	$(libezstream_la_DEPENDENCIES)
 
 libezstream_test_la_SOURCES = $(libezstream_la_SOURCES)
+libezstream_test_la_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 libezstream_test_la_DEPENDENCIES = \
 	$(builddir)/libcommon_test.la \
 	$(top_builddir)/compat/libcompat.la

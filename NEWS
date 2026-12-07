@@ -8,6 +8,8 @@ Changes in 1.1.0, released on YYYY-MM-DD:
  * Add <rel_to_list /> setting to look for files relative to the playlist
    file location instead of the current working directory. From Dan Sanford
    on GitLab (#2283).
+ * Skip metadata updates that do not change anything. Via Joe Sliwka on
+   GitLab (#2289).
  * Fix regression that prevented normalizing strings
  * Make unwritable pidfiles a fatal error
  * Various bug fixes and security improvements

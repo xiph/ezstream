@@ -67,8 +67,9 @@ check_playlist_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_playlist_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_playlist_LDADD = $(check_playlist_DEPENDENCIES) @CHECK_LIBS@
 
-check_stream_SOURCES = check_stream.c
-check_stream_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_stream_SOURCES = check_stream.c hooks.c hooks.h
+check_stream_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_stream_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_stream_LDADD = $(check_stream_DEPENDENCIES) @CHECK_LIBS@
 
 check_util_SOURCES = check_util.c hooks.c hooks.h
@@ -135,6 +136,7 @@ EXTRA_DIST	 = \
 	test-meta02-error.sh \
 	test-meta03-huge.sh \
 	test-meta04-kill.sh \
-	test-meta05-empty.sh
+	test-meta05-empty.sh \
+	test-meta06-other-title.sh
 
 CLEANFILES	 = *~ *.core core *.gcno *.gcda

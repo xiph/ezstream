@@ -557,6 +557,7 @@ streamFile(stream_t stream, const char *fileName)
 	cfg_intake_t	 cfg_intake = stream_get_cfg_intake(stream);
 	int		 isStdin = cfg_intake_get_type(cfg_intake) == CFG_INTAKE_STDIN;
 
+	stream_forget_metadata(stream);
 	if ((filepstream = openResource(stream, fileName, &popenFlag, &md, &isStdin, &songLen))
 	    == NULL) {
 		mdata_destroy(&md);
@@ -628,7 +629,7 @@ streamFile(stream_t stream, const char *fileName)
 					if (0 > mdata_run_program(md, cfg_get_metadata_program()) ||
 					    0 > stream_set_metadata(stream, md, &mdataStr)) {
 						log_warning("metadata update failed; keeping the current metadata");
-					} else {
+					} else if (mdataStr != NULL) {
 						log_info("new metadata: %s", mdataStr);
 						xfree(mdataStr);
 					}

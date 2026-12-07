@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2023 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -31,18 +31,42 @@
 #include "log.h"
 #include "mdata.h"
 #include "stream.h"
+#include "stream_private.h"
 #include "util.h"
 #include "xalloc.h"
 
+struct stream_md {
+	char	*artist;
+	char	*title;
+	char	*song;
+};
+
 struct stream {
-	char	*name;
-	shout_t *shout;
+	char			*name;
+	shout_t			*shout;
+	struct stream_md	 md_sent;
+};
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct stream_libshout	 stream_libshout = {
+	shout_open,
+	shout_set_metadata
 };
 
 static int	_stream_cfg_server(struct stream *, cfg_server_t);
 static int	_stream_cfg_tls(struct stream *, cfg_server_t);
 static int	_stream_cfg_stream(struct stream *, cfg_stream_t);
 static void	_stream_reset(struct stream *);
+static void	_stream_md_select(struct stream_md *, mdata_t);
+static int	_stream_md_equal(const struct stream_md *,
+		    const struct stream_md *);
+static int	_stream_str_equal(const char *, const char *);
+static void	_stream_md_clear(struct stream_md *);
+static shout_metadata_t *
+		_stream_md_shout(const struct stream_md *);
+static void	_stream_md_add(shout_metadata_t *, const char *, const char *);
 
 static int
 _stream_cfg_server(struct stream *s, cfg_server_t cfg_server)
@@ -340,6 +364,87 @@ _stream_reset(struct stream *s)
 	}
 }
 
+static void
+_stream_md_select(struct stream_md *smd, mdata_t md)
+{
+	smd->artist = NULL;
+	smd->title = NULL;
+	smd->song = NULL;
+	if (cfg_get_metadata_format_str())
+		smd->song = mdata_format(md, cfg_get_metadata_format_str());
+	else if (mdata_get_artist(md) && mdata_get_title(md)) {
+		smd->artist = xstrdup(mdata_get_artist(md));
+		smd->title = xstrdup(mdata_get_title(md));
+	} else if (mdata_get_songinfo(md))
+		smd->song = xstrdup(mdata_get_songinfo(md));
+	else
+		smd->song = xstrdup(mdata_get_name(md));
+}
+
+static int
+_stream_md_equal(const struct stream_md *a, const struct stream_md *b)
+{
+	return (_stream_str_equal(a->artist, b->artist) &&
+	    _stream_str_equal(a->title, b->title) &&
+	    _stream_str_equal(a->song, b->song));
+}
+
+static int
+_stream_str_equal(const char *a, const char *b)
+{
+	if (NULL == a || NULL == b)
+		return (a == b);
+	return (0 == strcmp(a, b));
+}
+
+static void
+_stream_md_clear(struct stream_md *smd)
+{
+	xfree(smd->artist);
+	smd->artist = NULL;
+	xfree(smd->title);
+	smd->title = NULL;
+	xfree(smd->song);
+	smd->song = NULL;
+}
+
+static shout_metadata_t *
+_stream_md_shout(const struct stream_md *smd)
+{
+	shout_metadata_t	*shout_md;
+
+	if ((shout_md = shout_metadata_new()) == NULL) {
+		log_syserr(ALERT, ENOMEM, "shout_metadata_new");
+		exit(1);
+	}
+
+	/*
+	 * We can do this, because we know how libshout works. This adds
+	 * "charset=UTF-8" to the HTTP metadata update request and has the
+	 * desired effect of letting newer-than-2.3.1 versions of Icecast know
+	 * which encoding we're using.
+	 */
+	_stream_md_add(shout_md, "charset", "UTF-8");
+	_stream_md_add(shout_md, "artist", smd->artist);
+	_stream_md_add(shout_md, "title", smd->title);
+	_stream_md_add(shout_md, "song", smd->song);
+
+	return (shout_md);
+}
+
+static void
+_stream_md_add(shout_metadata_t *shout_md, const char *name,
+    const char *value)
+{
+	if (NULL == value)
+		return;
+	if (SHOUTERR_SUCCESS != shout_metadata_add(shout_md, name, value)) {
+		/* Assume SHOUTERR_MALLOC */
+		log_syserr(ALERT, ENOMEM, "shout_metadata_add");
+		exit(1);
+	}
+}
+
 int
 stream_init(void)
 {
@@ -374,6 +479,7 @@ stream_destroy(struct stream **s_p)
 {
 	struct stream	*s = *s_p;
 
+	_stream_md_clear(&s->md_sent);
 	shout_free(s->shout);
 	xfree(s->name);
 	xfree(s);
@@ -428,90 +534,53 @@ stream_configure(struct stream *s)
 int
 stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 {
-	shout_metadata_t	*shout_md = NULL;
+	struct stream_md	 next;
+	shout_metadata_t	*shout_md;
 	int			 ret;
 
 	if (cfg_get_metadata_no_updates())
 		return (0);
 
-	if (md == NULL)
+	if (md == NULL || mdata_get_name(md) == NULL)
 		return (-1);
 
-	if ((shout_md = shout_metadata_new()) == NULL) {
-		log_syserr(ALERT, ENOMEM, "shout_metadata_new");
-		exit(1);
+	_stream_md_select(&next, md);
+	if (_stream_md_equal(&next, &s->md_sent)) {
+		log_debug("stream: %s: metadata unchanged", s->name);
+		_stream_md_clear(&next);
+		return (0);
 	}
 
-	/*
-	 * We can do this, because we know how libshout works. This adds
-	 * "charset=UTF-8" to the HTTP metadata update request and has the
-	 * desired effect of letting newer-than-2.3.1 versions of Icecast know
-	 * which encoding we're using.
-	 */
-	if (shout_metadata_add(shout_md, "charset", "UTF-8") != SHOUTERR_SUCCESS) {
-		/* Assume SHOUTERR_MALLOC */
-		log_syserr(ALERT, ENOMEM, "shout_metadata_add");
-		exit(1);
-	}
+	if (next.song)
+		log_info("stream metadata: song: %s", next.song);
+	else
+		log_info("stream metadata: artist=\"%s\" title=\"%s\"",
+		    next.artist, next.title);
 
-	if (cfg_get_metadata_format_str()) {
-		char	*formatted;
-
-		formatted = mdata_format(md, cfg_get_metadata_format_str());
-		if (SHOUTERR_SUCCESS !=
-		    shout_metadata_add(shout_md, "song", formatted)) {
-			log_syserr(ALERT, ENOMEM, "shout_metadata_add");
-			exit(1);
-		}
-		log_info("stream metadata: formatted: %s", formatted);
-		xfree(formatted);
-	} else {
-		if (mdata_get_artist(md) && mdata_get_title(md)) {
-			if (SHOUTERR_SUCCESS != shout_metadata_add(shout_md,
-				"artist", mdata_get_artist(md)) ||
-			    SHOUTERR_SUCCESS != shout_metadata_add(shout_md,
-				"title", mdata_get_title(md))) {
-				log_syserr(ALERT, ENOMEM,
-				    "shout_metadata_add");
-				exit(1);
-			}
-			log_info("stream metadata: artist=\"%s\" title=\"%s\"",
-			    mdata_get_artist(md),
-			    mdata_get_title(md));
-		} else if (mdata_get_songinfo(md)) {
-			if (SHOUTERR_SUCCESS != shout_metadata_add(shout_md,
-			        "song", mdata_get_songinfo(md))) {
-				log_syserr(ALERT, ENOMEM,
-				    "shout_metadata_add");
-				exit(1);
-			}
-			log_info("stream metadata: songinfo: %s",
-			    mdata_get_songinfo(md));
-		} else {
-			if (SHOUTERR_SUCCESS != shout_metadata_add(shout_md,
-			        "song", mdata_get_name(md))) {
-				log_syserr(ALERT, ENOMEM,
-				    "shout_metadata_add");
-				exit(1);
-			}
-			log_info("stream metadata: name: %s",
-			    mdata_get_name(md));
-		}
-	}
-
-	if ((ret = shout_set_metadata(s->shout, shout_md)) != SHOUTERR_SUCCESS)
-		log_warning("shout_set_metadata: error %d", ret);
-
+	shout_md = _stream_md_shout(&next);
+	ret = stream_libshout.shout_set_metadata(s->shout, shout_md);
 	shout_metadata_free(shout_md);
-
-	if (ret == SHOUTERR_SUCCESS) {
-		if (md_str != NULL && *md_str == NULL)
-			*md_str = mdata_get_songinfo(md) ?
-			    xstrdup(mdata_get_songinfo(md)) :
-			    xstrdup(mdata_get_name(md));
+	if (ret != SHOUTERR_SUCCESS) {
+		log_warning("shout_set_metadata: error %d", ret);
+		_stream_md_clear(&next);
+		return (-1);
 	}
 
-	return (ret == SHOUTERR_SUCCESS ? 0 : -1);
+	_stream_md_clear(&s->md_sent);
+	s->md_sent = next;
+
+	if (md_str != NULL && *md_str == NULL)
+		*md_str = mdata_get_songinfo(md) ?
+		    xstrdup(mdata_get_songinfo(md)) :
+		    xstrdup(mdata_get_name(md));
+
+	return (0);
+}
+
+void
+stream_forget_metadata(struct stream *s)
+{
+	_stream_md_clear(&s->md_sent);
 }
 
 int
@@ -555,8 +624,10 @@ stream_get_cfg_server(struct stream *s)
 int
 stream_connect(struct stream *s)
 {
-	if (shout_open(s->shout) == SHOUTERR_SUCCESS)
+	if (stream_libshout.shout_open(s->shout) == SHOUTERR_SUCCESS) {
+		stream_forget_metadata(s);
 		return (0);
+	}
 
 	log_warning("stream: %s: connect: [%s]:%d: error %d: %s", s->name,
 	    shout_get_host(s->shout), shout_get_port(s->shout),

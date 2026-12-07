@@ -4,13 +4,51 @@
 #include "log.h"
 #include "mdata.h"
 #include "stream.h"
+#include "stream_private.h"
 #include "xalloc.h"
+
+#include "hooks.h"
+
+static int	_count_set_metadata(shout_t *, shout_metadata_t *);
+static int	_open_success(shout_t *);
+static int	_open_fail(shout_t *);
 
 Suite * stream_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
+void	setup_metadata(void);
+void	teardown_metadata(void);
 
 cfg_intake_list_t	intakes;
+
+static struct stream_libshout	saved_libshout;
+static unsigned int		set_metadata_calls;
+static int			set_metadata_ret;
+static stream_t 		md_stream;
+static mdata_t			md;
+
+static int
+_count_set_metadata(shout_t *shout, shout_metadata_t *shout_md)
+{
+	(void)shout;
+	(void)shout_md;
+	set_metadata_calls++;
+	return (set_metadata_ret);
+}
+
+static int
+_open_success(shout_t *shout)
+{
+	(void)shout;
+	return (SHOUTERR_SUCCESS);
+}
+
+static int
+_open_fail(shout_t *shout)
+{
+	(void)shout;
+	return (SHOUTERR_NOCONNECT);
+}
 
 START_TEST(test_stream)
 {
@@ -114,11 +152,119 @@ START_TEST(test_stream)
 }
 END_TEST
 
+START_TEST(test_stream_metadata_unchanged)
+{
+	char	*m_str = NULL;
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+	ck_assert_str_eq(m_str, "test artist - test title - test album");
+	xfree(m_str);
+	m_str = NULL;
+
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+	ck_assert_ptr_eq(m_str, NULL);
+}
+END_TEST
+
+START_TEST(test_stream_metadata_unparsed)
+{
+	ck_assert_int_ne(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 0);
+}
+END_TEST
+
+START_TEST(test_stream_metadata_changed)
+{
+	char	*m_str = NULL;
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta06-other-title.sh"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 2);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 3);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 4);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
+	ck_assert_uint_eq(set_metadata_calls, 5);
+	ck_assert_str_eq(m_str, "test16-nometa");
+	xfree(m_str);
+
+	ck_assert_int_eq(cfg_set_metadata_format_str("@t@ by @a@", NULL), 0);
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 6);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 6);
+}
+END_TEST
+
+START_TEST(test_stream_metadata_failed)
+{
+	char	*m_str = NULL;
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	set_metadata_ret = SHOUTERR_SOCKET;
+	ck_assert_int_ne(stream_set_metadata(md_stream, md, &m_str), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+	ck_assert_ptr_eq(m_str, NULL);
+
+	set_metadata_ret = SHOUTERR_SUCCESS;
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 2);
+}
+END_TEST
+
+START_TEST(test_stream_metadata_connect)
+{
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+
+	stream_libshout.shout_open = _open_fail;
+	ck_assert_int_ne(stream_connect(md_stream), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+
+	stream_libshout.shout_open = _open_success;
+	ck_assert_int_eq(stream_connect(md_stream), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 2);
+}
+END_TEST
+
+START_TEST(test_stream_metadata_forget)
+{
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 1);
+
+	stream_forget_metadata(md_stream);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 2);
+}
+END_TEST
+
 Suite *
 stream_suite(void)
 {
 	Suite	*s;
 	TCase	*tc_stream;
+	TCase	*tc_metadata;
 
 	s = suite_create("Stream");
 
@@ -126,6 +272,16 @@ stream_suite(void)
 	tcase_add_checked_fixture(tc_stream, setup_checked, teardown_checked);
 	tcase_add_test(tc_stream, test_stream);
 	suite_add_tcase(s, tc_stream);
+
+	tc_metadata = tcase_create("Metadata");
+	tcase_add_checked_fixture(tc_metadata, setup_metadata, teardown_metadata);
+	tcase_add_test(tc_metadata, test_stream_metadata_unchanged);
+	tcase_add_test(tc_metadata, test_stream_metadata_unparsed);
+	tcase_add_test(tc_metadata, test_stream_metadata_changed);
+	tcase_add_test(tc_metadata, test_stream_metadata_failed);
+	tcase_add_test(tc_metadata, test_stream_metadata_connect);
+	tcase_add_test(tc_metadata, test_stream_metadata_forget);
+	suite_add_tcase(s, tc_metadata);
 
 	return (s);
 }
@@ -145,6 +301,29 @@ teardown_checked(void)
 {
 	stream_exit();
 	cfg_exit();
+}
+
+void
+setup_metadata(void)
+{
+	setup_checked();
+	hooks_trust_environment();
+	saved_libshout = stream_libshout;
+	stream_libshout.shout_set_metadata = _count_set_metadata;
+	set_metadata_calls = 0;
+	set_metadata_ret = SHOUTERR_SUCCESS;
+	md_stream = stream_create("test-stream");
+	md = mdata_create();
+}
+
+void
+teardown_metadata(void)
+{
+	mdata_destroy(&md);
+	stream_destroy(&md_stream);
+	stream_libshout = saved_libshout;
+	hooks_restore();
+	teardown_checked();
 }
 
 int
