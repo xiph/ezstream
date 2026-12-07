@@ -627,14 +627,12 @@ streamFile(stream_t stream, const char *fileName)
 					    cfg_get_metadata_normalize_strings());
 					if (0 > mdata_run_program(md, cfg_get_metadata_program()) ||
 					    0 > stream_set_metadata(stream, md, &mdataStr)) {
-						mdata_destroy(&md);
-						retval = 0;
-						ret = STREAM_DONE;
-						continue;
+						log_warning("metadata update failed; keeping the current metadata");
+					} else {
+						log_info("new metadata: %s", mdataStr);
+						xfree(mdataStr);
 					}
 					mdata_destroy(&md);
-					log_info("new metadata: %s", mdataStr);
-					xfree(mdataStr);
 				}
 			}
 			if (ret == STREAM_SERVERR) {
