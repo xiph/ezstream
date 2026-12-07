@@ -28,7 +28,7 @@ hooks_environment_stat_(const char *path, struct stat *sb)
 
 	if (0 != strncmp(path, hooks_fixtures, strlen(hooks_fixtures))) {
 		sb->st_uid = geteuid();
-		sb->st_mode &= ~S_IWOTH;
+		sb->st_mode &= (mode_t)~S_IWOTH;
 	}
 
 	return (0);
@@ -38,10 +38,13 @@ void
 hooks_trust_environment(void)
 {
 	char	builddir[PATH_MAX];
+	int	len;
 
 	ck_assert_ptr_ne(realpath(BUILDDIR, builddir), NULL);
-	(void)snprintf(hooks_fixtures, sizeof(hooks_fixtures), "%s/check_",
+	len = snprintf(hooks_fixtures, sizeof(hooks_fixtures), "%s/check_",
 	    builddir);
+	ck_assert_int_ge(len, 0);
+	ck_assert_int_lt(len, (int)sizeof(hooks_fixtures));
 
 	hooks_saved = util_libc;
 	util_libc.stat = hooks_environment_stat_;
