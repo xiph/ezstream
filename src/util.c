@@ -108,7 +108,7 @@ _util_iconvert(const char *in_str, const char *from, const char *to)
 		bufavail = sizeof(buf) - 1;
 
 		if (iconv(cd, &ip, &input_len, &bp, &bufavail) == (size_t)-1 &&
-		    errno != E2BIG) {
+		    errno != E2BIG && 0 < bufavail) {
 			*bp++ = '?';
 			ip++;
 			input_len--;

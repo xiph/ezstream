@@ -1,3 +1,7 @@
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif
+
 #include <sys/types.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -192,6 +196,25 @@ START_TEST(test_util_utf8sanity)
 }
 END_TEST
 
+START_TEST(test_util_utf82char_chunk_boundary)
+{
+	char	 in[BUFSIZ + 2];
+	char	 expected[sizeof(in)];
+	char	*str;
+
+	memset(in, 'a', BUFSIZ - 1);
+	memcpy(in + BUFSIZ - 1, "\xff" "t", sizeof("\xff" "t"));
+	memcpy(expected, in, sizeof(in));
+#ifdef HAVE_ICONV
+	expected[BUFSIZ - 1] = '?';
+#endif
+
+	str = util_utf82char(in);
+	ck_assert_str_eq(str, expected);
+	xfree(str);
+}
+END_TEST
+
 START_TEST(test_util_expand_words)
 {
 	ck_assert_ptr_eq(util_expand_words("", NULL), NULL);
@@ -380,6 +403,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_write_pid_file);
 	tcase_add_test(tc_util, test_util_strrcmp);
 	tcase_add_test(tc_util, test_util_utf8sanity);
+	tcase_add_test(tc_util, test_util_utf82char_chunk_boundary);
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
 	tcase_add_test(tc_util, test_util_shellquote_program);
