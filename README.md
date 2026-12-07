@@ -10,8 +10,9 @@ number of streaming setups.
 
 It uses libshout to communicate with streaming servers and currently supports
 Ogg, MP3, WebM, and Matroska streams using the HTTP, ICY, and RoarAudio
-protocols. It uses TagLib to read and manage metadata in numerous media
-files.
+protocols. Opus audio can be streamed in Ogg, WebM, and Matroska; MPEG-TS
+streams are not supported. It uses TagLib to read and manage metadata in
+numerous media files.
 
 Ezstream is free software and licensed under the GNU General Public License.
 See the `COPYING` file for details.
@@ -21,7 +22,7 @@ See the `COPYING` file for details.
 
 Ezstream depends on:
 
- - [libshout](https://www.icecast.org/download/) version 2.2.x or newer
+ - [libshout](https://www.icecast.org/download/) version 2.4.3 or newer
  - [libxml](http://xmlsoft.org/) version 2.x
  - [TagLib](https://taglib.github.io/) for C version 1.x (1.4 or newer
    recommended)
@@ -122,6 +123,10 @@ These are also used in the example configuration files:
  - Ogg Vorbis (https://xiph.org/vorbis/):
    - Decoder: oggdec
    - Encoder: oggenc
+
+ - Ogg Opus (https://opus-codec.org/):
+   - Decoder: opusdec
+   - Encoder: opusenc
 
  - FLAC (https://xiph.org/flac/):
    - Decoder: flac
