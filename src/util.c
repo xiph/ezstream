@@ -369,48 +369,27 @@ util_expand_words(const char *in, struct util_dict dicts[])
 	return (out);
 }
 
-#define SHELLQUOTE_OUTLEN_MAX	8191UL
-
 char *
-util_shellquote(const char *in, size_t outlen_max)
+util_shellquote(const char *in)
 {
+	const char	 escaped_quote[] = "'\\''";
+	const size_t	 escaped_quote_len = strlen(escaped_quote);
 	char		*out, *out_p;
-	size_t		 out_len;
 	const char	*in_p;
 
-	if (!outlen_max)
-		outlen_max = SHELLQUOTE_OUTLEN_MAX;
-	out_len = outlen_max;
-
-	out = xcalloc(out_len + 1, sizeof(char));
+	out = xreallocarray(NULL, strlen(in) + 1, escaped_quote_len);
 
 	out_p = out;
-	in_p = in;
-
 	*out_p++ = '\'';
-	out_len--;
-	while (*in_p && 1 < out_len) {
-		int	stop = 0;
-
-		switch (*in_p) {
-		case '\'':
-			if (4 < out_len) {
-				*out_p++ = '\'';
-				*out_p++ = '\\';
-				*out_p++ = '\'';
-				out_len -= 3;
-			} else
-				stop = 1;
-			break;
-		default:
-			break;
-		}
-		if (stop)
-			break;
-		*out_p++ = *in_p++;
-		out_len--;
+	for (in_p = in; '\0' != *in_p; in_p++) {
+		if ('\'' == *in_p) {
+			memcpy(out_p, escaped_quote, escaped_quote_len);
+			out_p += escaped_quote_len;
+		} else
+			*out_p++ = *in_p;
 	}
 	*out_p++ = '\'';
+	*out_p = '\0';
 
 	return (out);
 }
@@ -431,7 +410,7 @@ util_shellquote_program(const char *path)
 	len = strlen(prefix) + strlen(path);
 	program = xmalloc(len + 1);
 	(void)snprintf(program, len + 1, "%s%s", prefix, path);
-	quoted = util_shellquote(program, 4 * len + 2);
+	quoted = util_shellquote(program);
 	xfree(program);
 
 	return (quoted);

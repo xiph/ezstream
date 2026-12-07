@@ -38,6 +38,9 @@
 #define STREAM_SERVERR	3
 #define STREAM_UPDMDATA 4
 
+/* The smallest Linux limit for a single exec argument, NUL included. */
+#define REENCODE_CMD_SIZE_MAX	(128UL * 1024UL)
+
 stream_t		 main_stream;
 playlist_t		 playlist;
 int			 playlistMode;
@@ -119,22 +122,22 @@ _build_reencode_cmd(const char *extension, const char *filename,
 	}
 
 	tmp = util_utf82char(mdata_get_artist(md));
-	artist = util_shellquote(tmp, 0);
+	artist = util_shellquote(tmp);
 	xfree(tmp);
 
 	tmp = util_utf82char(mdata_get_album(md));
-	album = util_shellquote(tmp, 0);
+	album = util_shellquote(tmp);
 	xfree(tmp);
 
 	tmp = util_utf82char(mdata_get_title(md));
-	title = util_shellquote(tmp, 0);
+	title = util_shellquote(tmp);
 	xfree(tmp);
 
 	tmp = util_utf82char(mdata_get_songinfo(md));
-	songinfo = util_shellquote(tmp, 0);
+	songinfo = util_shellquote(tmp);
 	xfree(tmp);
 
-	filename_quoted = util_shellquote(filename, 0);
+	filename_quoted = util_shellquote(filename);
 
 	/*
 	 * if (prog && format)
@@ -147,13 +150,13 @@ _build_reencode_cmd(const char *extension, const char *filename,
 	 */
 	if (cfg_get_metadata_program() &&
 	    cfg_get_metadata_format_str()) {
-		char	 buf[BUFSIZ];
+		char	*formatted;
 		char	*unquoted;
 
-		mdata_strformat(md, buf, sizeof(buf),
-		    cfg_get_metadata_format_str());
-		unquoted = util_utf82char(buf);
-		custom_songinfo = util_shellquote(unquoted, 0);
+		formatted = mdata_format(md, cfg_get_metadata_format_str());
+		unquoted = util_utf82char(formatted);
+		xfree(formatted);
+		custom_songinfo = util_shellquote(unquoted);
 		xfree(unquoted);
 	} else {
 		if (!cfg_get_metadata_program() &&
@@ -201,6 +204,13 @@ _build_reencode_cmd(const char *extension, const char *filename,
 		cmd_str = xcalloc(cmd_str_size, sizeof(char));
 		snprintf(cmd_str, cmd_str_size, "%s", dec_str);
 		xfree(dec_str);
+	}
+
+	if (cmd_str_size > REENCODE_CMD_SIZE_MAX) {
+		log_error("cannot reencode: %s: command longer than %lu bytes",
+		    filename, REENCODE_CMD_SIZE_MAX - 1);
+		xfree(cmd_str);
+		cmd_str = NULL;
 	}
 
 	xfree(artist);

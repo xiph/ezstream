@@ -225,36 +225,64 @@ START_TEST(test_util_shellquote)
 {
 	char	*str;
 
-	str = util_shellquote("testing 1 2 3", 0);
+	str = util_shellquote("");
+	ck_assert_str_eq(str, "''");
+	xfree(str);
+
+	str = util_shellquote("testing 1 2 3");
 	ck_assert_str_eq(str, "'testing 1 2 3'");
 	xfree(str);
 
-	str = util_shellquote("testing 1 2 3", 9);
-	ck_assert_str_eq(str, "'testing'");
-	xfree(str);
-
-	str = util_shellquote("testing'1 2 3", 11);
-	ck_assert_str_eq(str, "'testing'");
-	xfree(str);
-
-	str = util_shellquote("foo'bar", 0);
+	str = util_shellquote("foo'bar");
 	ck_assert_str_eq(str, "'foo'\\''bar'");
 	xfree(str);
 
-	str = util_shellquote("foo\\bar", 0);
+	str = util_shellquote("foo\\bar");
 	ck_assert_str_eq(str, "'foo\\bar'");
 	xfree(str);
 
-	str = util_shellquote("''''", 0);
+	str = util_shellquote("''''");
 	ck_assert_str_eq(str, "''\\'''\\'''\\'''\\'''");
 	xfree(str);
 
-	str = util_shellquote("$(echo TEST)", 0);
+	str = util_shellquote("$(echo TEST)");
 	ck_assert_str_eq(str, "'$(echo TEST)'");
 	xfree(str);
 
-	str = util_shellquote("`echo TEST`", 1000000);
+	str = util_shellquote("`echo TEST`");
 	ck_assert_str_eq(str, "'`echo TEST`'");
+	xfree(str);
+}
+END_TEST
+
+START_TEST(test_util_shellquote_long)
+{
+	char	 in[16384];
+	char	 expected[4 * sizeof(in)];
+	char	*p;
+	char	*str;
+	size_t	 i;
+
+	memset(in, 'a', sizeof(in) - 1);
+	in[sizeof(in) - 1] = '\0';
+	(void)snprintf(expected, sizeof(expected), "'%s'", in);
+	str = util_shellquote(in);
+	ck_assert_uint_eq(strlen(str), strlen(expected));
+	ck_assert_str_eq(str, expected);
+	xfree(str);
+
+	memset(in, '\'', sizeof(in) - 1);
+	p = expected;
+	*p++ = '\'';
+	for (i = 0; i < sizeof(in) - 1; i++) {
+		memcpy(p, "'\\''", 4);
+		p += 4;
+	}
+	*p++ = '\'';
+	*p = '\0';
+	str = util_shellquote(in);
+	ck_assert_uint_eq(strlen(str), strlen(expected));
+	ck_assert_str_eq(str, expected);
 	xfree(str);
 }
 END_TEST
@@ -406,6 +434,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_utf82char_chunk_boundary);
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
+	tcase_add_test(tc_util, test_util_shellquote_long);
 	tcase_add_test(tc_util, test_util_shellquote_program);
 	tcase_add_test(tc_util, test_util_trusted_program_resolves);
 	tcase_add_test(tc_util, test_util_trusted_program_rejects);

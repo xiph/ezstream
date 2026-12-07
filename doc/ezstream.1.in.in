@@ -742,7 +742,7 @@ content during runtime.
 .Pp
 .Em Note:
 All placeholders are replaced with content enclosed in single quotes, with
-escaped single quote and backslash characters in between, so that
+escaped single quote characters in between, so that
 interpretation by the shell does not occur.
 .Em \&Do not add any additional quoting!
 .Ss Metadata Placeholders

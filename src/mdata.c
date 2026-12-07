@@ -476,12 +476,25 @@ mdata_get_length(struct mdata *md)
 int
 mdata_strformat(struct mdata *md, char *buf, size_t bufsize, const char *format)
 {
-	struct util_dict	 dicts[6];
-	char			*str;
-	int			 ret;
+	char	*str;
+	int	 ret;
 
 	if (format == NULL)
 		return (-1);
+
+	str = mdata_format(md, format);
+	ret = (int)strlen(str);
+
+	strlcpy(buf, str, bufsize);
+	xfree(str);
+
+	return (ret);
+}
+
+char *
+mdata_format(struct mdata *md, const char *format)
+{
+	struct util_dict	 dicts[6];
 
 	memset(dicts, 0, sizeof(dicts));
 	dicts[0].from = PLACEHOLDER_ARTIST;
@@ -495,11 +508,5 @@ mdata_strformat(struct mdata *md, char *buf, size_t bufsize, const char *format)
 	dicts[4].from = PLACEHOLDER_STRING;
 	dicts[4].to = mdata_get_songinfo(md) ? mdata_get_songinfo(md) : "";
 
-	str = util_expand_words(format, dicts);
-	ret = (int)strlen(str);
-
-	strlcpy(buf, str, bufsize);
-	xfree(str);
-
-	return (ret);
+	return (util_expand_words(format, dicts));
 }

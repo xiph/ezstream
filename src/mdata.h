@@ -45,5 +45,6 @@ const char *
 int	mdata_get_length(mdata_t);
 
 int	mdata_strformat(mdata_t, char *, size_t, const char *);
+char *	mdata_format(mdata_t, const char *);
 
 #endif /* __MDATA_H__ */

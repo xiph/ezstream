@@ -4,11 +4,13 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "cfg.h"
 #include "log.h"
 #include "mdata.h"
+#include "xalloc.h"
 
 Suite * mdata_suite(void);
 void	setup_checked(void);
@@ -258,6 +260,32 @@ START_TEST(test_mdata_strformat)
 }
 END_TEST
 
+START_TEST(test_mdata_format)
+{
+	char	 xs[2 * BUFSIZ];
+	char	 format[sizeof("@t@") + sizeof(xs)];
+	char	 expected[sizeof("test title") + sizeof(xs)];
+	char	*str;
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
+	ck_assert_str_eq(str,
+	    "test artist/test album/test title"
+	    "/" SRCDIR "/test01-artist+album+title.ogg"
+	    "/test artist - test title - test album");
+	xfree(str);
+
+	memset(xs, 'x', sizeof(xs) - 1);
+	xs[sizeof(xs) - 1] = '\0';
+	(void)snprintf(format, sizeof(format), "@t@%s", xs);
+	(void)snprintf(expected, sizeof(expected), "test title%s", xs);
+	str = mdata_format(md, format);
+	ck_assert_uint_eq(strlen(str), strlen(expected));
+	ck_assert_str_eq(str, expected);
+	xfree(str);
+}
+END_TEST
+
 Suite *
 mdata_suite(void)
 {
@@ -276,6 +304,7 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
 	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
 	tcase_add_test(tc_mdata, test_mdata_strformat);
+	tcase_add_test(tc_mdata, test_mdata_format);
 	suite_add_tcase(s, tc_mdata);
 
 	return (s);
