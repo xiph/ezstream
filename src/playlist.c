@@ -322,9 +322,6 @@ playlist_get_next(struct playlist *pl)
 void
 playlist_skip_next(struct playlist *pl)
 {
-	if (pl->program)
-		return;
-
 	if (pl->index < pl->num)
 		pl->index++;
 }
@@ -332,18 +329,12 @@ playlist_skip_next(struct playlist *pl)
 unsigned long
 playlist_get_num_items(struct playlist *pl)
 {
-	if (pl->program)
-		return (0);
-
 	return ((unsigned long)pl->num);
 }
 
 unsigned long
 playlist_get_position(struct playlist *pl)
 {
-	if (pl->program)
-		return (0);
-
 	return ((unsigned long)pl->index);
 }
 
@@ -351,9 +342,6 @@ int
 playlist_goto_entry(struct playlist *pl, const char *entry)
 {
 	unsigned long	i;
-
-	if (pl->program)
-		return (0);
 
 	for (i = 0; i < pl->num; i++) {
 		if (strcmp(pl->list[i], entry) == 0) {
@@ -368,9 +356,6 @@ playlist_goto_entry(struct playlist *pl, const char *entry)
 void
 playlist_rewind(struct playlist *pl)
 {
-	if (pl->program)
-		return;
-
 	pl->index = 0;
 }
 
@@ -402,7 +387,7 @@ playlist_shuffle(struct playlist *pl)
 	size_t	 d, i;
 	char	*temp;
 
-	if (pl->program || pl->num < 2)
+	if (pl->num < 2)
 		return;
 
 	for (i = 0; i < pl->num; i++) {

@@ -46,6 +46,12 @@ START_TEST(test_playlist_file)
 	ck_assert_str_eq(playlist_get_next(p), "5.ogg");
 	ck_assert_ptr_eq(playlist_get_next(p), NULL);
 	playlist_shuffle(p);
+	ck_assert_uint_eq(playlist_get_num_items(p), 5);
+	ck_assert_int_eq(playlist_goto_entry(p, "1.ogg"), 1);
+	ck_assert_int_eq(playlist_goto_entry(p, "2.ogg"), 1);
+	ck_assert_int_eq(playlist_goto_entry(p, "3.ogg"), 1);
+	ck_assert_int_eq(playlist_goto_entry(p, "4.ogg"), 1);
+	ck_assert_int_eq(playlist_goto_entry(p, "5.ogg"), 1);
 	playlist_free(&p);
 
 	p = playlist_read(SRCDIR "/playlist-bad.txt");
@@ -55,6 +61,8 @@ START_TEST(test_playlist_file)
 
 	p = playlist_read(SRCDIR "/playlist-bad2.txt");
 	ck_assert_ptr_ne(p, NULL);
+	ck_assert_uint_eq(playlist_get_num_items(p), 1);
+	playlist_shuffle(p);
 	ck_assert_str_eq(playlist_get_next(p), "1.ogg");
 	playlist_free(&p);
 }
@@ -88,11 +96,6 @@ START_TEST(test_playlist_program)
 	ck_assert_ptr_eq(playlist_program("nonexistent.sh"), NULL);
 	ck_assert_ptr_eq(playlist_program(SRCDIR "/playlist.txt"), NULL);
 
-	// p = playlist_program(SRCDIR "/bad-executable.sh");
-	// ck_assert_ptr_ne(p, NULL);
-	// ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	// playlist_free(&p);
-
 	p = playlist_program(EXAMPLESDIR "/play.sh");
 	ck_assert_ptr_ne(p, NULL);
 	ck_assert_str_eq(playlist_get_next(p),
@@ -102,9 +105,6 @@ START_TEST(test_playlist_program)
 	ck_assert_int_eq(playlist_goto_entry(p,
 	    "Great_Artist_-_Great_Song.ogg"), 0);
 	ck_assert_int_eq(playlist_reread(&p), 0);
-	playlist_rewind(p);
-	playlist_skip_next(p);
-	playlist_shuffle(p);
 	playlist_free(&p);
 
 	p = playlist_program(SRCDIR "/play-bad.sh");

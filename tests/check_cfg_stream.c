@@ -73,11 +73,6 @@ START_TEST(test_stream_fmt2str)
 }
 END_TEST
 
-START_TEST(test_stream_name)
-{
-}
-END_TEST
-
 START_TEST(test_stream_mountpoint)
 {
 	TEST_XSTRDUP_T(cfg_stream_t, cfg_stream_list_get, streams,
@@ -229,7 +224,6 @@ cfg_suite(void)
 	tcase_add_test(tc_stream, test_stream_list_get);
 	tcase_add_test(tc_stream, test_stream_str2fmt);
 	tcase_add_test(tc_stream, test_stream_fmt2str);
-	tcase_add_test(tc_stream, test_stream_name);
 	tcase_add_test(tc_stream, test_stream_mountpoint);
 	tcase_add_test(tc_stream, test_stream_intake);
 	tcase_add_test(tc_stream, test_stream_server);
