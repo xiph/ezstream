@@ -1,3 +1,3 @@
 #!/bin/sh
 
-echo "$(cat playlist-bad.txt)"
+echo "$(cat "$(dirname "$0")/playlist-bad.txt")"

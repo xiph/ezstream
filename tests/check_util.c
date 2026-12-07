@@ -19,6 +19,8 @@
 #include "util_private.h"
 #include "xalloc.h"
 
+#include "hooks.h"
+
 Suite * util_suite(void);
 
 static int	_fail_ftruncate(int, off_t);
@@ -480,6 +482,23 @@ START_TEST(test_util_pclose_error)
 }
 END_TEST
 
+START_TEST(test_util_popen)
+{
+	const struct util_libc	 libc = util_libc;
+	FILE			*fp;
+
+	fp = util_popen("exit 0");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_eq(util_pclose(fp, "exit 0"), 0);
+
+	util_libc.popen = hooks_popen_fail;
+	errno = 0;
+	ck_assert_ptr_eq(util_popen("exit 0"), NULL);
+	ck_assert_int_eq(errno, ENOMEM);
+	util_libc = libc;
+}
+END_TEST
+
 Suite *
 util_suite(void)
 {
@@ -489,6 +508,8 @@ util_suite(void)
 	s = suite_create("Util");
 
 	tc_util = tcase_create("Util");
+	tcase_add_checked_fixture(tc_util, hooks_trust_environment,
+	    hooks_restore);
 	tcase_add_test(tc_util, test_util_get_progname);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_write_pid_file);
@@ -507,6 +528,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_trusted_program_stat_error);
 	tcase_add_test(tc_util, test_util_pclose);
 	tcase_add_test(tc_util, test_util_pclose_error);
+	tcase_add_test(tc_util, test_util_popen);
 	suite_add_tcase(s, tc_util);
 
 	return (s);

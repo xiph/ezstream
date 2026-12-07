@@ -34,7 +34,7 @@ libcommon_la_SOURCES = \
 	util.c \
 	xalloc.c
 
-check_LTLIBRARIES = libcommon_test.la
+check_LTLIBRARIES = libcommon_test.la libezstream_test.la
 libcommon_test_la_SOURCES = $(libcommon_la_SOURCES)
 libcommon_test_la_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 libcommon_test_la_DEPENDENCIES = $(top_builddir)/compat/libcompat.la
@@ -51,6 +51,13 @@ libezstream_la_DEPENDENCIES = \
 	$(top_builddir)/compat/libcompat.la
 libezstream_la_LIBADD = @EZ_LIBS@ \
 	$(libezstream_la_DEPENDENCIES)
+
+libezstream_test_la_SOURCES = $(libezstream_la_SOURCES)
+libezstream_test_la_DEPENDENCIES = \
+	$(builddir)/libcommon_test.la \
+	$(top_builddir)/compat/libcompat.la
+libezstream_test_la_LIBADD = @EZ_LIBS@ \
+	$(libezstream_test_la_DEPENDENCIES)
 
 bin_SCRIPTS	 = ezstream-file.sh
 bin_PROGRAMS	 = ezstream ezstream-cfgmigrate

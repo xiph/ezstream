@@ -56,7 +56,8 @@ struct util_libc	 util_libc = {
 	fflush,
 	atexit,
 	stat,
-	pclose
+	pclose,
+	popen
 };
 
 static char		*pidfile_path;
@@ -463,6 +464,15 @@ util_trusted_program(const char *path)
 	}
 
 	return (resolved);
+}
+
+FILE *
+util_popen(const char *command)
+{
+	/* popen() does not set errno reliably ... */
+	errno = ENOMEM;
+
+	return (util_libc.popen(command, "r"));
 }
 
 int

@@ -1,0 +1,86 @@
+#include <sys/stat.h>
+
+#include <check.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "util_private.h"
+
+#include "hooks.h"
+
+static int	_hooks_environment_stat(const char *, struct stat *);
+
+static struct util_libc	 hooks_saved;
+static char		 hooks_fixtures[PATH_MAX];
+
+/*
+ * Everything the tests create is named BUILDDIR "/check_*"; everything else
+ * belongs to the build environment, which is reported as trusted.
+ */
+static int
+_hooks_environment_stat(const char *path, struct stat *sb)
+{
+	if (0 > stat(path, sb))
+		return (-1);
+
+	if (0 != strncmp(path, hooks_fixtures, strlen(hooks_fixtures))) {
+		sb->st_uid = geteuid();
+		sb->st_mode &= ~S_IWOTH;
+	}
+
+	return (0);
+}
+
+void
+hooks_trust_environment(void)
+{
+	char	builddir[PATH_MAX];
+
+	ck_assert_ptr_ne(realpath(BUILDDIR, builddir), NULL);
+	(void)snprintf(hooks_fixtures, sizeof(hooks_fixtures), "%s/check_",
+	    builddir);
+
+	hooks_saved = util_libc;
+	util_libc.stat = _hooks_environment_stat;
+}
+
+void
+hooks_restore(void)
+{
+	util_libc = hooks_saved;
+}
+
+FILE *
+hooks_popen_fail(const char *command, const char *mode)
+{
+	(void)command;
+	(void)mode;
+
+	return (NULL);
+}
+
+FILE *
+hooks_popen_unreadable(const char *command, const char *mode)
+{
+	int	 fds[2];
+	FILE	*fp;
+
+	(void)command;
+	(void)mode;
+
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq(close(fds[0]), 0);
+	fp = fdopen(fds[1], "w");
+	ck_assert_ptr_ne(fp, NULL);
+
+	return (fp);
+}
+
+int
+hooks_pclose_fclose(FILE *fp)
+{
+	return (fclose(fp));
+}

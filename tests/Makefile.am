@@ -19,9 +19,10 @@ check_PROGRAMS	 = $(TESTS)
 
 noinst_HEADERS = check_cfg.h
 
-check_cfg_SOURCES = check_cfg.c
-check_cfg_DEPENDENCIES = $(top_builddir)/src/libezstream.la
-check_cfg_LDADD  = $(check_cfg_DEPENDENCIES) @CHECK_LIBS@
+check_cfg_SOURCES = check_cfg.c hooks.c hooks.h
+check_cfg_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_cfg_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_cfg_LDADD = $(check_cfg_DEPENDENCIES) @CHECK_LIBS@
 
 check_cfg_decoder_SOURCES = check_cfg_decoder.c
 check_cfg_decoder_DEPENDENCIES = $(top_builddir)/src/libezstream.la
@@ -43,8 +44,9 @@ check_cfg_stream_SOURCES = check_cfg_stream.c
 check_cfg_stream_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_cfg_stream_LDADD = $(check_cfg_stream_DEPENDENCIES) @CHECK_LIBS@
 
-check_cfgfile_xml_SOURCES = check_cfgfile_xml.c
-check_cfgfile_xml_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_cfgfile_xml_SOURCES = check_cfgfile_xml.c hooks.c hooks.h
+check_cfgfile_xml_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_cfgfile_xml_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_cfgfile_xml_LDADD = $(check_cfgfile_xml_DEPENDENCIES) @CHECK_LIBS@
 
 check_cmdline_SOURCES = check_cmdline.c
@@ -55,25 +57,30 @@ check_log_SOURCES = check_log.c
 check_log_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_log_LDADD	 = $(check_log_DEPENDENCIES) @CHECK_LIBS@
 
-check_mdata_SOURCES = check_mdata.c
-check_mdata_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_mdata_SOURCES = check_mdata.c hooks.c hooks.h
+check_mdata_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_mdata_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_mdata_LDADD = $(check_mdata_DEPENDENCIES) @CHECK_LIBS@
 
-check_playlist_SOURCES = check_playlist.c
-check_playlist_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_playlist_SOURCES = check_playlist.c hooks.c hooks.h
+check_playlist_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_playlist_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_playlist_LDADD = $(check_playlist_DEPENDENCIES) @CHECK_LIBS@
 
 check_stream_SOURCES = check_stream.c
 check_stream_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_stream_LDADD = $(check_stream_DEPENDENCIES) @CHECK_LIBS@
 
-check_util_SOURCES = check_util.c
+check_util_SOURCES = check_util.c hooks.c hooks.h
 check_util_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_util_DEPENDENCIES = $(top_builddir)/src/libcommon_test.la
 check_util_LDADD = $(check_util_DEPENDENCIES) @CHECK_LIBS@
 
 $(top_builddir)/src/libcommon_test.la: FORCE
 	cd $(top_builddir)/src && $(MAKE) $(AM_MAKEFLAGS) libcommon_test.la
+
+$(top_builddir)/src/libezstream_test.la: FORCE
+	cd $(top_builddir)/src && $(MAKE) $(AM_MAKEFLAGS) libezstream_test.la
 
 FORCE:
 

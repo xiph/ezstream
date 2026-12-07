@@ -12,6 +12,7 @@
 #include "xalloc.h"
 
 #include "check_cfg.h"
+#include "hooks.h"
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
@@ -268,11 +269,13 @@ setup_checked(void)
 	if (0 < cfg_init() ||
 	    0 < log_init(NULL))
 		ck_abort_msg("setup_checked failed");
+	hooks_trust_environment();
 }
 
 void
 teardown_checked(void)
 {
+	hooks_restore();
 	log_exit();
 	cfg_exit();
 }

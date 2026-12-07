@@ -13,6 +13,8 @@
 #include "log.h"
 #include "stream.h"
 
+#include "hooks.h"
+
 static void	_test_cfgfile_rw(const char *cfgfile);
 
 Suite * cfgfile_xml_suite(void);
@@ -142,11 +144,13 @@ setup_checked(void)
 	    0 < log_init(cfg_get_program_name()) ||
 	    0 < stream_init())
 		ck_abort_msg("setup_checked failed");
+	hooks_trust_environment();
 }
 
 void
 teardown_checked(void)
 {
+	hooks_restore();
 	stream_exit();
 	log_exit();
 	cfg_exit();

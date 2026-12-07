@@ -9,6 +9,9 @@
 #include "cfg.h"
 #include "log.h"
 #include "playlist.h"
+#include "util_private.h"
+
+#include "hooks.h"
 
 Suite * playlist_suite(void);
 void	setup_checked(void);
@@ -229,6 +232,30 @@ START_TEST(test_playlist_program_failure)
 }
 END_TEST
 
+START_TEST(test_playlist_program_popen_errors)
+{
+	const struct util_libc	 libc = util_libc;
+	playlist_t		 p;
+
+	_write_program(BUILDDIR "/check_playlist-popen.sh", "echo track.ogg\n");
+	p = playlist_program(BUILDDIR "/check_playlist-popen.sh");
+	ck_assert_ptr_ne(p, NULL);
+
+	util_libc.popen = hooks_popen_fail;
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+
+	util_libc.popen = hooks_popen_unreadable;
+	util_libc.pclose = hooks_pclose_fclose;
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+
+	util_libc = libc;
+	ck_assert_str_eq(playlist_get_next(p), "track.ogg");
+
+	playlist_free(&p);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-popen.sh"), 0);
+}
+END_TEST
+
 START_TEST(test_playlist_free)
 {
 	playlist_t	p;
@@ -260,6 +287,7 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program_world_writeable_dir);
 	tcase_add_test(tc_playlist, test_playlist_program_recheck);
 	tcase_add_test(tc_playlist, test_playlist_program_failure);
+	tcase_add_test(tc_playlist, test_playlist_program_popen_errors);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	suite_add_tcase(s, tc_playlist);
 
@@ -274,11 +302,13 @@ setup_checked(void)
 	    0 < log_init(cfg_get_program_name()) ||
 	    0 < playlist_init())
 		ck_abort_msg("setup_checked failed");
+	hooks_trust_environment();
 }
 
 void
 teardown_checked(void)
 {
+	hooks_restore();
 	playlist_exit();
 }
 

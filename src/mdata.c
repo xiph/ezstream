@@ -227,8 +227,7 @@ _mdata_run(const char *program, enum mdata_request md_req)
 
 	fflush(NULL);
 	log_debug("running metadata command: %s", cmd);
-	errno = ENOMEM;
-	if ((fp = popen(cmd, "r")) == NULL) {
+	if ((fp = util_popen(cmd)) == NULL) {
 		log_error("%s%s: execution error: %s", program, arg,
 		    strerror(errno));
 		xfree(cmd);
@@ -241,7 +240,7 @@ _mdata_run(const char *program, enum mdata_request md_req)
 	    ferror(fp)) {
 		log_alert("%s: output read error: %s", program,
 		    strerror(errno));
-		pclose(fp);
+		(void)util_pclose(fp, program);
 		exit(1);
 	}
 	if (0 > util_pclose(fp, program))

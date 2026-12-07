@@ -132,9 +132,7 @@ _playlist_run_program(struct playlist *pl)
 	xfree(program);
 	fflush(NULL);
 	log_debug("running command: %s", command);
-	/* popen() does not set errno reliably ... */
-	errno = ENOMEM;
-	if ((filep = popen(command, "r")) == NULL) {
+	if ((filep = util_popen(command)) == NULL) {
 		log_error("execution error: %s: %s", pl->filename,
 		    strerror(errno));
 		xfree(command);

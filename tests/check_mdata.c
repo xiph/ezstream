@@ -10,7 +10,10 @@
 #include "cfg.h"
 #include "log.h"
 #include "mdata.h"
+#include "util_private.h"
 #include "xalloc.h"
+
+#include "hooks.h"
 
 Suite * mdata_suite(void);
 void	setup_checked(void);
@@ -219,6 +222,25 @@ START_TEST(test_mdata_run_program_world_writeable_dir)
 }
 END_TEST
 
+START_TEST(test_mdata_run_program_popen_error)
+{
+	const struct util_libc	 libc = util_libc;
+
+	util_libc.popen = hooks_popen_fail;
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh"), -1);
+	util_libc = libc;
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh"), 0);
+}
+END_TEST
+
+START_TEST(test_mdata_run_program_read_error)
+{
+	util_libc.popen = hooks_popen_unreadable;
+	util_libc.pclose = hooks_pclose_fclose;
+	(void)mdata_run_program(md, SRCDIR "/test-meta01.sh");
+}
+END_TEST
+
 START_TEST(test_mdata_strformat)
 {
 	char	buf[BUFSIZ];
@@ -303,6 +325,7 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);
 	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
 	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
+	tcase_add_test(tc_mdata, test_mdata_run_program_popen_error);
 	tcase_add_test(tc_mdata, test_mdata_strformat);
 	tcase_add_test(tc_mdata, test_mdata_format);
 	suite_add_tcase(s, tc_mdata);
@@ -320,11 +343,13 @@ setup_checked(void)
 
 	md = mdata_create();
 	ck_assert_ptr_ne(md, NULL);
+	hooks_trust_environment();
 }
 
 void
 teardown_checked(void)
 {
+	hooks_restore();
 	mdata_destroy(&md);
 	mdata_destroy(&md);
 	ck_assert_ptr_eq(md, NULL);
@@ -342,6 +367,16 @@ main(void)
 
 	s = mdata_suite();
 	sr = srunner_create(s);
+	if (CK_NOFORK != srunner_fork_status(sr)) {
+		TCase	*tc_exit;
+
+		tc_exit = tcase_create("MDataExit");
+		tcase_add_checked_fixture(tc_exit, setup_checked,
+		    teardown_checked);
+		tcase_add_exit_test(tc_exit, test_mdata_run_program_read_error,
+		    1);
+		suite_add_tcase(s, tc_exit);
+	}
 
 	srunner_run_all(sr, CK_NORMAL);
 	num_failed = srunner_ntests_failed(sr);
