@@ -60,6 +60,27 @@ START_TEST(test_playlist_file)
 }
 END_TEST
 
+START_TEST(test_playlist_file_end)
+{
+	playlist_t	p;
+	unsigned long	i;
+
+	p = playlist_read(SRCDIR "/playlist.txt");
+	ck_assert_ptr_ne(p, NULL);
+	ck_assert_int_eq(playlist_goto_entry(p, "5.ogg"), 1);
+	ck_assert_str_eq(playlist_get_next(p), "5.ogg");
+	for (i = 0; i <= playlist_get_num_items(p); i++) {
+		ck_assert_ptr_eq(playlist_get_next(p), NULL);
+		ck_assert_uint_eq(playlist_get_position(p),
+		    playlist_get_num_items(p));
+		playlist_skip_next(p);
+		ck_assert_uint_eq(playlist_get_position(p),
+		    playlist_get_num_items(p));
+	}
+	playlist_free(&p);
+}
+END_TEST
+
 START_TEST(test_playlist_program)
 {
 	playlist_t	p;
@@ -82,6 +103,7 @@ START_TEST(test_playlist_program)
 	    "Great_Artist_-_Great_Song.ogg"), 0);
 	ck_assert_int_eq(playlist_reread(&p), 0);
 	playlist_rewind(p);
+	playlist_skip_next(p);
 	playlist_shuffle(p);
 	playlist_free(&p);
 
@@ -231,6 +253,7 @@ playlist_suite(void)
 	tc_playlist = tcase_create("Playlist");
 	tcase_add_checked_fixture(tc_playlist, setup_checked, teardown_checked);
 	tcase_add_test(tc_playlist, test_playlist_file);
+	tcase_add_test(tc_playlist, test_playlist_file_end);
 	tcase_add_test(tc_playlist, test_playlist_program);
 	tcase_add_test(tc_playlist, test_playlist_program_space);
 	tcase_add_test(tc_playlist, test_playlist_program_relative);

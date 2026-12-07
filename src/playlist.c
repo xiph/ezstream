@@ -87,13 +87,8 @@ _playlist_add(struct playlist *pl, const char *entry)
 	}
 
 	if (pl->size / sizeof(char *) <= num) {
-		size_t	i;
-
 		pl->list = xreallocarray(pl->list, 2UL, pl->size);
 		pl->size = 2 * pl->size;
-
-		for (i = num; i < pl->size / sizeof(char *); i++)
-			pl->list[i] = NULL;
 	}
 
 	pl->list[num - 1] = xstrdup(entry);
@@ -285,6 +280,7 @@ void
 playlist_free(struct playlist **pl_p)
 {
 	struct playlist *pl;
+	size_t		 i;
 
 	if (pl_p == NULL || (pl = *pl_p) == NULL)
 		return;
@@ -298,21 +294,9 @@ playlist_free(struct playlist **pl_p)
 		pl->location = NULL;
 	}
 
-	if (pl->list != NULL) {
-		if (pl->size > 0) {
-			size_t	i;
-
-			for (i = 0; i < pl->size / sizeof(char *); i++) {
-				if (pl->list[i] != NULL) {
-					xfree(pl->list[i]);
-					pl->list[i] = NULL;
-				} else
-					break;
-			}
-		}
-
-		xfree(pl->list);
-	}
+	for (i = 0; i < pl->num; i++)
+		xfree(pl->list[i]);
+	xfree(pl->list);
 
 	if (pl->prog_track != NULL) {
 		xfree(pl->prog_track);
@@ -329,7 +313,7 @@ playlist_get_next(struct playlist *pl)
 	if (pl->program)
 		return (_playlist_run_program(pl));
 
-	if (pl->num == 0)
+	if (pl->index >= pl->num)
 		return (NULL);
 
 	return ((const char *)pl->list[pl->index++]);
@@ -338,10 +322,10 @@ playlist_get_next(struct playlist *pl)
 void
 playlist_skip_next(struct playlist *pl)
 {
-	if (pl->program || pl->num == 0)
+	if (pl->program)
 		return;
 
-	if (pl->list[pl->index] != NULL)
+	if (pl->index < pl->num)
 		pl->index++;
 }
 
