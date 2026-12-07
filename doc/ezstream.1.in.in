@@ -40,6 +40,11 @@ a large number of streaming setups.
 .It Fl c Ar configfile
 Use the XML configuration in
 .Ar configfile .
+The file and every directory on its path must be owned by root or by the
+user running
+.Nm ,
+and must not be writable by others
+.Pq except directories with the sticky bit set .
 .It Fl h
 Print a summary of available command line arguments with short descriptions
 and exit.

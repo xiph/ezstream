@@ -357,6 +357,29 @@ START_TEST(test_util_trusted_program_resolves)
 }
 END_TEST
 
+START_TEST(test_util_trusted_file)
+{
+	struct stat	 st;
+	char		*expected;
+	char		*resolved;
+
+	_write_program(BUILDDIR "/check_util-program.sh");
+	ck_assert_int_eq(chmod(BUILDDIR "/check_util-program.sh", 0644), 0);
+	expected = realpath(BUILDDIR "/check_util-program.sh", NULL);
+	ck_assert_ptr_ne(expected, NULL);
+
+	resolved = util_trusted_file(BUILDDIR "/check_util-program.sh", &st);
+	ck_assert_str_eq(resolved, expected);
+	ck_assert_uint_eq(st.st_mode & 0777, 0644);
+	xfree(resolved);
+	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
+	    NULL);
+
+	free(expected);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
+}
+END_TEST
+
 START_TEST(test_util_trusted_program_rejects)
 {
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-nonexistent"),
@@ -477,6 +500,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_shellquote_long);
 	tcase_add_test(tc_util, test_util_shellquote_program);
 	tcase_add_test(tc_util, test_util_trusted_program_resolves);
+	tcase_add_test(tc_util, test_util_trusted_file);
 	tcase_add_test(tc_util, test_util_trusted_program_rejects);
 	tcase_add_test(tc_util, test_util_trusted_program_directories);
 	tcase_add_test(tc_util, test_util_trusted_program_owner);

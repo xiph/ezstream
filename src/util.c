@@ -419,23 +419,19 @@ util_shellquote_program(const char *path)
 }
 
 char *
-util_trusted_program(const char *path)
+util_trusted_file(const char *path, struct stat *st)
 {
 	char		 resolved[PATH_MAX];
 	char		 dir[PATH_MAX];
 	char		*slash;
-	struct stat	 st;
+	struct stat	 dir_st;
 
 	if (NULL == realpath(path, resolved)) {
 		log_error("%s: %s", path, strerror(errno));
 		return (NULL);
 	}
-	if (0 > _util_check_trusted(resolved, &st))
+	if (0 > _util_check_trusted(resolved, st))
 		return (NULL);
-	if (!(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) {
-		log_error("%s: not an executable program", resolved);
-		return (NULL);
-	}
 
 	(void)strlcpy(dir, resolved, sizeof(dir));
 	while (0 != strcmp(dir, "/")) {
@@ -444,11 +440,29 @@ util_trusted_program(const char *path)
 			slash[1] = '\0';
 		else
 			*slash = '\0';
-		if (0 > _util_check_trusted(dir, &st))
+		if (0 > _util_check_trusted(dir, &dir_st))
 			return (NULL);
 	}
 
 	return (xstrdup(resolved));
+}
+
+char *
+util_trusted_program(const char *path)
+{
+	struct stat	 st;
+	char		*resolved;
+
+	resolved = util_trusted_file(path, &st);
+	if (NULL == resolved)
+		return (NULL);
+	if (!(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) {
+		log_error("%s: not an executable program", resolved);
+		xfree(resolved);
+		return (NULL);
+	}
+
+	return (resolved);
 }
 
 int

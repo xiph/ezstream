@@ -45,7 +45,7 @@ int	cfg_file_reload(void);
 
 int	cfg_check(const char **);
 
-int	cfg_file_check(const char *);
+char *	cfg_file_check(const char *);
 
 cfg_decoder_list_t
 	cfg_get_decoders(void);

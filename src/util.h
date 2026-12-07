@@ -16,6 +16,8 @@
 #ifndef __UTIL_H__
 #define __UTIL_H__
 
+#include <sys/stat.h>
+
 #include <stdio.h>
 
 #ifndef UTIL_DEFAULT_PROGNAME
@@ -37,6 +39,7 @@ char *	util_utf82char(const char *);
 char *	util_expand_words(const char *, struct util_dict[]);
 char *	util_shellquote(const char *);
 char *	util_shellquote_program(const char *);
+char *	util_trusted_file(const char *, struct stat *);
 char *	util_trusted_program(const char *);
 int	util_pclose(FILE *, const char *);
 

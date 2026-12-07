@@ -22,13 +22,13 @@
 
 #include <sys/stat.h>
 
-#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cfg_private.h"
 #include "cfgfile_xml.h"
 #include "log.h"
+#include "util.h"
 #include "xalloc.h"
 
 static struct cfg_program	cfg_program;
@@ -141,27 +141,22 @@ cfg_check(const char **not_used)
 	return (0);
 }
 
-int
+char *
 cfg_file_check(const char *file)
 {
-	struct stat	st;
+	struct stat	 st;
+	char		*resolved;
 
-	if (0 > stat(file, &st)) {
-		log_error("%s: %s", file, strerror(errno));
-		return (-1);
-	}
+	resolved = util_trusted_file(file, &st);
+	if (NULL == resolved)
+		return (NULL);
 
 	if (st.st_mode & S_IROTH)
 		log_warning("%s: world readable", file);
 	else if (st.st_mode & S_IRGRP)
 		log_notice("%s: group readable", file);
 
-	if (st.st_mode & S_IWOTH) {
-		log_error("%s: world writeable", file);
-		return (-1);
-	}
-
-	return (0);
+	return (resolved);
 }
 
 cfg_decoder_list_t

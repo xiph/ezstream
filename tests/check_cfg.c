@@ -1,15 +1,23 @@
+#include <sys/stat.h>
+
 #include <check.h>
 #include <limits.h>
 #include <netdb.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #include "cfg_private.h"
 #include "log.h"
+#include "xalloc.h"
 
 #include "check_cfg.h"
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
+
+static void	_create_file(const char *);
 
 START_TEST(test_check)
 {
@@ -19,8 +27,65 @@ END_TEST
 
 START_TEST(test_file_check)
 {
-	ck_assert_int_eq(cfg_file_check(""), -1);
-	ck_assert_int_eq(cfg_file_check(SRCDIR "/check_cfg.c"), 0);
+	char	*expected;
+	char	*resolved;
+
+	ck_assert_ptr_eq(cfg_file_check(""), NULL);
+
+	expected = realpath(SRCDIR "/check_cfg.c", NULL);
+	ck_assert_ptr_ne(expected, NULL);
+	resolved = cfg_file_check(SRCDIR "/check_cfg.c");
+	ck_assert_str_eq(resolved, expected);
+	xfree(resolved);
+	free(expected);
+}
+END_TEST
+
+static void
+_create_file(const char *path)
+{
+	FILE	*fp;
+
+	(void)unlink(path);
+	fp = fopen(path, "w");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_eq(fclose(fp), 0);
+}
+
+START_TEST(test_file_check_modes)
+{
+	const char	*path = BUILDDIR "/check_cfg-file.xml";
+	const mode_t	 accepted[] = { 0600, 0640, 0644 };
+	char		*resolved;
+	size_t		 i;
+
+	_create_file(path);
+	for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
+		ck_assert_int_eq(chmod(path, accepted[i]), 0);
+		resolved = cfg_file_check(path);
+		ck_assert_ptr_ne(resolved, NULL);
+		xfree(resolved);
+	}
+	ck_assert_int_eq(chmod(path, 0666), 0);
+	ck_assert_ptr_eq(cfg_file_check(path), NULL);
+	ck_assert_int_eq(unlink(path), 0);
+}
+END_TEST
+
+START_TEST(test_file_check_world_writeable_dir)
+{
+	(void)unlink(BUILDDIR "/check_cfg-shared/cfg.xml");
+	(void)rmdir(BUILDDIR "/check_cfg-shared");
+	ck_assert_int_eq(mkdir(BUILDDIR "/check_cfg-shared", 0700), 0);
+	_create_file(BUILDDIR "/check_cfg-shared/cfg.xml");
+	ck_assert_int_eq(chmod(BUILDDIR "/check_cfg-shared/cfg.xml", 0600), 0);
+	ck_assert_int_eq(chmod(BUILDDIR "/check_cfg-shared", 0777), 0);
+
+	ck_assert_ptr_eq(cfg_file_check(BUILDDIR "/check_cfg-shared/cfg.xml"),
+	    NULL);
+
+	ck_assert_int_eq(unlink(BUILDDIR "/check_cfg-shared/cfg.xml"), 0);
+	ck_assert_int_eq(rmdir(BUILDDIR "/check_cfg-shared"), 0);
 }
 END_TEST
 
@@ -168,6 +233,8 @@ cfg_suite(void)
 	tcase_add_checked_fixture(tc_core, setup_checked, teardown_checked);
 	tcase_add_test(tc_core, test_check);
 	tcase_add_test(tc_core, test_file_check);
+	tcase_add_test(tc_core, test_file_check_modes);
+	tcase_add_test(tc_core, test_file_check_world_writeable_dir);
 	suite_add_tcase(s, tc_core);
 
 	tc_program = tcase_create("Program");

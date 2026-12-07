@@ -467,11 +467,14 @@ cfgfile_xml_parse(const char *config_file)
 	xmlDocPtr	doc = NULL;
 	xmlNodePtr	cur = NULL;
 	int		error = 0;
+	char		*path;
 
-	if (0 > cfg_file_check(config_file))
+	path = cfg_file_check(config_file);
+	if (NULL == path)
 		goto error;
 
-	doc = xmlParseFile(config_file);
+	doc = xmlParseFile(path);
+	xfree(path);
 	if (!doc) {
 		log_error("%s: not well-formed XML", config_file);
 		goto error;
