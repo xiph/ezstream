@@ -765,7 +765,7 @@ ez_shutdown(int exitval)
 int
 main(int argc, char *argv[])
 {
-	int		 ret, cont;
+	int		 ret, cont, stdinMode;
 	const char	*errstr;
 	extern char	*optarg;
 	extern int	 optind;
@@ -851,6 +851,9 @@ main(int argc, char *argv[])
 		playlistMode = 1;
 	else
 		playlistMode = 0;
+	stdinMode = CFG_INTAKE_STDIN == cfg_intake_get_type(cfg_intake) ||
+	    (!playlistMode &&
+		0 == strcasecmp(cfg_intake_get_filename(cfg_intake), "stdin"));
 
 	do {
 		if (playlistMode) {
@@ -862,10 +865,7 @@ main(int argc, char *argv[])
 		if (quit)
 			break;
 		if (cfg_intake_get_stream_once(cfg_intake) ||
-		    CFG_INTAKE_STDIN == cfg_intake_get_type(cfg_intake) ||
-		    (!playlistMode &&
-			0 == strcasecmp(cfg_intake_get_filename(cfg_intake),
-			    "stdin")))
+		    (stdinMode && (feof(stdin) || ferror(stdin))))
 			break;
 	} while (cont);
 
