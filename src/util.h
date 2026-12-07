@@ -13,8 +13,8 @@
  *  GNU General Public License for more details.
  */
 
-#ifndef __UTIL_H__
-#define __UTIL_H__
+#ifndef EZ_UTIL_H
+#define EZ_UTIL_H
 
 #include <sys/stat.h>
 
@@ -44,4 +44,4 @@ char *	util_trusted_program(const char *);
 FILE *	util_popen(const char *);
 int	util_pclose(FILE *, const char *);
 
-#endif /* __UTIL_H__ */
+#endif /* EZ_UTIL_H */

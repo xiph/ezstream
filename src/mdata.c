@@ -57,15 +57,15 @@ enum mdata_request {
 	MDATA_SONGINFO
 };
 
-static void	_mdata_clear(struct mdata *);
-static char *	_mdata_get_name_from_filename(const char *);
-static void	_mdata_generate_songinfo(struct mdata *);
-static void	_mdata_normalize_string(char **);
-static void	_mdata_normalize_strings(struct mdata *);
-static char *	_mdata_run(const char *, enum mdata_request);
+static void	mdata_clear_(struct mdata *);
+static char *	mdata_get_name_from_filename_(const char *);
+static void	mdata_generate_songinfo_(struct mdata *);
+static void	mdata_normalize_string_(char **);
+static void	mdata_normalize_strings_(struct mdata *);
+static char *	mdata_run_(const char *, enum mdata_request);
 
 static void
-_mdata_clear(struct mdata *md)
+mdata_clear_(struct mdata *md)
 {
 	int	normalize_strings;
 
@@ -82,7 +82,7 @@ _mdata_clear(struct mdata *md)
 }
 
 static char *
-_mdata_get_name_from_filename(const char *filename)
+mdata_get_name_from_filename_(const char *filename)
 {
 	char	*tmp;
 	char	*p1, *p2, *name;
@@ -115,7 +115,7 @@ _mdata_get_name_from_filename(const char *filename)
 }
 
 void
-_mdata_generate_songinfo(struct mdata *md)
+mdata_generate_songinfo_(struct mdata *md)
 {
 	char	 *str;
 	size_t	  str_size;
@@ -155,7 +155,7 @@ _mdata_generate_songinfo(struct mdata *md)
 }
 
 static void
-_mdata_normalize_string(char **s)
+mdata_normalize_string_(char **s)
 {
 	char	*str, *cp, *tmpstr, *tp;
 	int	 is_space;
@@ -186,16 +186,16 @@ _mdata_normalize_string(char **s)
 }
 
 static void
-_mdata_normalize_strings(struct mdata *md)
+mdata_normalize_strings_(struct mdata *md)
 {
-	_mdata_normalize_string(&md->artist);
-	_mdata_normalize_string(&md->album);
-	_mdata_normalize_string(&md->title);
-	_mdata_normalize_string(&md->songinfo);
+	mdata_normalize_string_(&md->artist);
+	mdata_normalize_string_(&md->album);
+	mdata_normalize_string_(&md->title);
+	mdata_normalize_string_(&md->songinfo);
 }
 
 static char *
-_mdata_run(const char *program, enum mdata_request md_req)
+mdata_run_(const char *program, enum mdata_request md_req)
 {
 	const char	*arg;
 	char		*quoted, *cmd;
@@ -272,7 +272,7 @@ mdata_destroy(struct mdata **md_p)
 	struct mdata	*md = *md_p;
 
 	if (md)
-		_mdata_clear(md);
+		mdata_clear_(md);
 	xfree(md);
 	*md_p = NULL;
 }
@@ -303,9 +303,9 @@ mdata_parse_file(struct mdata *md, const char *filename)
 	taglib_set_strings_unicode(0);
 #endif /* HAVE_ICONV */
 
-	_mdata_clear(md);
+	mdata_clear_(md);
 	md->filename = xstrdup(filename);
-	md->name = _mdata_get_name_from_filename(filename);
+	md->name = mdata_get_name_from_filename_(filename);
 
 	if ((tf = taglib_file_new(md->filename)) == NULL) {
 		log_info("%s: unable to extract metadata",
@@ -334,8 +334,8 @@ mdata_parse_file(struct mdata *md, const char *filename)
 	taglib_file_free(tf);
 
 	if (md->normalize_strings)
-		_mdata_normalize_strings(md);
-	_mdata_generate_songinfo(md);
+		mdata_normalize_strings_(md);
+	mdata_generate_songinfo_(md);
 
 	md->run_program = 0;
 
@@ -353,14 +353,14 @@ mdata_run_program(struct mdata *md, const char *program)
 		return (-1);
 
 	artist = album = title = songinfo = NULL;
-	if (NULL == (artist   = _mdata_run(resolved, MDATA_ARTIST)) ||
-	    NULL == (album    = _mdata_run(resolved, MDATA_ALBUM)) ||
-	    NULL == (title    = _mdata_run(resolved, MDATA_TITLE)) ||
-	    NULL == (songinfo = _mdata_run(resolved, MDATA_SONGINFO)))
+	if (NULL == (artist   = mdata_run_(resolved, MDATA_ARTIST)) ||
+	    NULL == (album    = mdata_run_(resolved, MDATA_ALBUM)) ||
+	    NULL == (title    = mdata_run_(resolved, MDATA_TITLE)) ||
+	    NULL == (songinfo = mdata_run_(resolved, MDATA_SONGINFO)))
 		goto error;
 	xfree(resolved);
 
-	_mdata_clear(md);
+	mdata_clear_(md);
 	md->filename = xstrdup(program);
 	md->name = xstrdup("[unknown]");
 
@@ -385,7 +385,7 @@ mdata_run_program(struct mdata *md, const char *program)
 		md->songinfo = songinfo;
 
 	if (md->normalize_strings)
-		_mdata_normalize_strings(md);
+		mdata_normalize_strings_(md);
 
 	md->run_program = 1;
 

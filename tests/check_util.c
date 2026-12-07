@@ -23,18 +23,18 @@
 
 Suite * util_suite(void);
 
-static int	_fail_ftruncate(int, off_t);
-static int	_fail_fprintf(FILE *, const char *, ...);
-static int	_fail_fflush(FILE *);
-static int	_fail_atexit(void (*)(void));
-static int	_fail_stat(const char *, struct stat *);
-static int	_fail_pclose(FILE *);
-static int	_foreign_owner_stat(const char *, struct stat *);
-static void	_check_pid_file_error(const char *, int);
-static void	_write_program(const char *);
+static int	fail_ftruncate_(int, off_t);
+static int	fail_fprintf_(FILE *, const char *, ...);
+static int	fail_fflush_(FILE *);
+static int	fail_atexit_(void (*)(void));
+static int	fail_stat_(const char *, struct stat *);
+static int	fail_pclose_(FILE *);
+static int	foreign_owner_stat_(const char *, struct stat *);
+static void	check_pid_file_error_(const char *, int);
+static void	write_program_(const char *);
 
 static int
-_fail_ftruncate(int fd, off_t length)
+fail_ftruncate_(int fd, off_t length)
 {
 	(void)fd;
 	(void)length;
@@ -43,7 +43,7 @@ _fail_ftruncate(int fd, off_t length)
 }
 
 static int
-_fail_fprintf(FILE *fp, const char *fmt, ...)
+fail_fprintf_(FILE *fp, const char *fmt, ...)
 {
 	(void)fp;
 	(void)fmt;
@@ -52,7 +52,7 @@ _fail_fprintf(FILE *fp, const char *fmt, ...)
 }
 
 static int
-_fail_fflush(FILE *fp)
+fail_fflush_(FILE *fp)
 {
 	(void)fp;
 	errno = EFBIG;
@@ -60,7 +60,7 @@ _fail_fflush(FILE *fp)
 }
 
 static int
-_fail_atexit(void (*function)(void))
+fail_atexit_(void (*function)(void))
 {
 	(void)function;
 	errno = ENOMEM;
@@ -68,7 +68,7 @@ _fail_atexit(void (*function)(void))
 }
 
 static int
-_fail_stat(const char *path, struct stat *sb)
+fail_stat_(const char *path, struct stat *sb)
 {
 	(void)path;
 	(void)sb;
@@ -77,7 +77,7 @@ _fail_stat(const char *path, struct stat *sb)
 }
 
 static int
-_fail_pclose(FILE *fp)
+fail_pclose_(FILE *fp)
 {
 	(void)pclose(fp);
 	errno = ECHILD;
@@ -85,7 +85,7 @@ _fail_pclose(FILE *fp)
 }
 
 static int
-_foreign_owner_stat(const char *path, struct stat *sb)
+foreign_owner_stat_(const char *path, struct stat *sb)
 {
 	int	ret;
 
@@ -95,7 +95,7 @@ _foreign_owner_stat(const char *path, struct stat *sb)
 }
 
 static void
-_write_program(const char *path)
+write_program_(const char *path)
 {
 	FILE	*fp;
 
@@ -108,7 +108,7 @@ _write_program(const char *path)
 }
 
 static void
-_check_pid_file_error(const char *path, int error)
+check_pid_file_error_(const char *path, int error)
 {
 	errno = 0;
 	ck_assert_int_ne(util_write_pid_file(path), 0);
@@ -154,17 +154,17 @@ START_TEST(test_util_write_pid_file_errors)
 	const char		*path = BUILDDIR "/check_util-write_pid_file3.pid";
 	const struct util_libc	 libc = util_libc;
 
-	util_libc.ftruncate = _fail_ftruncate;
-	_check_pid_file_error(path, EIO);
+	util_libc.ftruncate = fail_ftruncate_;
+	check_pid_file_error_(path, EIO);
 	util_libc = libc;
-	util_libc.fprintf = _fail_fprintf;
-	_check_pid_file_error(path, ENOSPC);
+	util_libc.fprintf = fail_fprintf_;
+	check_pid_file_error_(path, ENOSPC);
 	util_libc = libc;
-	util_libc.fflush = _fail_fflush;
-	_check_pid_file_error(path, EFBIG);
+	util_libc.fflush = fail_fflush_;
+	check_pid_file_error_(path, EFBIG);
 	util_libc = libc;
-	util_libc.atexit = _fail_atexit;
-	_check_pid_file_error(path, ENOMEM);
+	util_libc.atexit = fail_atexit_;
+	check_pid_file_error_(path, ENOMEM);
 	util_libc = libc;
 
 	ck_assert_int_eq(util_write_pid_file(path), 0);
@@ -334,7 +334,7 @@ START_TEST(test_util_trusted_program_resolves)
 	char	*expected;
 	char	*resolved;
 
-	_write_program(BUILDDIR "/check_util-program.sh");
+	write_program_(BUILDDIR "/check_util-program.sh");
 	(void)unlink(BUILDDIR "/check_util-link.sh");
 	ck_assert_int_eq(symlink("check_util-program.sh",
 	    BUILDDIR "/check_util-link.sh"), 0);
@@ -365,7 +365,7 @@ START_TEST(test_util_trusted_file)
 	char		*expected;
 	char		*resolved;
 
-	_write_program(BUILDDIR "/check_util-program.sh");
+	write_program_(BUILDDIR "/check_util-program.sh");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_util-program.sh", 0644), 0);
 	expected = realpath(BUILDDIR "/check_util-program.sh", NULL);
 	ck_assert_ptr_ne(expected, NULL);
@@ -388,7 +388,7 @@ START_TEST(test_util_trusted_program_rejects)
 	    NULL);
 	ck_assert_ptr_eq(util_trusted_program(SRCDIR "/playlist.txt"), NULL);
 
-	_write_program(BUILDDIR "/check_util-program.sh");
+	write_program_(BUILDDIR "/check_util-program.sh");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_util-program.sh", 0777), 0);
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
 	    NULL);
@@ -403,7 +403,7 @@ START_TEST(test_util_trusted_program_directories)
 	(void)unlink(BUILDDIR "/check_util-shared/program.sh");
 	(void)rmdir(BUILDDIR "/check_util-shared");
 	ck_assert_int_eq(mkdir(BUILDDIR "/check_util-shared", 0700), 0);
-	_write_program(BUILDDIR "/check_util-shared/program.sh");
+	write_program_(BUILDDIR "/check_util-shared/program.sh");
 	(void)unlink(BUILDDIR "/check_util-link.sh");
 	ck_assert_int_eq(symlink("check_util-shared/program.sh",
 	    BUILDDIR "/check_util-link.sh"), 0);
@@ -429,8 +429,8 @@ START_TEST(test_util_trusted_program_owner)
 {
 	const struct util_libc	 libc = util_libc;
 
-	_write_program(BUILDDIR "/check_util-program.sh");
-	util_libc.stat = _foreign_owner_stat;
+	write_program_(BUILDDIR "/check_util-program.sh");
+	util_libc.stat = foreign_owner_stat_;
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
 	    NULL);
 	util_libc = libc;
@@ -442,8 +442,8 @@ START_TEST(test_util_trusted_program_stat_error)
 {
 	const struct util_libc	 libc = util_libc;
 
-	_write_program(BUILDDIR "/check_util-program.sh");
-	util_libc.stat = _fail_stat;
+	write_program_(BUILDDIR "/check_util-program.sh");
+	util_libc.stat = fail_stat_;
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
 	    NULL);
 	util_libc = libc;
@@ -476,7 +476,7 @@ START_TEST(test_util_pclose_error)
 
 	fp = popen("exit 0", "r");
 	ck_assert_ptr_ne(fp, NULL);
-	util_libc.pclose = _fail_pclose;
+	util_libc.pclose = fail_pclose_;
 	ck_assert_int_eq(util_pclose(fp, "exit 0"), -1);
 	util_libc = libc;
 }

@@ -1,5 +1,5 @@
-#ifndef __HOOKS_H__
-#define __HOOKS_H__
+#ifndef EZ_HOOKS_H
+#define EZ_HOOKS_H
 
 #include <stdio.h>
 
@@ -10,4 +10,4 @@ FILE *	hooks_popen_fail(const char *, const char *);
 FILE *	hooks_popen_unreadable(const char *, const char *);
 int	hooks_pclose_fclose(FILE *);
 
-#endif /* __HOOKS_H__ */
+#endif /* EZ_HOOKS_H */

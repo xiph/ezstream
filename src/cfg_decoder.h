@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_DECODER_H__
-#define __CFG_DECODER_H__
+#ifndef EZ_CFG_DECODER_H
+#define EZ_CFG_DECODER_H
 
 typedef struct cfg_decoder *		cfg_decoder_t;
 typedef struct cfg_decoder_list *	cfg_decoder_list_t;
@@ -58,4 +58,4 @@ const char *
 const char *
 	cfg_decoder_get_program(cfg_decoder_t);
 
-#endif /* __CFG_DECODER_H__ */
+#endif /* EZ_CFG_DECODER_H */

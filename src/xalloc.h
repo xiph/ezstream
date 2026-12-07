@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __XALLOC_H__
-#define __XALLOC_H__
+#ifndef EZ_XALLOC_H
+#define EZ_XALLOC_H
 
 #include <stdlib.h>
 
@@ -31,4 +31,4 @@ void *	xreallocarray_c(void *, size_t, size_t, const char *, unsigned int);
 char *	xstrdup_c(const char *, const char *, unsigned int);
 void	xfree_c(void *, const char *, unsigned int);
 
-#endif /* __XALLOC_H__ */
+#endif /* EZ_XALLOC_H */

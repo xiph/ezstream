@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 - 2020 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2017 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_SERVER_H__
-#define __CFG_SERVER_H__
+#ifndef EZ_CFG_SERVER_H
+#define EZ_CFG_SERVER_H
 
 #define CFG_SERVER_DEFAULT_PORT	8000
 #define CFG_SERVER_DEFAULT_USER	"source"
@@ -113,4 +113,4 @@ const char *
 unsigned int
 	cfg_server_get_reconnect_attempts(cfg_server_t);
 
-#endif /* __CFG_SERVER_H__ */
+#endif /* EZ_CFG_SERVER_H */

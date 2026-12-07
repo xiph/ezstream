@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -46,11 +46,11 @@ enum opt_vals {
 	OPT_INVALID		= '?'
 };
 
-static void	_usage(void);
-static void	_usage_help(void);
+static void	usage_(void);
+static void	usage_help_(void);
 
 static void
-_usage(void)
+usage_(void)
 {
 	fprintf(stderr, "usage: %s [-hqrVv] -c cfgfile [-p pidfile]\n",
 	    cfg_get_program_name());
@@ -59,7 +59,7 @@ _usage(void)
 }
 
 static void
-_usage_help(void)
+usage_help_(void)
 {
 	fprintf(stderr, "\n");
 	fprintf(stderr, "    -c cfgfile  use XML configuration in cfgfile\n");
@@ -96,21 +96,21 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 			if (0 > cfg_set_program_config_file(optarg, &err_str)) {
 				fprintf(stderr, "-%c: argument %s\n",
 				    OPT_CONFIGFILE, err_str);
-				_usage();
+				usage_();
 				*ret_p = 2;
 				return (-1);
 			}
 			break;
 		case OPT_HELP:
-			_usage();
-			_usage_help();
+			usage_();
+			usage_help_();
 			*ret_p = 0;
 			return (-1);
 		case OPT_PIDFILE:
 			if (0 > cfg_set_program_pid_file(optarg, &err_str)) {
 				fprintf(stderr, "-%c: argument %s\n",
 				    OPT_PIDFILE, err_str);
-				_usage();
+				usage_();
 				*ret_p = 2;
 				return (-1);
 			}
@@ -134,7 +134,7 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 			break;
 		case OPT_INVALID:
 		default:
-			_usage();
+			usage_();
 			*ret_p = 2;
 			return (-1);
 		}
@@ -174,7 +174,7 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 	if (!cfg_get_program_config_file()) {
 		fprintf(stderr, "either -%c or -%c must be provided\n",
 		    OPT_CONFIGFILE, OPT_SHUFFLEFILE);
-		_usage();
+		usage_();
 		*ret_p = 2;
 		return (-1);
 	}

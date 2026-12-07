@@ -52,13 +52,13 @@ struct playlist {
 	char	 *prog_track;
 };
 
-static struct playlist * _playlist_create(const char *);
-static int		_playlist_add(struct playlist *, const char *);
-static unsigned int	_playlist_random(void);
-static const char *	_playlist_run_program(struct playlist *);
+static struct playlist * playlist_create_(const char *);
+static int		playlist_add_(struct playlist *, const char *);
+static unsigned int	playlist_random_(void);
+static const char *	playlist_run_program_(struct playlist *);
 
 static struct playlist *
-_playlist_create(const char *filename)
+playlist_create_(const char *filename)
 {
 	struct playlist *pl;
 	char		*tmp;
@@ -75,7 +75,7 @@ _playlist_create(const char *filename)
 }
 
 static int
-_playlist_add(struct playlist *pl, const char *entry)
+playlist_add_(struct playlist *pl, const char *entry)
 {
 	size_t	num;
 
@@ -98,7 +98,7 @@ _playlist_add(struct playlist *pl, const char *entry)
 }
 
 static unsigned int
-_playlist_random(void)
+playlist_random_(void)
 {
 	unsigned int	ret = 0;
 
@@ -118,7 +118,7 @@ _playlist_random(void)
 }
 
 static const char *
-_playlist_run_program(struct playlist *pl)
+playlist_run_program_(struct playlist *pl)
 {
 	FILE	*filep;
 	char	 buf[PATH_MAX + 1];
@@ -188,7 +188,7 @@ playlist_read(const char *filename)
 	char		 buf[PATH_MAX];
 
 	if (filename != NULL) {
-		pl = _playlist_create(filename);
+		pl = playlist_create_(filename);
 
 		if ((filep = fopen(filename, "r")) == NULL) {
 			log_error("%s: %s", filename, strerror(errno));
@@ -196,7 +196,7 @@ playlist_read(const char *filename)
 			return (NULL);
 		}
 	} else {
-		pl = _playlist_create("stdin");
+		pl = playlist_create_("stdin");
 
 		if ((filep = fdopen(STDIN_FILENO, "r")) == NULL) {
 			log_error("stdin: %s", strerror(errno));
@@ -239,7 +239,7 @@ playlist_read(const char *filename)
 			continue;
 
 		/* We got one. */
-		if (!_playlist_add(pl, buf)) {
+		if (!playlist_add_(pl, buf)) {
 			fclose(filep);
 			playlist_free(&pl);
 			return (NULL);
@@ -268,7 +268,7 @@ playlist_program(const char *filename)
 		return (NULL);
 	xfree(program);
 
-	pl = _playlist_create(filename);
+	pl = playlist_create_(filename);
 	pl->program = 1;
 
 	return (pl);
@@ -309,7 +309,7 @@ const char *
 playlist_get_next(struct playlist *pl)
 {
 	if (pl->program)
-		return (_playlist_run_program(pl));
+		return (playlist_run_program_(pl));
 
 	if (pl->index >= pl->num)
 		return (NULL);
@@ -398,7 +398,7 @@ playlist_shuffle(struct playlist *pl)
 		 * largest multiple of our range. This reduces PRNG bias.
 		 */
 		do {
-			d = (unsigned long)_playlist_random();
+			d = (unsigned long)playlist_random_();
 		} while (d > RAND_MAX - (RAND_MAX % range));
 
 		/*

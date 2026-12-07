@@ -18,7 +18,7 @@ Suite * cfg_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
-static void	_create_file(const char *);
+static void	create_file_(const char *);
 
 START_TEST(test_check)
 {
@@ -43,7 +43,7 @@ START_TEST(test_file_check)
 END_TEST
 
 static void
-_create_file(const char *path)
+create_file_(const char *path)
 {
 	FILE	*fp;
 
@@ -60,7 +60,7 @@ START_TEST(test_file_check_modes)
 	char		*resolved;
 	size_t		 i;
 
-	_create_file(path);
+	create_file_(path);
 	for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
 		ck_assert_int_eq(chmod(path, accepted[i]), 0);
 		resolved = cfg_file_check(path);
@@ -78,7 +78,7 @@ START_TEST(test_file_check_world_writeable_dir)
 	(void)unlink(BUILDDIR "/check_cfg-shared/cfg.xml");
 	(void)rmdir(BUILDDIR "/check_cfg-shared");
 	ck_assert_int_eq(mkdir(BUILDDIR "/check_cfg-shared", 0700), 0);
-	_create_file(BUILDDIR "/check_cfg-shared/cfg.xml");
+	create_file_(BUILDDIR "/check_cfg-shared/cfg.xml");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_cfg-shared/cfg.xml", 0600), 0);
 	ck_assert_int_eq(chmod(BUILDDIR "/check_cfg-shared", 0777), 0);
 

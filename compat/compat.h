@@ -1,5 +1,5 @@
-#ifndef __COMPAT_H__
-#define __COMPAT_H__
+#ifndef EZ_COMPAT_H
+#define EZ_COMPAT_H
 
 #ifdef HAVE_CONFIG_H
 # include "config.h"
@@ -33,4 +33,4 @@ long long strtonum(const char *, long long, long long, const char **);
 void *	reallocarray(void *, size_t, size_t);
 #endif /* !HAVE_REALLOCARRAY */
 
-#endif /* __COMPAT_H__ */
+#endif /* EZ_COMPAT_H */

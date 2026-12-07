@@ -1,7 +1,7 @@
 /*
  *  ezstream - source client for Icecast with external en-/decoder support
  *  Copyright (C) 2003 - 2006 Ed Zaleski <oddsock@oddsock.org>
- *  Copyright (C) 2007 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ *  Copyright (C) 2007 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 2 as
@@ -17,8 +17,8 @@
  *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#ifndef __EZCONFIG0_H__
-#define __EZCONFIG0_H__
+#ifndef EZ_EZCONFIG0_H
+#define EZ_EZCONFIG0_H
 
 #define MP3_FORMAT		"MP3"
 #define VORBIS_FORMAT		"VORBIS"
@@ -72,4 +72,4 @@ const char *	getFormatDecoder(const char *match);
 int		parseConfig(const char *fileName);
 void		freeConfig(EZCONFIG *);
 
-#endif /* __EZCONFIG0_H__ */
+#endif /* EZ_EZCONFIG0_H */

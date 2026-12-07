@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 - 2022 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2017 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_INTAKE_H__
-#define __CFG_INTAKE_H__
+#ifndef EZ_CFG_INTAKE_H
+#define EZ_CFG_INTAKE_H
 
 enum cfg_intake_type {
 	CFG_INTAKE_AUTODETECT = 0,
@@ -74,4 +74,4 @@ int	cfg_intake_get_shuffle(cfg_intake_t);
 int	cfg_intake_get_stream_once(cfg_intake_t);
 int	cfg_intake_get_rel_to_list(cfg_intake_t);
 
-#endif /* __CFG_INTAKE_H__ */
+#endif /* EZ_CFG_INTAKE_H */

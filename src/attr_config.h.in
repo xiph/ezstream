@@ -1,5 +1,5 @@
-#ifndef __ATTR_CONFIG_H__
-#define __ATTR_CONFIG_H__
+#ifndef EZ_ATTR_CONFIG_H
+#define EZ_ATTR_CONFIG_H
 
 #ifndef CFG_HAVE_ATTRIBUTES
 # define CFG_HAVE_ATTRIBUTES		@CFG_HAVE_ATTRIBUTES@
@@ -17,4 +17,4 @@
 # define CFG_ATTRIBUTE_NONNULL		@CFG_ATTRIBUTE_NONNULL@
 #endif /* !CFG_ATTRIBUTE_NONNULL */
 
-#endif /* __ATTR_CONFIG_H__ */
+#endif /* EZ_ATTR_CONFIG_H */

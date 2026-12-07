@@ -131,7 +131,7 @@ dnl ## HEADERS #########################################################
 dnl #############
 
 AC_CHECK_HEADERS([ \
-	sys/random.h sys/time.h libgen.h paths.h \
+	sys/random.h sys/time.h libgen.h \
 ], [], [],
 [
 #ifdef HAVE_SYS_TYPES_H

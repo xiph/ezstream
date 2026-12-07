@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_PRIVATE_H__
-#define __CFG_PRIVATE_H__
+#ifndef EZ_CFG_PRIVATE_H
+#define EZ_CFG_PRIVATE_H
 
 #include "cfg.h"
 
@@ -167,4 +167,4 @@ struct cfg {
 	}								\
 } while (0)
 
-#endif /* __CFG_PRIVATE_H__ */
+#endif /* EZ_CFG_PRIVATE_H */

@@ -1,14 +1,7 @@
-#ifndef __ATTRIBUTES_H__
-#define __ATTRIBUTES_H__
+#ifndef EZ_ATTRIBUTES_H
+#define EZ_ATTRIBUTES_H
 
 #include "attr_config.h"
-
-#if defined(CFG_HAVE_ATTRIBUTES) && 1 == CFG_HAVE_ATTRIBUTES
-	/* nothing */
-#else
-# define __attribute__(x)		\
-	/* nothing, e.g. for sys/tree.h */
-#endif /* CFG_HAVE_ATTRIBUTES */
 
 #if defined(CFG_ATTRIBUTE_UNUSED) && 1 == CFG_ATTRIBUTE_UNUSED
 # define ATTRIBUTE_UNUSED()	       \
@@ -42,4 +35,4 @@
 	/* nothing */
 #endif /* CFG_ATTRIBUTE_NONNULL */
 
-#endif /* __ATTRIBUTES_H__ */
+#endif /* EZ_ATTRIBUTES_H */

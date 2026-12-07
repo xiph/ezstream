@@ -65,13 +65,13 @@ static FILE		*pidfile_file;
 static pid_t		 pidfile_pid;
 static unsigned int	 pidfile_numlocks;
 
-static char *	_util_iconvert(const char *, const char *, const char *);
-static void	_util_cleanup_pidfile(void);
-static int	_util_others_can_modify(const struct stat *);
-static int	_util_check_trusted(const char *, struct stat *);
+static char *	util_iconvert_(const char *, const char *, const char *);
+static void	util_cleanup_pidfile_(void);
+static int	util_others_can_modify_(const struct stat *);
+static int	util_check_trusted_(const char *, struct stat *);
 
 static char *
-_util_iconvert(const char *in_str, const char *from, const char *to)
+util_iconvert_(const char *in_str, const char *from, const char *to)
 {
 #ifdef HAVE_ICONV
 	iconv_t 		 cd;
@@ -151,7 +151,7 @@ _util_iconvert(const char *in_str, const char *from, const char *to)
 }
 
 static void
-_util_cleanup_pidfile(void)
+util_cleanup_pidfile_(void)
 {
 	if (NULL != pidfile_path && getpid() == pidfile_pid) {
 		(void)unlink(pidfile_path);
@@ -160,7 +160,7 @@ _util_cleanup_pidfile(void)
 }
 
 static int
-_util_others_can_modify(const struct stat *st)
+util_others_can_modify_(const struct stat *st)
 {
 	if (S_ISDIR(st->st_mode) && (st->st_mode & S_ISVTX))
 		return (0);
@@ -169,7 +169,7 @@ _util_others_can_modify(const struct stat *st)
 }
 
 static int
-_util_check_trusted(const char *path, struct stat *st)
+util_check_trusted_(const char *path, struct stat *st)
 {
 	if (0 > util_libc.stat(path, st)) {
 		log_error("%s: %s", path, strerror(errno));
@@ -179,7 +179,7 @@ _util_check_trusted(const char *path, struct stat *st)
 		log_error("%s: not owned by root or the current user", path);
 		return (-1);
 	}
-	if (_util_others_can_modify(st)) {
+	if (util_others_can_modify_(st)) {
 		log_error("%s: world writeable", path);
 		return (-1);
 	}
@@ -250,7 +250,7 @@ util_write_pid_file(const char *path)
 
 	if (0 == pidfile_numlocks) {
 		pidfile_pid = pid;
-		if (0 != util_libc.atexit(_util_cleanup_pidfile))
+		if (0 != util_libc.atexit(util_cleanup_pidfile_))
 			goto error;
 		pidfile_numlocks++;
 	}
@@ -313,7 +313,7 @@ util_char2utf8(const char *in_str)
 	codeset = nl_langinfo((nl_item)CODESET);
 	setlocale(LC_CTYPE, "C");
 
-	return (_util_iconvert(in_str, codeset, "UTF-8"));
+	return (util_iconvert_(in_str, codeset, "UTF-8"));
 }
 
 char *
@@ -325,7 +325,7 @@ util_utf82char(const char *in_str)
 	codeset = nl_langinfo((nl_item)CODESET);
 	setlocale(LC_CTYPE, "C");
 
-	return (_util_iconvert(in_str, "UTF-8", codeset));
+	return (util_iconvert_(in_str, "UTF-8", codeset));
 }
 
 char *
@@ -431,7 +431,7 @@ util_trusted_file(const char *path, struct stat *st)
 		log_error("%s: %s", path, strerror(errno));
 		return (NULL);
 	}
-	if (0 > _util_check_trusted(resolved, st))
+	if (0 > util_check_trusted_(resolved, st))
 		return (NULL);
 
 	(void)strlcpy(dir, resolved, sizeof(dir));
@@ -441,7 +441,7 @@ util_trusted_file(const char *path, struct stat *st)
 			slash[1] = '\0';
 		else
 			*slash = '\0';
-		if (0 > _util_check_trusted(dir, &dir_st))
+		if (0 > util_check_trusted_(dir, &dir_st))
 			return (NULL);
 	}
 

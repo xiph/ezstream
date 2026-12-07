@@ -11,7 +11,7 @@
 
 #include "hooks.h"
 
-static int	_hooks_environment_stat(const char *, struct stat *);
+static int	hooks_environment_stat_(const char *, struct stat *);
 
 static struct util_libc	 hooks_saved;
 static char		 hooks_fixtures[PATH_MAX];
@@ -21,7 +21,7 @@ static char		 hooks_fixtures[PATH_MAX];
  * belongs to the build environment, which is reported as trusted.
  */
 static int
-_hooks_environment_stat(const char *path, struct stat *sb)
+hooks_environment_stat_(const char *path, struct stat *sb)
 {
 	if (0 > stat(path, sb))
 		return (-1);
@@ -44,7 +44,7 @@ hooks_trust_environment(void)
 	    builddir);
 
 	hooks_saved = util_libc;
-	util_libc.stat = _hooks_environment_stat;
+	util_libc.stat = hooks_environment_stat_;
 }
 
 void

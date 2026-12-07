@@ -7,7 +7,7 @@
 
 #include "check_cfg.h"
 
-static void	_el_cb(cfg_encoder_t, void *);
+static void	el_cb_(cfg_encoder_t, void *);
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
@@ -16,7 +16,7 @@ void	teardown_checked(void);
 cfg_encoder_list_t	encoders;
 
 static void
-_el_cb(cfg_encoder_t enc, void *arg)
+el_cb_(cfg_encoder_t enc, void *arg)
 {
 	int	*count = (int *)arg;
 
@@ -38,7 +38,7 @@ START_TEST(test_encoder_list_get)
 
 	(void)cfg_encoder_list_get(encoders, "test2");
 	ck_assert_uint_eq(cfg_encoder_list_nentries(encoders), 2);
-	cfg_encoder_list_foreach(encoders, _el_cb, &count);
+	cfg_encoder_list_foreach(encoders, el_cb_, &count);
 	ck_assert_int_eq(count, 2);
 }
 END_TEST

@@ -9,9 +9,9 @@
 
 #include "hooks.h"
 
-static int	_count_set_metadata(shout_t *, shout_metadata_t *);
-static int	_open_success(shout_t *);
-static int	_open_fail(shout_t *);
+static int	count_set_metadata_(shout_t *, shout_metadata_t *);
+static int	open_success_(shout_t *);
+static int	open_fail_(shout_t *);
 
 Suite * stream_suite(void);
 void	setup_checked(void);
@@ -28,7 +28,7 @@ static stream_t 		md_stream;
 static mdata_t			md;
 
 static int
-_count_set_metadata(shout_t *shout, shout_metadata_t *shout_md)
+count_set_metadata_(shout_t *shout, shout_metadata_t *shout_md)
 {
 	(void)shout;
 	(void)shout_md;
@@ -37,14 +37,14 @@ _count_set_metadata(shout_t *shout, shout_metadata_t *shout_md)
 }
 
 static int
-_open_success(shout_t *shout)
+open_success_(shout_t *shout)
 {
 	(void)shout;
 	return (SHOUTERR_SUCCESS);
 }
 
 static int
-_open_fail(shout_t *shout)
+open_fail_(shout_t *shout)
 {
 	(void)shout;
 	return (SHOUTERR_NOCONNECT);
@@ -233,12 +233,12 @@ START_TEST(test_stream_metadata_connect)
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 
-	stream_libshout.shout_open = _open_fail;
+	stream_libshout.shout_open = open_fail_;
 	ck_assert_int_ne(stream_connect(md_stream), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 
-	stream_libshout.shout_open = _open_success;
+	stream_libshout.shout_open = open_success_;
 	ck_assert_int_eq(stream_connect(md_stream), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 2);
@@ -309,7 +309,7 @@ setup_metadata(void)
 	setup_checked();
 	hooks_trust_environment();
 	saved_libshout = stream_libshout;
-	stream_libshout.shout_set_metadata = _count_set_metadata;
+	stream_libshout.shout_set_metadata = count_set_metadata_;
 	set_metadata_calls = 0;
 	set_metadata_ret = SHOUTERR_SUCCESS;
 	md_stream = stream_create("test-stream");

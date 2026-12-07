@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __LOG_H__
-#define __LOG_H__
+#ifndef EZ_LOG_H
+#define EZ_LOG_H
 
 #include "attributes.h"
 
@@ -54,4 +54,4 @@ int	log_debug(const char *, ...)
     ATTRIBUTE_NONNULL(1)
     ATTRIBUTE_FORMAT(printf, 1, 2);
 
-#endif /* __LOG_H__ */
+#endif /* EZ_LOG_H */

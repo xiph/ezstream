@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __STREAM_PRIVATE_H__
-#define __STREAM_PRIVATE_H__
+#ifndef EZ_STREAM_PRIVATE_H
+#define EZ_STREAM_PRIVATE_H
 
 #include <shout/shout.h>
 
@@ -28,4 +28,4 @@ struct stream_libshout {
 extern struct stream_libshout	stream_libshout;
 #endif
 
-#endif /* __STREAM_PRIVATE_H__ */
+#endif /* EZ_STREAM_PRIVATE_H */

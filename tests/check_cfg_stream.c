@@ -7,7 +7,7 @@
 
 #include "check_cfg.h"
 
-static void	_sl_cb(cfg_stream_t, void *);
+static void	sl_cb_(cfg_stream_t, void *);
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
@@ -16,7 +16,7 @@ void	teardown_checked(void);
 cfg_stream_list_t	streams;
 
 static void
-_sl_cb(cfg_stream_t str, void *arg)
+sl_cb_(cfg_stream_t str, void *arg)
 {
 	int	*count = (int *)arg;
 
@@ -38,7 +38,7 @@ START_TEST(test_stream_list_get)
 
 	(void)cfg_stream_list_get(streams, "test2");
 	ck_assert_uint_eq(cfg_stream_list_nentries(streams), 2);
-	cfg_stream_list_foreach(streams, _sl_cb, &count);
+	cfg_stream_list_foreach(streams, sl_cb_, &count);
 	ck_assert_int_eq(count, 2);
 }
 END_TEST

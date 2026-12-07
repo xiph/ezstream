@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,9 +14,9 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CMDLINE_H__
-#define __CMDLINE_H__
+#ifndef EZ_CMDLINE_H
+#define EZ_CMDLINE_H
 
 int	cmdline_parse(int, char *[], int *);
 
-#endif /* __CMDLINE_H__ */
+#endif /* EZ_CMDLINE_H */

@@ -12,8 +12,8 @@
  *  GNU General Public License for more details.
  */
 
-#ifndef __UTIL_PRIVATE_H__
-#define __UTIL_PRIVATE_H__
+#ifndef EZ_UTIL_PRIVATE_H
+#define EZ_UTIL_PRIVATE_H
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -40,4 +40,4 @@ struct util_libc {
 extern struct util_libc  util_libc;
 #endif
 
-#endif /* __UTIL_PRIVATE_H__ */
+#endif /* EZ_UTIL_PRIVATE_H */

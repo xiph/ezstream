@@ -15,14 +15,14 @@
 
 #include "hooks.h"
 
-static void	_test_cfgfile_rw(const char *cfgfile);
+static void	test_cfgfile_rw_(const char *cfgfile);
 
 Suite * cfgfile_xml_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
 static void
-_test_cfgfile_rw(const char *cfgfile)
+test_cfgfile_rw_(const char *cfgfile)
 {
 	const char	*testfile = BUILDDIR "/check_cfgfile_xml.xml";
 	FILE		*fp;
@@ -53,42 +53,42 @@ START_TEST(test_reload)
 {
 	stream_t	test_stream;
 
-	_test_cfgfile_rw(EXAMPLESDIR "/ezstream-file_template.xml");
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-file_template.xml");
 	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-file_template.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	_test_cfgfile_rw(EXAMPLESDIR "/ezstream-full.xml");
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-full.xml");
 	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-full.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	_test_cfgfile_rw(EXAMPLESDIR "/ezstream-metadata.xml");
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-metadata.xml");
 	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-metadata.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	_test_cfgfile_rw(EXAMPLESDIR "/ezstream-minimal.xml");
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-minimal.xml");
 	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-minimal.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	_test_cfgfile_rw(EXAMPLESDIR "/ezstream-stdin.xml");
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-stdin.xml");
 	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-stdin.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	_test_cfgfile_rw(EXAMPLESDIR "/ezstream-video.xml");
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-video.xml");
 	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-video.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), 0);

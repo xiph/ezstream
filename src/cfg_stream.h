@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 - 2020 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2017 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_STREAM_H__
-#define __CFG_STREAM_H__
+#ifndef EZ_CFG_STREAM_H
+#define EZ_CFG_STREAM_H
 
 #define CFG_SFMT_OGG		"Ogg"
 #define CFG_SFMT_MP3		"MP3"
@@ -121,4 +121,4 @@ const char *
 const char *
 	cfg_stream_get_stream_channels(cfg_stream_t);
 
-#endif /* __CFG_STREAM_H__ */
+#endif /* EZ_CFG_STREAM_H */

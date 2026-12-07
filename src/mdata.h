@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __MDATA_H__
-#define __MDATA_H__
+#ifndef EZ_MDATA_H
+#define EZ_MDATA_H
 
 typedef struct mdata * mdata_t;
 
@@ -46,4 +46,4 @@ int	mdata_get_length(mdata_t);
 
 char *	mdata_format(mdata_t, const char *);
 
-#endif /* __MDATA_H__ */
+#endif /* EZ_MDATA_H */

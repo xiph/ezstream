@@ -30,23 +30,23 @@
 
 #define CFGFILE_XML_NAME	"ezstream"
 
-static int	_cfgfile_xml_parse_server(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_servers(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_stream(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_streams(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_intake(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_intakes(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_metadata(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_decoder(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_decoders(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_encoder(xmlDocPtr, xmlNodePtr);
-static int	_cfgfile_xml_parse_encoders(xmlDocPtr, xmlNodePtr);
-static void	_cfgfile_xml_print_server(cfg_server_t, void *);
-static void	_cfgfile_xml_print_stream(cfg_stream_t, void *);
-static void	_cfgfile_xml_print_intake(cfg_intake_t, void *);
-static void	_cfgfile_xml_print_decoder_ext(const char *, void *);
-static void	_cfgfile_xml_print_decoder(cfg_decoder_t, void *);
-static void	_cfgfile_xml_print_encoder(cfg_encoder_t, void *);
+static int	cfgfile_xml_parse_server_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_servers_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_stream_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_streams_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_intake_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_intakes_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_metadata_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_decoder_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_decoders_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_encoder_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_encoders_(xmlDocPtr, xmlNodePtr);
+static void	cfgfile_xml_print_server_(cfg_server_t, void *);
+static void	cfgfile_xml_print_stream_(cfg_stream_t, void *);
+static void	cfgfile_xml_print_intake_(cfg_intake_t, void *);
+static void	cfgfile_xml_print_decoder_ext_(const char *, void *);
+static void	cfgfile_xml_print_decoder_(cfg_decoder_t, void *);
+static void	cfgfile_xml_print_encoder_(cfg_encoder_t, void *);
 
 #define XML_CHAR(s)	(const xmlChar *)(s)
 #define STD_CHAR(s)	(const char *)(s)
@@ -71,7 +71,7 @@ static void	_cfgfile_xml_print_encoder(cfg_encoder_t, void *);
 } while (0)
 
 static int
-_cfgfile_xml_parse_server(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_server_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_server_list_t	 sl;
 	cfg_server_t		 s;
@@ -106,11 +106,11 @@ _cfgfile_xml_parse_server(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-_cfgfile_xml_parse_servers(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_servers_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("server")) &&
-		    0 > _cfgfile_xml_parse_server(doc, cur))
+		    0 > cfgfile_xml_parse_server_(doc, cur))
 			return (-1);
 	}
 
@@ -137,7 +137,7 @@ _cfgfile_xml_parse_servers(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-_cfgfile_xml_parse_stream(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_stream_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_stream_list_t	 sl;
 	cfg_stream_t		 s;
@@ -175,11 +175,11 @@ _cfgfile_xml_parse_stream(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-_cfgfile_xml_parse_streams(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_streams_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("stream")) &&
-		    0 > _cfgfile_xml_parse_stream(doc, cur))
+		    0 > cfgfile_xml_parse_stream_(doc, cur))
 			return (-1);
 	}
 
@@ -206,7 +206,7 @@ _cfgfile_xml_parse_streams(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-_cfgfile_xml_parse_intake(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_intake_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_intake_list_t	 il;
 	cfg_intake_t		 i;
@@ -235,11 +235,11 @@ _cfgfile_xml_parse_intake(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-_cfgfile_xml_parse_intakes(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_intakes_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("intake")) &&
-		    0 > _cfgfile_xml_parse_intake(doc, cur))
+		    0 > cfgfile_xml_parse_intake_(doc, cur))
 			return (-1);
 	}
 
@@ -262,7 +262,7 @@ _cfgfile_xml_parse_intakes(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-_cfgfile_xml_parse_metadata(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_metadata_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	int	error = 0;
 
@@ -302,7 +302,7 @@ _cfgfile_xml_parse_metadata(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-_cfgfile_xml_parse_decoder(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_decoder_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_decoder_list_t	 dl;
 	cfg_decoder_t		 d;
@@ -328,11 +328,11 @@ _cfgfile_xml_parse_decoder(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-_cfgfile_xml_parse_decoders(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_decoders_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("decoder")) &&
-		    0 > _cfgfile_xml_parse_decoder(doc, cur))
+		    0 > cfgfile_xml_parse_decoder_(doc, cur))
 			return (-1);
 	}
 
@@ -359,7 +359,7 @@ _cfgfile_xml_parse_decoders(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-_cfgfile_xml_parse_encoder(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_encoder_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_encoder_list_t	 el;
 	cfg_encoder_t		 e;
@@ -385,11 +385,11 @@ _cfgfile_xml_parse_encoder(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-_cfgfile_xml_parse_encoders(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_encoders_(xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("encoder")) &&
-		    0 > _cfgfile_xml_parse_encoder(doc, cur))
+		    0 > cfgfile_xml_parse_encoder_(doc, cur))
 			return (-1);
 	}
 
@@ -494,32 +494,32 @@ cfgfile_xml_parse(const char *config_file)
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("servers"))) {
-			if (0 > _cfgfile_xml_parse_servers(doc, cur))
+			if (0 > cfgfile_xml_parse_servers_(doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("streams"))) {
-			if (0 > _cfgfile_xml_parse_streams(doc, cur))
+			if (0 > cfgfile_xml_parse_streams_(doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("intakes"))) {
-			if (0 > _cfgfile_xml_parse_intakes(doc, cur))
+			if (0 > cfgfile_xml_parse_intakes_(doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("metadata"))) {
-			if (0 > _cfgfile_xml_parse_metadata(doc, cur))
+			if (0 > cfgfile_xml_parse_metadata_(doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("decoders"))) {
-			if (0 > _cfgfile_xml_parse_decoders(doc, cur))
+			if (0 > cfgfile_xml_parse_decoders_(doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("encoders"))) {
-			if (0 > _cfgfile_xml_parse_encoders(doc, cur))
+			if (0 > cfgfile_xml_parse_encoders_(doc, cur))
 				error = 1;
 			continue;
 		}
@@ -539,7 +539,7 @@ error:
 }
 
 static void
-_cfgfile_xml_print_server(cfg_server_t s, void *arg)
+cfgfile_xml_print_server_(cfg_server_t s, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -583,7 +583,7 @@ _cfgfile_xml_print_server(cfg_server_t s, void *arg)
 }
 
 static void
-_cfgfile_xml_print_stream(cfg_stream_t s, void *arg)
+cfgfile_xml_print_stream_(cfg_stream_t s, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -635,7 +635,7 @@ _cfgfile_xml_print_stream(cfg_stream_t s, void *arg)
 }
 
 static void
-_cfgfile_xml_print_intake(cfg_intake_t i, void *arg)
+cfgfile_xml_print_intake_(cfg_intake_t i, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -659,7 +659,7 @@ _cfgfile_xml_print_intake(cfg_intake_t i, void *arg)
 }
 
 static void
-_cfgfile_xml_print_decoder_ext(const char *ext, void *arg)
+cfgfile_xml_print_decoder_ext_(const char *ext, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -667,7 +667,7 @@ _cfgfile_xml_print_decoder_ext(const char *ext, void *arg)
 }
 
 static void
-_cfgfile_xml_print_decoder(cfg_decoder_t d, void *arg)
+cfgfile_xml_print_decoder_(cfg_decoder_t d, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -678,12 +678,12 @@ _cfgfile_xml_print_decoder(cfg_decoder_t d, void *arg)
 	if (cfg_decoder_get_program(d))
 		fprintf(fp, "      <program>%s</program>\n",
 		    cfg_decoder_get_program(d));
-	cfg_decoder_ext_foreach(d, _cfgfile_xml_print_decoder_ext, fp);
+	cfg_decoder_ext_foreach(d, cfgfile_xml_print_decoder_ext_, fp);
 	fprintf(fp, "    </decoder>\n");
 }
 
 static void
-_cfgfile_xml_print_encoder(cfg_encoder_t e, void *arg)
+cfgfile_xml_print_encoder_(cfg_encoder_t e, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -705,31 +705,31 @@ cfgfile_xml_print(FILE *fp)
 	fprintf(fp, "<%s>\n", CFGFILE_XML_NAME);
 	fprintf(fp, "\n");
 	fprintf(fp, "  <servers>\n");
-	cfg_server_list_foreach(cfg_get_servers(), _cfgfile_xml_print_server,
+	cfg_server_list_foreach(cfg_get_servers(), cfgfile_xml_print_server_,
 	    fp);
 	fprintf(fp, "  </servers>\n");
 	fprintf(fp, "\n");
 	fprintf(fp, "  <streams>\n");
-	cfg_stream_list_foreach(cfg_get_streams(), _cfgfile_xml_print_stream,
+	cfg_stream_list_foreach(cfg_get_streams(), cfgfile_xml_print_stream_,
 	    fp);
 	fprintf(fp, "  </streams>\n");
 	fprintf(fp, "\n");
 	fprintf(fp, "  <intakes>\n");
-	cfg_intake_list_foreach(cfg_get_intakes(), _cfgfile_xml_print_intake,
+	cfg_intake_list_foreach(cfg_get_intakes(), cfgfile_xml_print_intake_,
 	    fp);
 	fprintf(fp, "  </intakes>\n");
 	if (cfg_decoder_list_nentries(cfg_get_decoders())) {
 		fprintf(fp, "\n");
 		fprintf(fp, "  <decoders>\n");
 		cfg_decoder_list_foreach(cfg_get_decoders(),
-		    _cfgfile_xml_print_decoder, fp);
+		    cfgfile_xml_print_decoder_, fp);
 		fprintf(fp, "  </decoders>\n");
 	}
 	if (cfg_encoder_list_nentries(cfg_get_encoders())) {
 		fprintf(fp, "\n");
 		fprintf(fp, "  <encoders>\n");
 		cfg_encoder_list_foreach(cfg_get_encoders(),
-		    _cfgfile_xml_print_encoder, fp);
+		    cfgfile_xml_print_encoder_, fp);
 		fprintf(fp, "  </encoders>\n");
 	}
 	if (cfg_get_metadata_program() ||

@@ -7,7 +7,7 @@
 
 #include "check_cfg.h"
 
-static void	_sl_cb(cfg_server_t, void *);
+static void	sl_cb_(cfg_server_t, void *);
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
@@ -16,7 +16,7 @@ void	teardown_checked(void);
 cfg_server_list_t	servers;
 
 static void
-_sl_cb(cfg_server_t srv, void *arg)
+sl_cb_(cfg_server_t srv, void *arg)
 {
 	int	*count = (int *)arg;
 
@@ -38,7 +38,7 @@ START_TEST(test_server_list_get)
 
 	(void)cfg_server_list_get(servers, "test2");
 	ck_assert_uint_eq(cfg_server_list_nentries(servers), 2);
-	cfg_server_list_foreach(servers, _sl_cb, &count);
+	cfg_server_list_foreach(servers, sl_cb_, &count);
 	ck_assert_int_eq(count, 2);
 }
 END_TEST

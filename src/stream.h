@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __STREAM_H__
-#define __STREAM_H__
+#ifndef EZ_STREAM_H
+#define EZ_STREAM_H
 
 #include <shout/shout.h>
 
@@ -50,4 +50,4 @@ void	stream_disconnect(stream_t);
 void	stream_sync(stream_t);
 int	stream_send(stream_t, const char *, size_t);
 
-#endif /* __STREAM_H__ */
+#endif /* EZ_STREAM_H */

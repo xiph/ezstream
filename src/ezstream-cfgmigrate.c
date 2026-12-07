@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2018 - 2020 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2018 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -46,21 +46,21 @@ enum opt_vals {
 	OPT_INVALID		= '?'
 };
 
-static void	_usage(void);
-static void	_usage_help(void);
-static int	_cmdline_parse(int, char *[], int *);
-static int	_url_parse(const char *, char **, char **, char **);
-static int	_parse_ezconfig0(EZCONFIG *);
+static void	usage_(void);
+static void	usage_help_(void);
+static int	cmdline_parse_(int, char *[], int *);
+static int	url_parse_(const char *, char **, char **, char **);
+static int	parse_ezconfig0_(EZCONFIG *);
 
 static void
-_usage(void)
+usage_(void)
 {
 	fprintf(stderr, "usage: %s [-hv] -0 v0-cfgfile\n",
 	    util_get_progname(NULL));
 }
 
 static void
-_usage_help(void)
+usage_help_(void)
 {
 	fprintf(stderr, "\n");
 	fprintf(stderr, "    -0 v0-cfgfile  migrate from v0-cfgfile (ezstream version 0.x)\n");
@@ -69,7 +69,7 @@ _usage_help(void)
 }
 
 static int
-_cmdline_parse(int argc, char *argv[], int *ret_p)
+cmdline_parse_(int argc, char *argv[], int *ret_p)
 {
 	v0_cfgfile = NULL;
 	cfg_verbosity = 0;
@@ -86,8 +86,8 @@ _cmdline_parse(int argc, char *argv[], int *ret_p)
 			v0_cfgfile = optarg;
 			break;
 		case OPT_HELP:
-			_usage();
-			_usage_help();
+			usage_();
+			usage_help_();
 			*ret_p = 0;
 			return (-1);
 		case OPT_VERBOSE:
@@ -95,7 +95,7 @@ _cmdline_parse(int argc, char *argv[], int *ret_p)
 			break;
 		case OPT_INVALID:
 		default:
-			_usage();
+			usage_();
 			*ret_p = 2;
 			return (-1);
 		}
@@ -104,7 +104,7 @@ _cmdline_parse(int argc, char *argv[], int *ret_p)
 	if (!v0_cfgfile) {
 		fprintf(stderr, "-%c must be provided\n",
 		    OPT_V0CONFIGFILE);
-		_usage();
+		usage_();
 		*ret_p = 2;
 		return (-1);
 	}
@@ -113,7 +113,7 @@ _cmdline_parse(int argc, char *argv[], int *ret_p)
 }
 
 static int
-_url_parse(const char *url, char **hostname, char **port,
+url_parse_(const char *url, char **hostname, char **port,
     char **mountname)
 {
 	const char	*p1, *p2, *p3;
@@ -166,7 +166,7 @@ _url_parse(const char *url, char **hostname, char **port,
 } while (0)
 
 static int
-_parse_ezconfig0(EZCONFIG *ez)
+parse_ezconfig0_(EZCONFIG *ez)
 {
 	char			*hostname, *port, *mountname;
 	const char		*err_str;
@@ -187,7 +187,7 @@ _parse_ezconfig0(EZCONFIG *ez)
 		    v0_cfgfile);
 		return (-1);
 	}
-	if (0 > _url_parse(ez->URL, &hostname, &port, &mountname))
+	if (0 > url_parse_(ez->URL, &hostname, &port, &mountname))
 		return (-1);
 	ENTITY_SET(srv, srv_list, cfg_server_set_protocol, "<url>", "HTTP");
 	ENTITY_SET(srv, srv_list, cfg_server_set_hostname, "<url>", hostname);
@@ -410,7 +410,7 @@ main(int argc, char *argv[])
 	ret = 1;
 	if (0 > cfg_init() ||
 	    0 > log_init(util_get_progname(argv[0])) ||
-	    0 > _cmdline_parse(argc, argv, &ret))
+	    0 > cmdline_parse_(argc, argv, &ret))
 		return (ret);
 	(void)cfg_set_program_name(util_get_progname(argv[0]), NULL);
 
@@ -418,7 +418,7 @@ main(int argc, char *argv[])
 		goto error;
 	ez = getEZConfig();
 
-	if (0 > _parse_ezconfig0(ez))
+	if (0 > parse_ezconfig0_(ez))
 		goto error;
 
 	printf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n");

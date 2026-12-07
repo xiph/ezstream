@@ -55,21 +55,21 @@ struct stream_libshout	 stream_libshout = {
 	shout_set_metadata
 };
 
-static int	_stream_cfg_server(struct stream *, cfg_server_t);
-static int	_stream_cfg_tls(struct stream *, cfg_server_t);
-static int	_stream_cfg_stream(struct stream *, cfg_stream_t);
-static void	_stream_reset(struct stream *);
-static void	_stream_md_select(struct stream_md *, mdata_t);
-static int	_stream_md_equal(const struct stream_md *,
+static int	stream_cfg_server_(struct stream *, cfg_server_t);
+static int	stream_cfg_tls_(struct stream *, cfg_server_t);
+static int	stream_cfg_stream_(struct stream *, cfg_stream_t);
+static void	stream_reset_(struct stream *);
+static void	stream_md_select_(struct stream_md *, mdata_t);
+static int	stream_md_equal_(const struct stream_md *,
 		    const struct stream_md *);
-static int	_stream_str_equal(const char *, const char *);
-static void	_stream_md_clear(struct stream_md *);
+static int	stream_str_equal_(const char *, const char *);
+static void	stream_md_clear_(struct stream_md *);
 static shout_metadata_t *
-		_stream_md_shout(const struct stream_md *);
-static void	_stream_md_add(shout_metadata_t *, const char *, const char *);
+		stream_md_shout_(const struct stream_md *);
+static void	stream_md_add_(shout_metadata_t *, const char *, const char *);
 
 static int
-_stream_cfg_server(struct stream *s, cfg_server_t cfg_server)
+stream_cfg_server_(struct stream *s, cfg_server_t cfg_server)
 {
 	switch (cfg_server_get_protocol(cfg_server)) {
 	case CFG_PROTO_HTTP:
@@ -133,7 +133,7 @@ _stream_cfg_server(struct stream *s, cfg_server_t cfg_server)
 }
 
 static int
-_stream_cfg_tls(struct stream *s, cfg_server_t cfg_server)
+stream_cfg_tls_(struct stream *s, cfg_server_t cfg_server)
 {
 #ifdef SHOUT_TLS_AUTO
 	int	tls_req;
@@ -229,7 +229,7 @@ _stream_cfg_tls(struct stream *s, cfg_server_t cfg_server)
 }
 
 static int
-_stream_cfg_stream(struct stream *s, cfg_stream_t cfg_stream)
+stream_cfg_stream_(struct stream *s, cfg_stream_t cfg_stream)
 {
 	if (SHOUTERR_SUCCESS !=
 	    shout_set_mount(s->shout, cfg_stream_get_mountpoint(cfg_stream))) {
@@ -352,7 +352,7 @@ _stream_cfg_stream(struct stream *s, cfg_stream_t cfg_stream)
 }
 
 void
-_stream_reset(struct stream *s)
+stream_reset_(struct stream *s)
 {
 	if (!s->shout)
 		return;
@@ -365,7 +365,7 @@ _stream_reset(struct stream *s)
 }
 
 static void
-_stream_md_select(struct stream_md *smd, mdata_t md)
+stream_md_select_(struct stream_md *smd, mdata_t md)
 {
 	smd->artist = NULL;
 	smd->title = NULL;
@@ -382,15 +382,15 @@ _stream_md_select(struct stream_md *smd, mdata_t md)
 }
 
 static int
-_stream_md_equal(const struct stream_md *a, const struct stream_md *b)
+stream_md_equal_(const struct stream_md *a, const struct stream_md *b)
 {
-	return (_stream_str_equal(a->artist, b->artist) &&
-	    _stream_str_equal(a->title, b->title) &&
-	    _stream_str_equal(a->song, b->song));
+	return (stream_str_equal_(a->artist, b->artist) &&
+	    stream_str_equal_(a->title, b->title) &&
+	    stream_str_equal_(a->song, b->song));
 }
 
 static int
-_stream_str_equal(const char *a, const char *b)
+stream_str_equal_(const char *a, const char *b)
 {
 	if (NULL == a || NULL == b)
 		return (a == b);
@@ -398,7 +398,7 @@ _stream_str_equal(const char *a, const char *b)
 }
 
 static void
-_stream_md_clear(struct stream_md *smd)
+stream_md_clear_(struct stream_md *smd)
 {
 	xfree(smd->artist);
 	smd->artist = NULL;
@@ -409,7 +409,7 @@ _stream_md_clear(struct stream_md *smd)
 }
 
 static shout_metadata_t *
-_stream_md_shout(const struct stream_md *smd)
+stream_md_shout_(const struct stream_md *smd)
 {
 	shout_metadata_t	*shout_md;
 
@@ -424,16 +424,16 @@ _stream_md_shout(const struct stream_md *smd)
 	 * desired effect of letting newer-than-2.3.1 versions of Icecast know
 	 * which encoding we're using.
 	 */
-	_stream_md_add(shout_md, "charset", "UTF-8");
-	_stream_md_add(shout_md, "artist", smd->artist);
-	_stream_md_add(shout_md, "title", smd->title);
-	_stream_md_add(shout_md, "song", smd->song);
+	stream_md_add_(shout_md, "charset", "UTF-8");
+	stream_md_add_(shout_md, "artist", smd->artist);
+	stream_md_add_(shout_md, "title", smd->title);
+	stream_md_add_(shout_md, "song", smd->song);
 
 	return (shout_md);
 }
 
 static void
-_stream_md_add(shout_metadata_t *shout_md, const char *name,
+stream_md_add_(shout_metadata_t *shout_md, const char *name,
     const char *value)
 {
 	if (NULL == value)
@@ -479,7 +479,7 @@ stream_destroy(struct stream **s_p)
 {
 	struct stream	*s = *s_p;
 
-	_stream_md_clear(&s->md_sent);
+	stream_md_clear_(&s->md_sent);
 	shout_free(s->shout);
 	xfree(s->name);
 	xfree(s);
@@ -513,10 +513,10 @@ stream_configure(struct stream *s)
 		return (-1);
 	}
 
-	if (0 != _stream_cfg_server(s, cfg_server) ||
-	    0 != _stream_cfg_tls(s, cfg_server) ||
-	    0 != _stream_cfg_stream(s, cfg_stream)) {
-		_stream_reset(s);
+	if (0 != stream_cfg_server_(s, cfg_server) ||
+	    0 != stream_cfg_tls_(s, cfg_server) ||
+	    0 != stream_cfg_stream_(s, cfg_stream)) {
+		stream_reset_(s);
 		return (-1);
 	}
 
@@ -524,7 +524,7 @@ stream_configure(struct stream *s)
 	if (0 > cfg_intake_validate(cfg_intake, NULL)) {
 		log_error("stream: %s: referencing unconfigured intake (%s)",
 		    s->name, cfg_intake_get_name(cfg_intake));
-		_stream_reset(s);
+		stream_reset_(s);
 		return (-1);
 	}
 
@@ -544,10 +544,10 @@ stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 	if (md == NULL || mdata_get_name(md) == NULL)
 		return (-1);
 
-	_stream_md_select(&next, md);
-	if (_stream_md_equal(&next, &s->md_sent)) {
+	stream_md_select_(&next, md);
+	if (stream_md_equal_(&next, &s->md_sent)) {
 		log_debug("stream: %s: metadata unchanged", s->name);
-		_stream_md_clear(&next);
+		stream_md_clear_(&next);
 		return (0);
 	}
 
@@ -557,16 +557,16 @@ stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 		log_info("stream metadata: artist=\"%s\" title=\"%s\"",
 		    next.artist, next.title);
 
-	shout_md = _stream_md_shout(&next);
+	shout_md = stream_md_shout_(&next);
 	ret = stream_libshout.shout_set_metadata(s->shout, shout_md);
 	shout_metadata_free(shout_md);
 	if (ret != SHOUTERR_SUCCESS) {
 		log_warning("shout_set_metadata: error %d", ret);
-		_stream_md_clear(&next);
+		stream_md_clear_(&next);
 		return (-1);
 	}
 
-	_stream_md_clear(&s->md_sent);
+	stream_md_clear_(&s->md_sent);
 	s->md_sent = next;
 
 	if (md_str != NULL && *md_str == NULL)
@@ -580,7 +580,7 @@ stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 void
 stream_forget_metadata(struct stream *s)
 {
-	_stream_md_clear(&s->md_sent);
+	stream_md_clear_(&s->md_sent);
 }
 
 int

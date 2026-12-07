@@ -58,7 +58,7 @@ volatile sig_atomic_t	 quit;
 
 void		sig_handler(int);
 
-static char *	_build_reencode_cmd(const char *, const char *, cfg_stream_t,
+static char *	build_reencode_cmd_(const char *, const char *, cfg_stream_t,
 				    mdata_t);
 static FILE *	openResource(stream_t, const char *, int *, mdata_t *,
 			     int *, long *);
@@ -94,7 +94,7 @@ sig_handler(int sig)
 }
 
 static char *
-_build_reencode_cmd(const char *extension, const char *filename,
+build_reencode_cmd_(const char *extension, const char *filename,
     cfg_stream_t cfg_stream, mdata_t md)
 {
 	cfg_decoder_t		 decoder;
@@ -298,7 +298,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	if (cfg_stream_get_encoder(cfg_stream)) {
 		int	stderr_fd = -1;
 
-		pCommandString = _build_reencode_cmd(extension, filename,
+		pCommandString = build_reencode_cmd_(extension, filename,
 		    cfg_stream, md);
 		if (NULL == pCommandString) {
 			mdata_destroy(&md);
@@ -318,9 +318,8 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 				log_alert("dup: %s", strerror(errno));
 				exit(1);
 			}
-			if ((fd = open(_PATH_DEVNULL, O_RDWR, 0)) == -1) {
-				log_alert("%s: %s", _PATH_DEVNULL,
-				    strerror(errno));
+			if ((fd = open("/dev/null", O_RDWR, 0)) == -1) {
+				log_alert("/dev/null: %s", strerror(errno));
 				exit(1);
 			}
 

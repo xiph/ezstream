@@ -7,7 +7,7 @@
 
 #include "check_cfg.h"
 
-static void	_il_cb(cfg_intake_t, void *);
+static void	il_cb_(cfg_intake_t, void *);
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
@@ -16,7 +16,7 @@ void	teardown_checked(void);
 cfg_intake_list_t	intakes;
 
 static void
-_il_cb(cfg_intake_t in, void *arg)
+il_cb_(cfg_intake_t in, void *arg)
 {
 	int	*count = (int *)arg;
 
@@ -38,7 +38,7 @@ START_TEST(test_intake_list_get)
 
 	(void)cfg_intake_list_get(intakes, "test2");
 	ck_assert_uint_eq(cfg_intake_list_nentries(intakes), 2);
-	cfg_intake_list_foreach(intakes, _il_cb, &count);
+	cfg_intake_list_foreach(intakes, il_cb_, &count);
 	ck_assert_int_eq(count, 2);
 }
 END_TEST

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2007 - 2022 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2007 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __PLAYLIST_H__
-#define __PLAYLIST_H__
+#ifndef EZ_PLAYLIST_H
+#define EZ_PLAYLIST_H
 
 typedef struct playlist *	playlist_t;
 
@@ -106,4 +106,4 @@ void		playlist_shuffle(playlist_t);
  */
 const char *	playlist_get_location(playlist_t);
 
-#endif /* __PLAYLIST_H__ */
+#endif /* EZ_PLAYLIST_H */

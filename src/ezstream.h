@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2007 - 2016 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2007 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __EZSTREAM_H__
-#define __EZSTREAM_H__
+#ifndef EZ_EZSTREAM_H
+#define EZ_EZSTREAM_H
 
 #ifdef HAVE_CONFIG_H
 # include "config.h"
@@ -36,9 +36,6 @@
 # include <libgen.h>
 #endif /* HAVE_LIBGEN_H && !__linux__ */
 #include <limits.h>
-#ifdef HAVE_PATHS_H
-# include <paths.h>
-#endif /* HAVE_PATHS_H */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,12 +47,8 @@
 #include "cfg.h"
 #include "log.h"
 
-#ifndef _PATH_DEVNULL
-# define _PATH_DEVNULL		"/dev/null"
-#endif /* !_PATH_DEVNULL */
-
 #ifndef PATH_MAX
 # define PATH_MAX		256
 #endif /* !PATH_MAX */
 
-#endif /* __EZSTREAM_H__ */
+#endif /* EZ_EZSTREAM_H */

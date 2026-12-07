@@ -19,8 +19,8 @@ Suite * mdata_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
-static void	_check_run_program_at(const char *);
-static void	_write_program(const char *);
+static void	check_run_program_at_(const char *);
+static void	write_program_(const char *);
 
 mdata_t md;
 
@@ -154,7 +154,7 @@ START_TEST(test_mdata_run_program)
 END_TEST
 
 static void
-_check_run_program_at(const char *path)
+check_run_program_at_(const char *path)
 {
 	char	*target;
 
@@ -174,7 +174,7 @@ START_TEST(test_mdata_run_program_space)
 	(void)unlink(BUILDDIR "/check_mdata-space dir/meta.sh");
 	(void)rmdir(BUILDDIR "/check_mdata-space dir");
 	ck_assert_int_eq(mkdir(BUILDDIR "/check_mdata-space dir", 0755), 0);
-	_check_run_program_at(BUILDDIR "/check_mdata-space dir/meta.sh");
+	check_run_program_at_(BUILDDIR "/check_mdata-space dir/meta.sh");
 	ck_assert_int_eq(rmdir(BUILDDIR "/check_mdata-space dir"), 0);
 }
 END_TEST
@@ -182,19 +182,19 @@ END_TEST
 START_TEST(test_mdata_run_program_metachar)
 {
 	(void)unlink(BUILDDIR "/check_mdata-injected");
-	_check_run_program_at(BUILDDIR "/check_mdata-meta;touch check_mdata-injected");
+	check_run_program_at_(BUILDDIR "/check_mdata-meta;touch check_mdata-injected");
 	ck_assert_int_ne(access(BUILDDIR "/check_mdata-injected", F_OK), 0);
 }
 END_TEST
 
 START_TEST(test_mdata_run_program_relative)
 {
-	_check_run_program_at("check_mdata-meta.sh");
+	check_run_program_at_("check_mdata-meta.sh");
 }
 END_TEST
 
 static void
-_write_program(const char *path)
+write_program_(const char *path)
 {
 	FILE	*fp;
 
@@ -211,7 +211,7 @@ START_TEST(test_mdata_run_program_world_writeable_dir)
 	(void)unlink(BUILDDIR "/check_mdata-shared/meta.sh");
 	(void)rmdir(BUILDDIR "/check_mdata-shared");
 	ck_assert_int_eq(mkdir(BUILDDIR "/check_mdata-shared", 0700), 0);
-	_write_program(BUILDDIR "/check_mdata-shared/meta.sh");
+	write_program_(BUILDDIR "/check_mdata-shared/meta.sh");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_mdata-shared", 0777), 0);
 
 	ck_assert_int_ne(mdata_run_program(md,

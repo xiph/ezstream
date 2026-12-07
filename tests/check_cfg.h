@@ -1,5 +1,5 @@
-#ifndef __CHECK_CFG_H__
-#define __CHECK_CFG_H__
+#ifndef EZ_CHECK_CFG_H
+#define EZ_CHECK_CFG_H
 
 #define TEST_EMPTYSTR(setter)	do {					\
 	const char	*errstr;					\
@@ -221,4 +221,4 @@
 	ck_assert_int_eq(getter(obj), -20);				\
 } while (0)
 
-#endif /* __CHECK_CFG_H__ */
+#endif /* EZ_CHECK_CFG_H */

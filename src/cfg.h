@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_H__
-#define __CFG_H__
+#ifndef EZ_CFG_H
+#define EZ_CFG_H
 
 #define PLACEHOLDER_METADATA	"@M@"
 #define PLACEHOLDER_ARTIST	"@a@"
@@ -93,4 +93,4 @@ int	cfg_get_metadata_refresh_interval(void);
 int	cfg_get_metadata_normalize_strings(void);
 int	cfg_get_metadata_no_updates(void);
 
-#endif /* __CFG_H__ */
+#endif /* EZ_CFG_H */

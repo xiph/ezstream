@@ -35,15 +35,15 @@ static struct cfg_program	cfg_program;
 static struct cfg		cfg;
 static struct cfg		cfg_tmp;
 
-static void	_cfg_reset(struct cfg *);
-static void	_cfg_switch(struct cfg *, struct cfg *);
-static int	_cfg_load(void);
-static void	_cfg_save(void);
-static void	_cfg_restore(void);
-static void	_cfg_commit(void);
+static void	cfg_reset_(struct cfg *);
+static void	cfg_switch_(struct cfg *, struct cfg *);
+static int	cfg_load_(void);
+static void	cfg_save_(void);
+static void	cfg_restore_(void);
+static void	cfg_commit_(void);
 
 static void
-_cfg_reset(struct cfg *c)
+cfg_reset_(struct cfg *c)
 {
 	cfg_stream_list_destroy(&c->streams);
 	cfg_server_list_destroy(&c->servers);
@@ -59,7 +59,7 @@ _cfg_reset(struct cfg *c)
 }
 
 static void
-_cfg_switch(struct cfg *a, struct cfg *b)
+cfg_switch_(struct cfg *a, struct cfg *b)
 {
 	struct cfg	tmp;
 
@@ -69,7 +69,7 @@ _cfg_switch(struct cfg *a, struct cfg *b)
 }
 
 static int
-_cfg_load(void)
+cfg_load_(void)
 {
 	switch (cfg_program.config_type) {
 	case CFG_TYPE_XMLFILE:
@@ -85,32 +85,32 @@ _cfg_load(void)
 }
 
 static void
-_cfg_save(void)
+cfg_save_(void)
 {
-	_cfg_reset(&cfg_tmp);
-	_cfg_switch(&cfg_tmp, &cfg);
-	_cfg_reset(&cfg);
+	cfg_reset_(&cfg_tmp);
+	cfg_switch_(&cfg_tmp, &cfg);
+	cfg_reset_(&cfg);
 }
 
 static void
-_cfg_restore(void)
+cfg_restore_(void)
 {
-	_cfg_reset(&cfg);
-	_cfg_switch(&cfg, &cfg_tmp);
-	_cfg_reset(&cfg_tmp);
+	cfg_reset_(&cfg);
+	cfg_switch_(&cfg, &cfg_tmp);
+	cfg_reset_(&cfg_tmp);
 }
 
 static void
-_cfg_commit(void)
+cfg_commit_(void)
 {
-	_cfg_reset(&cfg_tmp);
+	cfg_reset_(&cfg_tmp);
 }
 
 int
 cfg_init(void)
 {
-	_cfg_reset(&cfg);
-	_cfg_commit();
+	cfg_reset_(&cfg);
+	cfg_commit_();
 	return (0);
 }
 
@@ -123,12 +123,12 @@ cfg_exit(void)
 int
 cfg_file_reload(void)
 {
-	_cfg_save();
-	if (0 > _cfg_load()) {
-		_cfg_restore();
+	cfg_save_();
+	if (0 > cfg_load_()) {
+		cfg_restore_();
 		return (-1);
 	}
-	_cfg_commit();
+	cfg_commit_();
 
 	return (0);
 }

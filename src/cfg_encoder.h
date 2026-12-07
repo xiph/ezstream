@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -14,8 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#ifndef __CFG_ENCODER_H__
-#define __CFG_ENCODER_H__
+#ifndef EZ_CFG_ENCODER_H
+#define EZ_CFG_ENCODER_H
 
 #include "cfg_stream.h"
 
@@ -58,4 +58,4 @@ enum cfg_stream_format
 const char *
 	cfg_encoder_get_program(cfg_encoder_t);
 
-#endif /* __CFG_ENCODER_H__ */
+#endif /* EZ_CFG_ENCODER_H */

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -27,29 +27,29 @@
 
 #include "log.h"
 
-static unsigned int	_log_verbosity;
+static unsigned int	log_verbosity_;
 
-static int	_log(enum log_levels, const char *, ...)
+static int	log_(enum log_levels, const char *, ...)
     ATTRIBUTE_NONNULL(2)
     ATTRIBUTE_FORMAT(printf, 2, 3);
-static int	_vlog(enum log_levels, const char *, va_list)
+static int	vlog_(enum log_levels, const char *, va_list)
     ATTRIBUTE_NONNULL(2);
 
 static int
-_log(enum log_levels lvl, const char *fmt, ...)
+log_(enum log_levels lvl, const char *fmt, ...)
 {
 	va_list ap;
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(lvl, fmt, ap);
+	ret = vlog_(lvl, fmt, ap);
 	va_end(ap);
 
 	return (ret);
 }
 
 static int
-_vlog(enum log_levels lvl, const char *fmt, va_list ap)
+vlog_(enum log_levels lvl, const char *fmt, va_list ap)
 {
 	va_list ap2;
 	int	p;
@@ -65,18 +65,18 @@ _vlog(enum log_levels lvl, const char *fmt, va_list ap)
 		p = LOG_WARNING;
 		break;
 	case NOTICE:
-		if (_log_verbosity < 1)
+		if (log_verbosity_ < 1)
 			return (0);
 		p = LOG_NOTICE;
 		break;
 	case INFO:
-		if (_log_verbosity < 2)
+		if (log_verbosity_ < 2)
 			return (0);
 		p = LOG_INFO;
 		break;
 	case DEBUG:
 	default:
-		if (_log_verbosity < 3)
+		if (log_verbosity_ < 3)
 			return (0);
 		p = LOG_DEBUG;
 		break;
@@ -107,7 +107,7 @@ log_exit(void)
 void
 log_set_verbosity(unsigned int verbosity)
 {
-	_log_verbosity = verbosity;
+	log_verbosity_ = verbosity;
 }
 
 int
@@ -119,7 +119,7 @@ log_syserr(enum log_levels lvl, int error, const char *pfx)
 	if (!error)
 		return (0);
 	(void)snprintf(errbuf, sizeof(errbuf), "%s", strerror(error));
-	ret = _log(lvl, "%s%s%s",
+	ret = log_(lvl, "%s%s%s",
 	    pfx ? pfx : "",
 	    pfx ? ": " : "",
 	    errbuf);
@@ -134,7 +134,7 @@ log_alert(const char *fmt, ...)
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(ALERT, fmt, ap);
+	ret = vlog_(ALERT, fmt, ap);
 	va_end(ap);
 
 	return (ret);
@@ -147,7 +147,7 @@ log_error(const char *fmt, ...)
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(ERROR, fmt, ap);
+	ret = vlog_(ERROR, fmt, ap);
 	va_end(ap);
 
 	return (ret);
@@ -160,7 +160,7 @@ log_warning(const char *fmt, ...)
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(WARNING, fmt, ap);
+	ret = vlog_(WARNING, fmt, ap);
 	va_end(ap);
 
 	return (ret);
@@ -173,7 +173,7 @@ log_notice(const char *fmt, ...)
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(NOTICE, fmt, ap);
+	ret = vlog_(NOTICE, fmt, ap);
 	va_end(ap);
 
 	return (ret);
@@ -186,7 +186,7 @@ log_info(const char *fmt, ...)
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(INFO, fmt, ap);
+	ret = vlog_(INFO, fmt, ap);
 	va_end(ap);
 
 	return (ret);
@@ -199,7 +199,7 @@ log_debug(const char *fmt, ...)
 	int	ret;
 
 	va_start(ap, fmt);
-	ret = _vlog(DEBUG, fmt, ap);
+	ret = vlog_(DEBUG, fmt, ap);
 	va_end(ap);
 
 	return (ret);
