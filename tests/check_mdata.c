@@ -241,47 +241,6 @@ START_TEST(test_mdata_run_program_read_error)
 }
 END_TEST
 
-START_TEST(test_mdata_strformat)
-{
-	char	buf[BUFSIZ];
-	int	ret;
-
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
-	ret = mdata_strformat(md, buf, sizeof(buf), "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_int_eq(ret, (int)strlen(buf));
-	ck_assert_str_eq(buf,
-	    "test artist/test album/test title"
-	    "/" SRCDIR "/test01-artist+album+title.ogg"
-	    "/test artist - test title - test album");
-
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
-	ret = mdata_strformat(md, buf, sizeof(buf), "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_int_eq(ret, (int)strlen(buf));
-	ck_assert_str_eq(buf,
-	    "test artist//"
-	    "/" SRCDIR "/test12-artist.ogg"
-	    "/test artist");
-
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
-	ret = mdata_strformat(md, buf, sizeof(buf), "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_int_eq(ret, (int)strlen(buf));
-	ck_assert_str_eq(buf,
-	    "//test title"
-	    "/" SRCDIR "/test15-title.ogg"
-	    "/test title");
-
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
-	ret = mdata_strformat(md, buf, sizeof(buf), "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_int_eq(ret, (int)strlen(buf));
-	ck_assert_str_eq(buf,
-	    "//"
-	    "/" SRCDIR "/test16-nometa.ogg"
-	    "/");
-
-	ck_assert_int_lt(mdata_strformat(md, buf, sizeof(buf), NULL), 0);
-}
-END_TEST
-
 START_TEST(test_mdata_format)
 {
 	char	 xs[2 * BUFSIZ];
@@ -296,6 +255,32 @@ START_TEST(test_mdata_format)
 	    "/" SRCDIR "/test01-artist+album+title.ogg"
 	    "/test artist - test title - test album");
 	xfree(str);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
+	ck_assert_str_eq(str,
+	    "test artist//"
+	    "/" SRCDIR "/test12-artist.ogg"
+	    "/test artist");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
+	ck_assert_str_eq(str,
+	    "//test title"
+	    "/" SRCDIR "/test15-title.ogg"
+	    "/test title");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
+	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
+	ck_assert_str_eq(str,
+	    "//"
+	    "/" SRCDIR "/test16-nometa.ogg"
+	    "/");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
 
 	memset(xs, 'x', sizeof(xs) - 1);
 	xs[sizeof(xs) - 1] = '\0';
@@ -326,7 +311,6 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
 	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
 	tcase_add_test(tc_mdata, test_mdata_run_program_popen_error);
-	tcase_add_test(tc_mdata, test_mdata_strformat);
 	tcase_add_test(tc_mdata, test_mdata_format);
 	suite_add_tcase(s, tc_mdata);
 

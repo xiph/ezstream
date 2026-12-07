@@ -455,16 +455,16 @@ stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 	}
 
 	if (cfg_get_metadata_format_str()) {
-		char	buf[BUFSIZ];
+		char	*formatted;
 
-		mdata_strformat(md, buf, sizeof(buf),
-		    cfg_get_metadata_format_str());
+		formatted = mdata_format(md, cfg_get_metadata_format_str());
 		if (SHOUTERR_SUCCESS !=
-		    shout_metadata_add(shout_md, "song", buf)) {
+		    shout_metadata_add(shout_md, "song", formatted)) {
 			log_syserr(ALERT, ENOMEM, "shout_metadata_add");
 			exit(1);
 		}
-		log_info("stream metadata: formatted: %s", buf);
+		log_info("stream metadata: formatted: %s", formatted);
+		xfree(formatted);
 	} else {
 		if (mdata_get_artist(md) && mdata_get_title(md)) {
 			if (SHOUTERR_SUCCESS != shout_metadata_add(shout_md,

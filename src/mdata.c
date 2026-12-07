@@ -458,24 +458,6 @@ mdata_get_length(struct mdata *md)
 	return (md->length);
 }
 
-int
-mdata_strformat(struct mdata *md, char *buf, size_t bufsize, const char *format)
-{
-	char	*str;
-	int	 ret;
-
-	if (format == NULL)
-		return (-1);
-
-	str = mdata_format(md, format);
-	ret = (int)strlen(str);
-
-	strlcpy(buf, str, bufsize);
-	xfree(str);
-
-	return (ret);
-}
-
 char *
 mdata_format(struct mdata *md, const char *format)
 {
