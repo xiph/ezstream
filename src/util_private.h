@@ -32,6 +32,7 @@ struct util_libc {
 	int	(*fflush)(FILE *);
 	int	(*atexit)(void (*)(void));
 	int	(*stat)(const char *, struct stat *);
+	int	(*pclose)(FILE *);
 };
 
 #ifdef EZ_TEST_HOOKS

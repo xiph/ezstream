@@ -22,6 +22,7 @@
 #include <sys/types.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <ctype.h>
 #include <errno.h>
@@ -54,7 +55,8 @@ struct util_libc	 util_libc = {
 	fprintf,
 	fflush,
 	atexit,
-	stat
+	stat,
+	pclose
 };
 
 static char		*pidfile_path;
@@ -447,4 +449,27 @@ util_trusted_program(const char *path)
 	}
 
 	return (xstrdup(resolved));
+}
+
+int
+util_pclose(FILE *fp, const char *name)
+{
+	int	status;
+
+	status = util_libc.pclose(fp);
+	if (0 > status) {
+		log_error("%s: %s", name, strerror(errno));
+		return (-1);
+	}
+	if (WIFSIGNALED(status)) {
+		log_error("%s: exited with signal %d", name, WTERMSIG(status));
+		return (-1);
+	}
+	if (0 != WEXITSTATUS(status)) {
+		log_error("%s: exited with error code %d", name,
+		    WEXITSTATUS(status));
+		return (-1);
+	}
+
+	return (0);
 }

@@ -15,7 +15,7 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static void	_check_program_at(const char *);
-static void	_write_program(const char *);
+static void	_write_program(const char *, const char *);
 
 START_TEST(test_playlist_file)
 {
@@ -138,14 +138,15 @@ START_TEST(test_playlist_program_relative)
 END_TEST
 
 static void
-_write_program(const char *path)
+_write_program(const char *path, const char *body)
 {
 	FILE	*fp;
 
 	(void)unlink(path);
 	fp = fopen(path, "w");
 	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_ge(fputs("#!/bin/sh\necho track.ogg\n", fp), 0);
+	ck_assert_int_ge(fputs("#!/bin/sh\n", fp), 0);
+	ck_assert_int_ge(fputs(body, fp), 0);
 	ck_assert_int_eq(fclose(fp), 0);
 	ck_assert_int_eq(chmod(path, 0755), 0);
 }
@@ -155,7 +156,8 @@ START_TEST(test_playlist_program_world_writeable_dir)
 	(void)unlink(BUILDDIR "/check_playlist-shared/play.sh");
 	(void)rmdir(BUILDDIR "/check_playlist-shared");
 	ck_assert_int_eq(mkdir(BUILDDIR "/check_playlist-shared", 0700), 0);
-	_write_program(BUILDDIR "/check_playlist-shared/play.sh");
+	_write_program(BUILDDIR "/check_playlist-shared/play.sh",
+	    "echo track.ogg\n");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_playlist-shared", 0777), 0);
 
 	ck_assert_ptr_eq(playlist_program(
@@ -170,7 +172,7 @@ START_TEST(test_playlist_program_recheck)
 {
 	playlist_t	p;
 
-	_write_program(BUILDDIR "/check_playlist-recheck.sh");
+	_write_program(BUILDDIR "/check_playlist-recheck.sh", "echo track.ogg\n");
 	p = playlist_program(BUILDDIR "/check_playlist-recheck.sh");
 	ck_assert_ptr_ne(p, NULL);
 	ck_assert_str_eq(playlist_get_next(p), "track.ogg");
@@ -180,6 +182,28 @@ START_TEST(test_playlist_program_recheck)
 
 	playlist_free(&p);
 	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-recheck.sh"), 0);
+}
+END_TEST
+
+START_TEST(test_playlist_program_failure)
+{
+	playlist_t	p;
+
+	_write_program(BUILDDIR "/check_playlist-exit1.sh",
+	    "echo track.ogg\nexit 1\n");
+	p = playlist_program(BUILDDIR "/check_playlist-exit1.sh");
+	ck_assert_ptr_ne(p, NULL);
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+	playlist_free(&p);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-exit1.sh"), 0);
+
+	_write_program(BUILDDIR "/check_playlist-killed.sh",
+	    "echo track.ogg\nkill -9 $$\n");
+	p = playlist_program(BUILDDIR "/check_playlist-killed.sh");
+	ck_assert_ptr_ne(p, NULL);
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+	playlist_free(&p);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-killed.sh"), 0);
 }
 END_TEST
 
@@ -212,6 +236,7 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program_relative);
 	tcase_add_test(tc_playlist, test_playlist_program_world_writeable_dir);
 	tcase_add_test(tc_playlist, test_playlist_program_recheck);
+	tcase_add_test(tc_playlist, test_playlist_program_failure);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	suite_add_tcase(s, tc_playlist);
 

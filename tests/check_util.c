@@ -26,6 +26,7 @@ static int	_fail_fprintf(FILE *, const char *, ...);
 static int	_fail_fflush(FILE *);
 static int	_fail_atexit(void (*)(void));
 static int	_fail_stat(const char *, struct stat *);
+static int	_fail_pclose(FILE *);
 static int	_foreign_owner_stat(const char *, struct stat *);
 static void	_check_pid_file_error(const char *, int);
 static void	_write_program(const char *);
@@ -70,6 +71,14 @@ _fail_stat(const char *path, struct stat *sb)
 	(void)path;
 	(void)sb;
 	errno = EIO;
+	return (-1);
+}
+
+static int
+_fail_pclose(FILE *fp)
+{
+	(void)pclose(fp);
+	errno = ECHILD;
 	return (-1);
 }
 
@@ -417,6 +426,37 @@ START_TEST(test_util_trusted_program_stat_error)
 }
 END_TEST
 
+START_TEST(test_util_pclose)
+{
+	FILE	*fp;
+
+	fp = popen("exit 0", "r");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_eq(util_pclose(fp, "exit 0"), 0);
+
+	fp = popen("exit 3", "r");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_eq(util_pclose(fp, "exit 3"), -1);
+
+	fp = popen("kill -9 $$", "r");
+	ck_assert_ptr_ne(fp, NULL);
+	ck_assert_int_eq(util_pclose(fp, "kill -9 $$"), -1);
+}
+END_TEST
+
+START_TEST(test_util_pclose_error)
+{
+	const struct util_libc	 libc = util_libc;
+	FILE			*fp;
+
+	fp = popen("exit 0", "r");
+	ck_assert_ptr_ne(fp, NULL);
+	util_libc.pclose = _fail_pclose;
+	ck_assert_int_eq(util_pclose(fp, "exit 0"), -1);
+	util_libc = libc;
+}
+END_TEST
+
 Suite *
 util_suite(void)
 {
@@ -441,6 +481,8 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_trusted_program_directories);
 	tcase_add_test(tc_util, test_util_trusted_program_owner);
 	tcase_add_test(tc_util, test_util_trusted_program_stat_error);
+	tcase_add_test(tc_util, test_util_pclose);
+	tcase_add_test(tc_util, test_util_pclose_error);
 	suite_add_tcase(s, tc_util);
 
 	return (s);

@@ -694,7 +694,7 @@ user running
 and must not be writable by others
 .Pq except directories with the sticky bit set .
 .It
-The program must write one line to standard output and exit.
+The program must write one line to standard output and exit with status 0.
 .It
 The program must not require arbitrary command line options to function.
 A wrapper script must be used if there is no other way.

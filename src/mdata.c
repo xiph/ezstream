@@ -20,8 +20,6 @@
 
 #include "compat.h"
 
-#include <sys/wait.h>
-
 #include <errno.h>
 #if defined(HAVE_LIBGEN_H) && !defined(__linux__)
 # include <libgen.h>
@@ -204,7 +202,6 @@ _mdata_run(const char *program, enum mdata_request md_req)
 	size_t		 cmd_size;
 	char		 buf[BUFSIZ];
 	FILE		*fp;
-	int		 ret;
 
 	switch (md_req) {
 	case MDATA_ARTIST:
@@ -247,19 +244,8 @@ _mdata_run(const char *program, enum mdata_request md_req)
 		pclose(fp);
 		exit(1);
 	}
-	ret = pclose(fp);
-	if (0 > ret) {
-		log_error("%s: %s", program, strerror(errno));
+	if (0 > util_pclose(fp, program))
 		return (NULL);
-	} else if (WIFSIGNALED(ret)) {
-		log_error("%s: exited with signal %d", program,
-		    WTERMSIG(ret));
-		return (NULL);
-	} else if (0 != WEXITSTATUS(ret)) {
-		log_error("%s: exited with error code %d", program,
-		    WEXITSTATUS(ret));
-		return (NULL);
-	}
 
 	if (strlen(buf) == sizeof(buf) - 1)
 		log_warning("metadata output truncated: %s%s", program, arg);

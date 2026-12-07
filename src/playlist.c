@@ -136,15 +136,12 @@ _playlist_run_program(struct playlist *pl)
 	command = util_shellquote_program(program);
 	xfree(program);
 	fflush(NULL);
-	errno = 0;
 	log_debug("running command: %s", command);
+	/* popen() does not set errno reliably ... */
+	errno = ENOMEM;
 	if ((filep = popen(command, "r")) == NULL) {
-		/* popen() does not set errno reliably ... */
-		if (errno)
-			log_error("execution error: %s: %s", pl->filename,
-			    strerror(errno));
-		else
-			log_error("execution error: %s", pl->filename);
+		log_error("execution error: %s: %s", pl->filename,
+		    strerror(errno));
 		xfree(command);
 		return (NULL);
 	}
@@ -153,13 +150,14 @@ _playlist_run_program(struct playlist *pl)
 	if (NULL == fgets(buf, (int)sizeof(buf), filep)) {
 		if (ferror(filep))
 			log_error("%s: output read error: %s", pl->filename,
-			    strerror(ferror(filep)));
+			    strerror(errno));
 		else
 			log_error("%s: output read error: EOF", pl->filename);
-		pclose(filep);
+		(void)util_pclose(filep, pl->filename);
 		return (NULL);
 	}
-	pclose(filep);
+	if (0 > util_pclose(filep, pl->filename))
+		return (NULL);
 
 	if (strlen(buf) == sizeof(buf) - 1) {
 		log_error("%s: output too long", pl->filename);

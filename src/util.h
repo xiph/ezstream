@@ -16,6 +16,8 @@
 #ifndef __UTIL_H__
 #define __UTIL_H__
 
+#include <stdio.h>
+
 #ifndef UTIL_DEFAULT_PROGNAME
 # define UTIL_DEFAULT_PROGNAME  "ezstream"
 #endif /* !UTIL_DEFAULT_PROGNAME */
@@ -36,5 +38,6 @@ char *	util_expand_words(const char *, struct util_dict[]);
 char *	util_shellquote(const char *);
 char *	util_shellquote_program(const char *);
 char *	util_trusted_program(const char *);
+int	util_pclose(FILE *, const char *);
 
 #endif /* __UTIL_H__ */
