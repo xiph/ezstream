@@ -6,7 +6,7 @@ SUBDIRS 	 = build-aux compat doc examples m4 src tests
 dist_doc_DATA	 = COPYING NEWS README.md
 
 EXTRA_DIST	 = \
-	autogen.sh \
+	AGENTS.md autogen.sh \
 	m4/attribute.m4 m4/ccflags.m4 m4/libshout.m4 m4/libxml2.m4 \
 	m4/progname.m4 m4/taglib.m4 m4/vars.m4
 
