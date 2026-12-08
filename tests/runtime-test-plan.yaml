@@ -720,7 +720,7 @@ scenarios:
   - id: config-without-default-stream
     title: Configurations without a usable stream
     refs: ["GH#42"]
-    status: will-change
+    status: expected
     variants:
       - id: ezstream-0.x-config
         config_raw: |
@@ -731,15 +731,25 @@ scenarios:
             <filename>{dir}/player.sh</filename>
             <playlist_program>1</playlist_program>
           </ezstream>
+        expect:
+          exit: 1
+          log_contains:
+            - "{dir}/ezstream.xml[2]: unknown element in document root: url"
+            - "{dir}/ezstream.xml[3]: unknown element in document root: sourcepassword"
+            - "{dir}/ezstream.xml[4]: unknown element in document root: format"
+            - "{dir}/ezstream.xml[5]: unknown element in document root: filename"
+            - "{dir}/ezstream.xml[6]: unknown element in document root: playlist_program"
+            - "stream: default: no configuration"
       - id: named-stream-only
         config:
           stream_extra: "<name>main</name>"
           intake: "<filename>{dir}/list.m3u</filename>"
-    expect:
-      log_contains: ["stream: default: no configuration"]
-      notes: "today unknown elements are ignored silently; GH#42 is to warn
-        about them, hint at ezstream-cfgmigrate for 0.x files and explain
-        the missing default stream"
+        expect:
+          exit: 1
+          log_contains: ["stream: default: no configuration"]
+          log_count: {"unknown element": 0}
+          notes: "only the stream named 'default' (or without a name) is
+            used, as documented"
 
   # ---------------------------------------------------------------- tools
 

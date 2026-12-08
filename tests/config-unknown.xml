@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ezstream>
+
+  <server>
+    <hostname>127.0.0.1</hostname>
+  </server>
+
+  <servers>
+    <!-- comment -->
+    <sever />
+    <server>
+      <!-- comment -->
+      <hostname>127.0.0.1</hostname>
+      <password>hackme</password>
+      <passwd>hackme</passwd>
+    </server>
+  </servers>
+
+  <streams>
+    <steam />
+    <stream>
+      <mount>/stream.ogg</mount>
+      <format>Ogg</format>
+    </stream>
+  </streams>
+
+  <intakes>
+    <intkae />
+    <intake>
+      <filename>playlist.txt</filename>
+      <shufle>Yes</shufle>
+    </intake>
+  </intakes>
+
+  <metadata>
+    <progam>meta.sh</progam>
+  </metadata>
+
+  <decoders>
+    <decodr />
+    <decoder>
+      <program>dec @T@</program>
+      <file_ext>.ogg</file_ext>
+      <file_extension>.oga</file_extension>
+    </decoder>
+  </decoders>
+
+  <encoders>
+    <encodr />
+    <encoder>
+      <format>Ogg</format>
+      <program>enc</program>
+      <file_extension>.ogg</file_extension>
+    </encoder>
+  </encoders>
+
+</ezstream>

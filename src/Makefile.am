@@ -15,6 +15,7 @@ noinst_HEADERS	 = \
 	ezconfig0.h \
 	ezstream.h \
 	log.h \
+	log_private.h \
 	mdata.h \
 	playlist.h \
 	stream.h \

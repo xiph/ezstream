@@ -26,6 +26,14 @@
 #include <syslog.h>
 
 #include "log.h"
+#include "log_private.h"
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct log_libc	 log_libc = {
+	vsyslog
+};
 
 static unsigned int	log_verbosity_;
 
@@ -83,7 +91,7 @@ vlog_(enum log_levels lvl, const char *fmt, va_list ap)
 	};
 
 	va_copy(ap2, ap);
-	vsyslog(p, fmt, ap2);
+	log_libc.vsyslog(p, fmt, ap2);
 	va_end(ap2);
 
 	return (1);
