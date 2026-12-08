@@ -21,10 +21,6 @@
 #include "compat.h"
 
 #include <errno.h>
-#if defined(HAVE_LIBGEN_H) && !defined(__linux__)
-# include <libgen.h>
-#endif /* HAVE_LIBGEN_H && !__linux__ */
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +54,7 @@ enum mdata_request {
 };
 
 static void	mdata_clear_(struct mdata *);
+static char *	mdata_name_from_path_(const char *);
 static char *	mdata_get_name_from_filename_(const char *);
 static void	mdata_generate_songinfo_(struct mdata *);
 static void	mdata_normalize_string_(char **);
@@ -83,34 +80,34 @@ mdata_clear_(struct mdata *md)
 }
 
 static char *
+mdata_name_from_path_(const char *path)
+{
+	const char	*base;
+	char		*tmp, *ext, *name;
+
+	if (NULL == path)
+		return (xstrdup(""));
+
+	base = strrchr(path, '/');
+	tmp = xstrdup(base ? base + 1 : path);
+	if (NULL != (ext = strrchr(tmp, '.')))
+		*ext = '\0';
+	name = util_char2utf8(tmp);
+	xfree(tmp);
+
+	return (name);
+}
+
+static char *
 mdata_get_name_from_filename_(const char *filename)
 {
-	char	*tmp;
-	char	*p1, *p2, *name;
+	char	*name;
 
-	/*
-	 * Make a copy of filename in case basename() is broken and attempts
-	 * to modify its argument.
-	 */
-	tmp = xstrdup(filename);
-	if ((p1 = basename(tmp)) == NULL) {
-		/*
-		 * Some implementations limit the input to PATH_MAX; bail out
-		 * if that is exceeded and an error is returned.
-		 */
-		log_alert("%s: %s", tmp, strerror(errno));
-		exit(1);
-	}
-
-	if ((p2 = strrchr(p1, '.')) != NULL)
-		*p2 = '\0';
-
-	if (strlen(p1) == 0)
+	name = mdata_name_from_path_(filename);
+	if ('\0' == name[0]) {
+		xfree(name);
 		name = xstrdup("[unknown]");
-	else
-		name = util_char2utf8(p1);
-
-	xfree(tmp);
+	}
 
 	return (name);
 }
@@ -462,11 +459,12 @@ mdata_get_length(struct mdata *md)
 char *
 mdata_format(struct mdata *md, const char *format)
 {
-	struct util_dict	 dicts[6];
-	char			*track;
+	struct util_dict	 dicts[7];
+	char			*track, *name;
 	char			*str;
 
 	track = util_char2utf8(mdata_get_filename(md));
+	name = mdata_name_from_path_(mdata_get_filename(md));
 	memset(dicts, 0, sizeof(dicts));
 	dicts[0].from = PLACEHOLDER_ARTIST;
 	dicts[0].to = mdata_get_artist(md) ? mdata_get_artist(md) : "";
@@ -478,9 +476,12 @@ mdata_format(struct mdata *md, const char *format)
 	dicts[3].to = track;
 	dicts[4].from = PLACEHOLDER_STRING;
 	dicts[4].to = mdata_get_songinfo(md) ? mdata_get_songinfo(md) : "";
+	dicts[5].from = PLACEHOLDER_NAME;
+	dicts[5].to = name;
 
 	str = util_expand_words(format, dicts);
 	xfree(track);
+	xfree(name);
 
 	return (str);
 }

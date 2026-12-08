@@ -541,9 +541,10 @@ for more information.
 Default:
 .Em use metadata as contained in media files
 .It Sy \&<format_str\ /\&>
-Set the format of the string that should be used for the
+Set the format of the metadata string that is sent to the server.
+When metadata is queried from an executable, the
 .Sq Li @M@
-placeholder, when quering for metadata from an executable.
+placeholder is replaced with this string as well.
 .Pp
 Default:
 .Li @a@ - @t@
@@ -779,6 +780,12 @@ of encoders with
 .Sy \&<file_ext\ /\&>
 elements.
 Available in
+.Li /ezstream/metadata/format_str .
+.It Sy @n@
+Replaced with the name of the media file, without its directory and file
+extension.
+Empty when streaming from standard input.
+Available only in
 .Li /ezstream/metadata/format_str .
 .It Sy @M@
 Replaced with a metadata string.

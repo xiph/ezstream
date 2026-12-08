@@ -22,6 +22,7 @@
 #define PLACEHOLDER_ALBUM	"@b@"
 #define PLACEHOLDER_TITLE	"@t@"
 #define PLACEHOLDER_TRACK	"@T@"
+#define PLACEHOLDER_NAME	"@n@"
 #define PLACEHOLDER_STRING	"@s@"
 
 #define CFG_DEFAULT		"default"

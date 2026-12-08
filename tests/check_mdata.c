@@ -344,6 +344,48 @@ START_TEST(test_mdata_format_track_charset)
 	ck_assert_str_eq(str, expected);
 	xfree(str);
 	xfree(expected);
+
+	expected = util_char2utf8("caf\xe9");
+	str = mdata_format(md, "@n@");
+	ck_assert_str_eq(str, expected);
+	xfree(str);
+	xfree(expected);
+}
+END_TEST
+
+START_TEST(test_mdata_format_name)
+{
+	char	*str;
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	str = mdata_format(md, "@n@");
+	ck_assert_str_eq(str, "test01-artist+album+title");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
+	    "/music/a.b.ogg"), 0);
+	ck_assert_str_eq(mdata_get_name(md), "[unknown]");
+	str = mdata_format(md, "@n@|@n@");
+	ck_assert_str_eq(str, "a.b|a.b");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", "a"),
+	    0);
+	str = mdata_format(md, "@n@");
+	ck_assert_str_eq(str, "a");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
+	    "/music/.ogg"), 0);
+	str = mdata_format(md, "[@n@]");
+	ck_assert_str_eq(str, "[]");
+	xfree(str);
+
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
+	    0);
+	str = mdata_format(md, "[@n@]");
+	ck_assert_str_eq(str, "[]");
+	xfree(str);
 }
 END_TEST
 
@@ -367,6 +409,7 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_popen_error);
 	tcase_add_test(tc_mdata, test_mdata_format);
 	tcase_add_test(tc_mdata, test_mdata_format_track_charset);
+	tcase_add_test(tc_mdata, test_mdata_format_name);
 	suite_add_tcase(s, tc_mdata);
 
 	return (s);

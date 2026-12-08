@@ -163,6 +163,8 @@
 
     <!-- Metadata format -->
     <format_str>@a@ - @t@</format_str>
+    <!-- Alternative: the media file's name, without directory and extension -->
+    <!-- <format_str>@n@</format_str> -->
 
     <!-- Interval for additional metadata refreshes (default: -1 (none)) -->
     <refresh_interval>-1</refresh_interval>

@@ -66,6 +66,10 @@ environment:
         -vv shows info level; 'metadata unchanged' needs -vvv"
       - "Always run under a hard time limit that also kills (e.g.
         'timeout -k 5 90')"
+      - "Scenarios marked with an ISO-8859-1 locale need one; if only C and
+        C.UTF-8 are installed, build a private one with 'localedef -i de_DE
+        -f ISO-8859-1 {dir}/loc/de_DE.ISO-8859-1' and run with
+        LOCPATH={dir}/loc LC_ALL=de_DE.ISO-8859-1 (glibc)"
   config_template: |
     <?xml version="1.0" encoding="UTF-8"?>
     <ezstream>
@@ -646,9 +650,93 @@ scenarios:
           server: {metadata_updates: [{song: "{dir}/caf?.mp3"}]}
           notes: "@T@ in <format_str> is converted from the locale's charset
             to UTF-8 like the file's name; the byte is invalid in a UTF-8
-            locale and becomes '?', so the request never carries %E9.  In an
-            ISO-8859-1 locale it would become UTF-8 'é' (not run: no such
-            locale was installed)"
+            locale and becomes '?', so the request never carries %E9"
+      - id: non-utf8-file-name-iso-8859-1-locale
+        config:
+          format: MP3
+          intake: "<filename>{dir}/latin1.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><format_str>@T@</format_str></metadata>"
+        run: "as non-utf8-file-name, but run with an ISO-8859-1 locale"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "{dir}/café.mp3 (UTF-8)"}]}
+
+  - id: name-placeholder
+    title: "@n@ is the media file's name without directory and extension"
+    refs: ["GH#38"]
+    status: expected
+    files:
+      mp3.m3u: "{media:a44.mp3}\n"
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in artist) echo P-Artist;; title) echo P-Title;; album) echo;; *) echo P-Song;; esac
+      empty.sh: |
+        #!/bin/sh
+        echo
+    variants:
+      - id: no-program
+        config:
+          format: MP3
+          intake: "<filename>{dir}/mp3.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><format_str>@n@</format_str></metadata>"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: a44}]}
+      - id: metadata-program
+        config:
+          format: MP3
+          intake: "<filename>{dir}/mp3.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/meta.sh</program><format_str>@n@ (@a@)</format_str></metadata>"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "a44 (P-Artist)"}]}
+      - id: stdin
+        config:
+          intake: "<type>stdin</type>"
+          blocks: "<metadata><program>{dir}/meta.sh</program><format_str>[@n@]</format_str></metadata>"
+        run: {stdin: "{media:tone8.ogg}, through a pipe"}
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "[]"}]}
+      - id: non-utf8-file-name
+        config:
+          format: MP3
+          intake: "<filename>{dir}/latin1.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><format_str>@n@</format_str></metadata>"
+        run: "as track-placeholder-path/non-utf8-file-name (LANG=C.UTF-8)"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "caf?"}]}
+      - id: non-utf8-file-name-iso-8859-1-locale
+        config:
+          format: MP3
+          intake: "<filename>{dir}/latin1.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><format_str>@n@</format_str></metadata>"
+        run: "as non-utf8-file-name, but run with an ISO-8859-1 locale"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "café (UTF-8)"}]}
+      - id: program-prints-nothing-control
+        config:
+          format: MP3
+          intake: "<filename>{dir}/mp3.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/empty.sh</program></metadata>"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "[unknown]"}]}
+          notes: "without <format_str>, the fallback name with a metadata
+            program stays '[unknown]'"
+      - id: literal-in-programs-control
+        config:
+          stream_extra: "<encoder>Pass</encoder>"
+          intake: "<filename>{media:tone10.ogg}</filename><stream_once>Yes</stream_once>"
+          blocks: |
+            <decoders><decoder><program>cat @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>Pass</name><format>Ogg</format><program>cat; : @n@</program></encoder></encoders>
+        expect:
+          exit: 0
+          log_contains: ["| cat; : @n@"]
+          notes: "@n@ exists only in <format_str>; in programs it stays text"
 
   - id: program-trust
     title: Playlist and metadata programs must lie in a trusted path

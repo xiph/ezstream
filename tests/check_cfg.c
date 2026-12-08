@@ -173,6 +173,7 @@ START_TEST(test_metadata_format_str)
 
 	ck_assert_int_eq(cfg_set_metadata_format_str(
 	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
+	ck_assert_int_eq(cfg_set_metadata_format_str("@n@@n@", NULL), 0);
 
 	errstr2 = NULL;
 	ck_assert_int_eq(cfg_set_metadata_format_str(
