@@ -41,7 +41,8 @@ static int	log_(enum log_levels, const char *, ...)
     ATTRIBUTE_NONNULL(2)
     ATTRIBUTE_FORMAT(printf, 2, 3);
 static int	vlog_(enum log_levels, const char *, va_list)
-    ATTRIBUTE_NONNULL(2);
+    ATTRIBUTE_NONNULL(2)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static int
 log_(enum log_levels lvl, const char *fmt, ...)
