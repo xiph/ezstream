@@ -739,6 +739,28 @@ scenarios:
           log_contains: ["| cat; : @n@"]
           notes: "@n@ exists only in <format_str>; in programs it stays text"
 
+  - id: placeholders-repeat
+    title: Every placeholder may appear more than once
+    refs: ["GH#38"]
+    status: expected
+    files:
+      mp3.m3u: "{media:a44.mp3}\n"
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in artist) echo PA;; title) echo PT;; album) echo PB;; *) echo PS;; esac
+    config:
+      format: MP3
+      stream_extra: "<encoder>Pass</encoder>"
+      intake: "<filename>{dir}/mp3.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <metadata><program>{dir}/meta.sh</program><format_str>@a@/@a@ @t@/@t@ @b@/@b@ @s@/@s@</format_str></metadata>
+        <decoders><decoder><program>cat @T@; : @t@ @t@ @a@ @a@ @b@ @b@ @M@ @M@</program><file_ext>.mp3</file_ext></decoder></decoders>
+        <encoders><encoder><name>Pass</name><format>MP3</format><program>cat; : @M@ @M@ @a@ @a@ @t@ @t@</program></encoder></encoders>
+    expect:
+      exit: 0
+      log_contains: ["running command: cat '{media:a44.mp3}'; : 'PT' 'PT' 'PA' 'PA' 'PB' 'PB' 'PA/PA PT/PT PB/PB PS/PS' 'PA/PA PT/PT PB/PB PS/PS' | cat; : 'PA/PA PT/PT PB/PB PS/PS' 'PA/PA PT/PT PB/PB PS/PS' 'PA' 'PA' 'PT' 'PT'"]
+      server: {metadata_updates: [{song: "PA/PA PT/PT PB/PB PS/PS"}]}
+
   - id: program-trust
     title: Playlist and metadata programs must lie in a trusted path
     refs: [15b0988]

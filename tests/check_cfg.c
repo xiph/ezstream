@@ -172,26 +172,11 @@ START_TEST(test_metadata_format_str)
 	    "prohibited placeholder " PLACEHOLDER_METADATA);
 
 	ck_assert_int_eq(cfg_set_metadata_format_str(
-	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
-	ck_assert_int_eq(cfg_set_metadata_format_str("@n@@n@", NULL), 0);
-
-	errstr2 = NULL;
-	ck_assert_int_eq(cfg_set_metadata_format_str(
-	    PLACEHOLDER_STRING PLACEHOLDER_STRING, &errstr2), -1);
-	ck_assert_ptr_ne(errstr2, NULL);
-	ck_assert_str_eq(errstr2, "duplicate placeholder " PLACEHOLDER_STRING);
-
-	errstr2 = NULL;
-	ck_assert_int_eq(cfg_set_metadata_format_str(
-	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST, &errstr2), -1);
-	ck_assert_ptr_ne(errstr2, NULL);
-	ck_assert_str_eq(errstr2, "duplicate placeholder " PLACEHOLDER_ARTIST);
-
-	errstr2 = NULL;
-	ck_assert_int_eq(cfg_set_metadata_format_str(
-	    PLACEHOLDER_TITLE PLACEHOLDER_TITLE, &errstr2), -1);
-	ck_assert_ptr_ne(errstr2, NULL);
-	ck_assert_str_eq(errstr2, "duplicate placeholder " PLACEHOLDER_TITLE);
+	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK PLACEHOLDER_NAME PLACEHOLDER_NAME
+	    PLACEHOLDER_STRING PLACEHOLDER_STRING
+	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST
+	    PLACEHOLDER_TITLE PLACEHOLDER_TITLE
+	    PLACEHOLDER_ALBUM PLACEHOLDER_ALBUM, NULL), 0);
 }
 END_TEST
 

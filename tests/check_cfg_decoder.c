@@ -119,29 +119,12 @@ START_TEST(test_decoder_validate)
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
-	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
+	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK
+	    PLACEHOLDER_METADATA PLACEHOLDER_METADATA
+	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST
+	    PLACEHOLDER_TITLE PLACEHOLDER_TITLE
+	    PLACEHOLDER_ALBUM PLACEHOLDER_ALBUM, NULL), 0);
 	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), 0);
-
-	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
-	    PLACEHOLDER_METADATA PLACEHOLDER_METADATA, NULL), 0);
-	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
-	ck_assert_str_eq(errstr,
-	    "duplicate placeholder " PLACEHOLDER_METADATA);
-
-	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
-	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST, NULL), 0);
-	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
-	ck_assert_str_eq(errstr,
-	    "duplicate placeholder " PLACEHOLDER_ARTIST);
-
-	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
-	    PLACEHOLDER_TITLE PLACEHOLDER_TITLE, NULL), 0);
-	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
-	ck_assert_str_eq(errstr,
-	    "duplicate placeholder " PLACEHOLDER_TITLE);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "test", NULL), 0);

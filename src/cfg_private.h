@@ -147,18 +147,6 @@ struct cfg {
 	}								\
 } while (0)
 
-#define CHECKPH_DUPLICATE(s, p)	do {				\
-	const char	*c;						\
-	if (NULL != (c = strstr((s), (p)))) {				\
-		c += strlen((p));					\
-		if (NULL != strstr(c, (p))) {				\
-			if (errstrp)					\
-				*errstrp = "duplicate placeholder " p;	\
-			return (-1);					\
-		}							\
-	}								\
-} while (0)
-
 #define CHECKPH_REQUIRED(s, p)	do {				\
 	if (NULL == strstr((s), (p))) { 				\
 		if (errstrp)						\

@@ -281,9 +281,6 @@ cfg_encoder_validate(struct cfg_encoder *e, const char **errstrp)
 	else
 		CHECKPH_REQUIRED(e->program, PLACEHOLDER_TRACK);
 	CHECKPH_PROHIBITED(e->program, PLACEHOLDER_STRING);
-	CHECKPH_DUPLICATE(e->program, PLACEHOLDER_METADATA);
-	CHECKPH_DUPLICATE(e->program, PLACEHOLDER_ARTIST);
-	CHECKPH_DUPLICATE(e->program, PLACEHOLDER_TITLE);
 
 	return (0);
 }

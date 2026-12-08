@@ -278,9 +278,6 @@ cfg_set_metadata_format_str(const char *format_str, const char **errstrp)
 	}
 
 	CHECKPH_PROHIBITED(format_str, PLACEHOLDER_METADATA);
-	CHECKPH_DUPLICATE(format_str, PLACEHOLDER_STRING);
-	CHECKPH_DUPLICATE(format_str, PLACEHOLDER_ARTIST);
-	CHECKPH_DUPLICATE(format_str, PLACEHOLDER_TITLE);
 
 	if (cfg.metadata.format_str)
 		xfree(cfg.metadata.format_str);

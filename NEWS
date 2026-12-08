@@ -15,6 +15,7 @@ Changes in 1.1.0, released on YYYY-MM-DD:
  * Ensure @T@ consistently holds the path of the media file, if applicable.
  * Support the new '@n@' placeholder for media file names w/o extension. Via
    tyctor on GitHub (#38).
+ * Remove the restriction on duplicate placeholders
  * Warn when encountering an unknown (typo'd) configuration element.
  * Fix regression that prevented normalizing strings
  * Make unwritable pidfiles a fatal error
