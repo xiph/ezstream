@@ -220,7 +220,8 @@ START_TEST(test_stream_metadata_changed)
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta06-other-title.sh"), 0);
+	ck_assert_int_eq(mdata_run_program(md,
+	    SRCDIR "/test-meta06-other-title.sh", NULL), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 2);
 

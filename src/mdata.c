@@ -40,6 +40,7 @@
 
 struct mdata {
 	char	*filename;
+	char	*program;
 	char	*name;
 	char	*artist;
 	char	*album;
@@ -47,7 +48,6 @@ struct mdata {
 	char	*songinfo;
 	int	 length;
 	int	 normalize_strings;
-	int	 run_program;
 };
 
 enum mdata_request {
@@ -71,6 +71,7 @@ mdata_clear_(struct mdata *md)
 
 	normalize_strings = md->normalize_strings;
 	xfree(md->filename);
+	xfree(md->program);
 	xfree(md->name);
 	xfree(md->artist);
 	xfree(md->album);
@@ -337,13 +338,11 @@ mdata_parse_file(struct mdata *md, const char *filename)
 		mdata_normalize_strings_(md);
 	mdata_generate_songinfo_(md);
 
-	md->run_program = 0;
-
 	return (0);
 }
 
 int
-mdata_run_program(struct mdata *md, const char *program)
+mdata_run_program(struct mdata *md, const char *program, const char *filename)
 {
 	char	*resolved;
 	char	*artist, *album, *title, *songinfo;
@@ -361,7 +360,9 @@ mdata_run_program(struct mdata *md, const char *program)
 	xfree(resolved);
 
 	mdata_clear_(md);
-	md->filename = xstrdup(program);
+	md->program = xstrdup(program);
+	if (filename)
+		md->filename = xstrdup(filename);
 	md->name = xstrdup("[unknown]");
 
 	if (0 == strlen(artist))
@@ -387,8 +388,6 @@ mdata_run_program(struct mdata *md, const char *program)
 	if (md->normalize_strings)
 		mdata_normalize_strings_(md);
 
-	md->run_program = 1;
-
 	return (0);
 
 error:
@@ -404,13 +403,15 @@ error:
 int
 mdata_refresh(struct mdata *md)
 {
-	char	*filename = xstrdup(md->filename);
+	char	*program = md->program ? xstrdup(md->program) : NULL;
+	char	*filename = md->filename ? xstrdup(md->filename) : NULL;
 	int	 ret;
 
-	if (md->run_program)
-		ret = mdata_run_program(md, filename);
+	if (program)
+		ret = mdata_run_program(md, program, filename);
 	else
 		ret = mdata_parse_file(md, filename);
+	xfree(program);
 	xfree(filename);
 
 	return (ret);
@@ -471,7 +472,7 @@ mdata_format(struct mdata *md, const char *format)
 	dicts[2].from = PLACEHOLDER_TITLE;
 	dicts[2].to = mdata_get_title(md) ? mdata_get_title(md) : "";
 	dicts[3].from = PLACEHOLDER_TRACK;
-	dicts[3].to = mdata_get_filename(md);
+	dicts[3].to = mdata_get_filename(md) ? mdata_get_filename(md) : "";
 	dicts[4].from = PLACEHOLDER_STRING;
 	dicts[4].to = mdata_get_songinfo(md) ? mdata_get_songinfo(md) : "";
 

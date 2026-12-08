@@ -120,10 +120,7 @@ START_TEST(test_decoder_validate)
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
-	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
-	ck_assert_str_eq(errstr,
-	    "duplicate placeholder " PLACEHOLDER_TRACK);
+	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), 0);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    PLACEHOLDER_METADATA PLACEHOLDER_METADATA, NULL), 0);

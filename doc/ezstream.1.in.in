@@ -767,7 +767,10 @@ interpretation by the shell does not occur.
 .Ss Metadata Placeholders
 .Bl -tag -width -Ds
 .It Sy @T@
-Replaced with the media file name.
+Replaced with the path of the media file, as
+.Nm
+opens it.
+Empty when streaming from standard input.
 Required in
 .Li /ezstream/decoders/decoder/program ,
 and in

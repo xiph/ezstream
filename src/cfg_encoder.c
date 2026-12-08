@@ -276,12 +276,10 @@ cfg_encoder_validate(struct cfg_encoder *e, const char **errstrp)
 		return (-1);
 	}
 
-	if (TAILQ_EMPTY(&e->exts)) {
+	if (TAILQ_EMPTY(&e->exts))
 		CHECKPH_PROHIBITED(e->program, PLACEHOLDER_TRACK);
-	} else {
-		CHECKPH_DUPLICATE(e->program, PLACEHOLDER_TRACK);
+	else
 		CHECKPH_REQUIRED(e->program, PLACEHOLDER_TRACK);
-	}
 	CHECKPH_PROHIBITED(e->program, PLACEHOLDER_STRING);
 	CHECKPH_DUPLICATE(e->program, PLACEHOLDER_METADATA);
 	CHECKPH_DUPLICATE(e->program, PLACEHOLDER_ARTIST);

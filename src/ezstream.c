@@ -254,7 +254,8 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 			mdata_set_normalize_strings(md,
 			    cfg_get_metadata_normalize_strings());
 
-			if (0 > mdata_run_program(md, cfg_get_metadata_program()) ||
+			if (0 > mdata_run_program(md, cfg_get_metadata_program(),
+				NULL) ||
 			    0 > stream_set_metadata(stream, md, NULL)) {
 				mdata_destroy(&md);
 				return (NULL);
@@ -291,7 +292,8 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	mdata_set_normalize_strings(md,
 	    cfg_get_metadata_normalize_strings());
 	if (cfg_get_metadata_program()) {
-		if (0 > mdata_run_program(md, cfg_get_metadata_program()))
+		if (0 > mdata_run_program(md, cfg_get_metadata_program(),
+			filename))
 			mdata_destroy(&md);
 	} else {
 		if (0 > mdata_parse_file(md, filename))
@@ -633,7 +635,9 @@ streamFile(stream_t stream, const char *fileName)
 					md = mdata_create();
 					mdata_set_normalize_strings(md,
 					    cfg_get_metadata_normalize_strings());
-					if (0 > mdata_run_program(md, cfg_get_metadata_program()) ||
+					if (0 > mdata_run_program(md,
+						cfg_get_metadata_program(),
+						isStdin ? NULL : fileName) ||
 					    0 > stream_set_metadata(stream, md, &mdataStr)) {
 						log_warning("metadata update failed; keeping the current metadata");
 					} else if (mdataStr != NULL) {

@@ -169,11 +169,7 @@ START_TEST(test_encoder_validate)
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
-	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
-	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
-	ck_assert_str_eq(errstr,
-	    "duplicate placeholder " PLACEHOLDER_TRACK);
+	ck_assert_int_eq(cfg_encoder_validate(enc, NULL), 0);
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    PLACEHOLDER_TRACK PLACEHOLDER_STRING, NULL), 0);

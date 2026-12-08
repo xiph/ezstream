@@ -271,7 +271,6 @@ cfg_decoder_validate(struct cfg_decoder *d, const char **errstrp)
 	}
 
 	CHECKPH_PROHIBITED(d->program, PLACEHOLDER_STRING);
-	CHECKPH_DUPLICATE(d->program, PLACEHOLDER_TRACK);
 	CHECKPH_DUPLICATE(d->program, PLACEHOLDER_METADATA);
 	CHECKPH_DUPLICATE(d->program, PLACEHOLDER_ARTIST);
 	CHECKPH_DUPLICATE(d->program, PLACEHOLDER_TITLE);

@@ -171,11 +171,8 @@ START_TEST(test_metadata_format_str)
 	ck_assert_str_eq(errstr2,
 	    "prohibited placeholder " PLACEHOLDER_METADATA);
 
-	errstr2 = NULL;
 	ck_assert_int_eq(cfg_set_metadata_format_str(
-	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, &errstr2), -1);
-	ck_assert_ptr_ne(errstr2, NULL);
-	ck_assert_str_eq(errstr2, "duplicate placeholder " PLACEHOLDER_TRACK);
+	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
 
 	errstr2 = NULL;
 	ck_assert_int_eq(cfg_set_metadata_format_str(

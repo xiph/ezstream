@@ -12,6 +12,7 @@ Changes in 1.1.0, released on YYYY-MM-DD:
    GitLab (#2289).
  * Add support for encoders that read files directly. This fixes the video
    streaming example (via mozai on GitHub (#45)).
+ * Ensure @T@ consistently holds the path of the media file, if applicable.
  * Warn when encountering an unknown (typo'd) configuration element.
  * Fix regression that prevented normalizing strings
  * Make unwritable pidfiles a fatal error
