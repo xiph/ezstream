@@ -1,0 +1,772 @@
+# ezstream runtime and integration test plan
+#
+# These scenarios run the built ezstream binary (and ezstream-file.sh) against
+# a fake Icecast server and check what the server receives, what ezstream logs
+# and how it exits.  They cover what the unit tests (make check) cannot reach,
+# mainly src/ezstream.c.  No harness is shipped; any harness, script or agent
+# that implements the "environment" section can execute the scenarios.
+#
+# Format: plain YAML (mappings, lists, block strings; no anchors or tags).
+#
+# Placeholders, replaced by the harness:
+#   {port}       TCP port of the fake server on 127.0.0.1 (pick a free one)
+#   {dir}        the scenario's private scratch directory (mode 0700)
+#   {src}        the ezstream source tree (for fixtures in {src}/tests)
+#   {ezstream}   the ezstream binary under test
+#   {media:X}    a generated media file, see "media"
+#
+# Status of a scenario:
+#   expected     current behaviour, intended; a change must keep it
+#   known-issue  current behaviour, but classified (or proposed) as a defect;
+#                the expectation records what happens today
+#   will-change  current behaviour that an accepted change will replace
+#
+# Scenarios that differ only in configuration form are "variants" of one
+# scenario.  Each variant inherits everything not listed in it.
+
+schema_version: 1
+
+environment:
+  fake_server:
+    description: >
+      A minimal Icecast stand-in, one thread per connection, on
+      127.0.0.1:{port}.  It must speak just enough HTTP for libshout 2.4.x.
+    behaviour:
+      - "OPTIONS (libshout sends 'OPTIONS *' first): answer 'HTTP/1.1 200 OK'
+        with 'Content-Length: 0' and keep reading the same connection; a
+        server that reads OPTIONS until EOF swallows the metadata request
+        that follows on that connection"
+      - "GET /admin/metadata?...: record the query parameters song, artist,
+        title (URL-decoded), answer 200 with a small <iceresponse> XML body
+        and close"
+      - "any other method (PUT or SOURCE from libshout): answer
+        'HTTP/1.0 200 OK', then read until EOF; record bytes per connection
+        and optionally the raw data"
+      - "option drop_after_bytes N: close the first source connection that
+        has received at least N bytes, once"
+    known_libshout_behaviour:
+      - "libshout opens a 0-byte source connection before the real one;
+        count only connections that received data"
+      - "libshout sends every metadata update twice (the first request
+        without credentials; real Icecast rejects it, then accepts the
+        second).  Count distinct updates, not requests"
+      - "libshout removes ID3v2 tags from MP3 data"
+      - "libshout paces Ogg, WebM and Matroska in real time; data it cannot
+        parse in the configured format is dropped silently (0 bytes sent,
+        no error)"
+  ezstream:
+    invocation: "{ezstream} -vv -c {dir}/ezstream.xml"
+    notes:
+      - "The config file must be mode 0600 and lie in a trusted path: owned
+        by root or the user, no world-writable directory without the sticky
+        bit on the way to /"
+      - "Programs (playlist, metadata) must be executable and trusted the
+        same way"
+      - "Log lines go to stderr (syslog copy) prefixed 'ezstream[PID]: ';
+        -vv shows info level; 'metadata unchanged' needs -vvv"
+      - "Always run under a hard time limit that also kills (e.g.
+        'timeout -k 5 90')"
+  config_template: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <ezstream>
+      <servers><server><hostname>127.0.0.1</hostname><port>{port}</port><password>hackme</password>{server_extra}</server></servers>
+      <streams><stream><mountpoint>/s</mountpoint><format>{format}</format>{stream_extra}</stream></streams>
+      <intakes><intake>{intake}</intake></intakes>
+      {blocks}
+    </ezstream>
+  config_defaults: {format: Ogg, server_extra: "", stream_extra: "", blocks: ""}
+  pitfalls:
+    - "Start the fake server as its own command, not at the end of an '&&'
+      chain followed by '&': that backgrounds a subshell, and killing its PID
+      leaves the server running on the port"
+    - "Check that the port is free before starting a server; a leftover one
+      makes the new server fail while ezstream talks to the old one"
+    - "Never name a fixture with a test binary's name as prefix when it is
+      passed through a shell (it may run the binary itself)"
+    - "Stop leftover processes by exact PID, never by 'pkill -f'"
+    - "Keep total input shorter than the time limit; a run cut by the limit
+      makes byte counts meaningless"
+    - "Use a fresh, empty directory per run instead of deleting old output"
+
+media:
+  # Generated with ffmpeg, oggenc, opusenc; exact sizes vary by tool version,
+  # so expectations are relative to the generated files.
+  tone8.ogg:
+    make: "ffmpeg -f lavfi -i sine=frequency=440:duration=8:sample_rate=44100
+      -ac 2 -f wav - | oggenc -Q -q 0 -o {out} -"
+    note: "about 25 KB; two copies concatenated make a 16 s chained stdin input"
+  tone10.wav:
+    make: "ffmpeg -f lavfi -i sine=frequency=440:duration=10:sample_rate=48000 -ac 2 {out}"
+  tone10.ogg:
+    make: "oggenc -Q -a 'Vorbis Artist' -t 'Vorbis Title' -o {out} {media:tone10.wav}"
+  tone10-44k.ogg:
+    make: "oggenc -Q --resample 44100 -a 'Vorbis Artist' -t 'Vorbis Title' -o {out} {media:tone10.wav}"
+    note: "44.1 kHz, matches the canonical format of the example decoders/encoders"
+  tone60.ogg / tone60.opus / tone60.webm / tone60.mka:
+    make: "as tone10.*, from a 60 s sine; .opus with opusenc --artist/--title;
+      .webm and .mka with ffmpeg -c:a libopus -b:a 96k -metadata artist=...
+      -metadata title=..."
+  a44.mp3 / b48.mp3:
+    make: "ffmpeg -f lavfi -i sine=duration=5:sample_rate=44100 (resp. 48000)
+      -ac 2 -c:a libmp3lame -b:a 128k -metadata artist=A44 -metadata title=T44
+      (resp. A48/T48) {out}"
+    note: "ffmpeg writes an ID3v2 tag at the start of each file"
+  clip.mp4 / clip.mkv:
+    make: "ffmpeg -f lavfi -i testsrc=duration=10:size=320x240:rate=25
+      -f lavfi -i sine=duration=10 -c:v mpeg4 -c:a aac -shortest {out}"
+  A.ogg ... E.ogg:
+    make: "five 4 s Vorbis files, distinct names; any content"
+  repository fixtures:
+    - "{src}/tests/test01-artist+album+title.ogg (artist 'test artist', title 'test title')"
+    - "{src}/tests/test02-whitespace.ogg (tags with extra whitespace)"
+
+scenarios:
+
+  # ---------------------------------------------------------------- stdin
+
+  - id: stdin-end-of-input
+    title: A stdin broadcast ends once, at the end of its input
+    refs: [8e707f3, d8504c6, 6ffc983]
+    status: expected
+    config: {intake: "<type>stdin</type>"}
+    run: {stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"}
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 1}
+      server: {bytes: "equal to the input size"}
+      duration_s: "about the playing time of the input (libshout runs up to
+        about 3 s ahead)"
+      notes: "no endless restart loop at end of input (before 8e707f3 it
+        spun and flooded the log)"
+    variants:
+      - id: legacy-form
+        config: {intake: "<filename>stdin</filename>"}
+
+  - id: stdin-reconnect-continues
+    title: After a send failure and a successful reconnect, stdin keeps streaming
+    refs: [6ffc983]
+    status: expected
+    config: {intake: "<type>stdin</type>"}
+    run:
+      stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"
+      server: {drop_after_bytes: 16000}
+    expect:
+      exit: 0
+      log_contains: ["send: .*error -4", "reconnect: .*success"]
+      log_count: {"streaming: ": 2}
+      server: {bytes: "the second data connection receives the rest of the
+        input minus what was in flight when the first was dropped (> 0)"}
+      notes: "libshout sends the data after a reconnect without pacing; that
+        is libshout's business, not ezstream's"
+    variants:
+      - id: legacy-form
+        config: {intake: "<filename>stdin</filename>"}
+
+  - id: stdin-sigusr1-continues
+    title: SIGUSR1 on a stdin broadcast starts a new pass on the same input
+    refs: [6ffc983]
+    status: expected
+    config: {intake: "<type>stdin</type>"}
+    run:
+      stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"
+      signals: [{at_s: 4, signal: USR1}]
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 2}
+      server: {bytes: "equal to the input size"}
+
+  - id: stdin-metadata-program-fails-at-start
+    title: A failing metadata program at stdin start is retried, then fatal
+    refs: [6ffc983]
+    status: expected
+    config:
+      intake: "<type>stdin</type>"
+      blocks: "<metadata><program>{dir}/fail.sh</program></metadata>"
+    files:
+      fail.sh: |
+        #!/bin/sh
+        exit 1
+    run: {stdin: "{media:tone8.ogg}, through a pipe"}
+    expect:
+      exit: 1
+      log_contains: ["too many errors; giving up"]
+      server: {bytes: 0}
+      duration_s: "well under 1"
+
+  - id: stdin-sigterm-while-blocked
+    title: SIGTERM while ezstream waits for stdin data
+    refs: ["not yet classified, 2026-12-07"]
+    status: known-issue
+    config: {intake: "<type>stdin</type>"}
+    run:
+      stdin: "a pipe whose writer sends nothing and exits after 12 s"
+      signals: [{at_s: 2, signal: TERM}]
+    expect:
+      exit: 0
+      log_contains: ["INT or TERM signal received"]
+      duration_s: "about 12 (exits only when the writer closes the pipe)"
+      notes: "SA_RESTART restarts the blocked read(); a fix would make
+        ezstream exit promptly after the signal"
+
+  - id: stdin-closed-at-start
+    title: Starting with fd 0 closed and a stdin intake
+    refs: ["not yet classified, 2026-12-07"]
+    status: known-issue
+    config: {intake: "<type>stdin</type>"}
+    run: {stdin: "closed (sh: <&-)", hard_kill_after_s: 20}
+    expect:
+      notes: "libshout's server socket becomes fd 0, ezstream reads its own
+        connection and hangs; SIGTERM does not end it, only SIGKILL.  Run
+        only with a hard kill"
+
+  # ------------------------------------------------------------- metadata
+
+  - id: metadata-skip-unchanged-stdin
+    title: Unchanged metadata is sent once, changed metadata again
+    refs: ["GL#2289", d198cf7]
+    status: expected
+    config:
+      intake: "<type>stdin</type>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>2</refresh_interval></metadata>"
+    files:
+      meta.sh: |
+        #!/bin/sh
+        cat "$(dirname "$0")/meta.txt"
+      meta.txt: "Song A\n"
+    run: {stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"}
+    expect:
+      exit: 0
+      server: {metadata_updates: [{artist: Song A, title: Song A}]}
+    variants:
+      - id: change-mid-stream
+        run: {actions: [{at_s: 7, write_file: {meta.txt: "Song B\n"}}]}
+        expect:
+          server: {metadata_updates: [{artist: Song A, title: Song A},
+            {artist: Song B, title: Song B}]}
+
+  - id: metadata-resend-per-track
+    title: Unchanged program metadata is sent again at each new track
+    refs: ["GL#2289", d198cf7]
+    status: expected
+    config:
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>2</refresh_interval></metadata>"
+    files:
+      meta.sh: |
+        #!/bin/sh
+        echo "Song A"
+      list.m3u: "{media:tone8.ogg}\n{media:tone8.ogg}\n"
+    expect:
+      exit: 0
+      server: {metadata_updates: "exactly one per track (2), at the first
+        refresh after each track starts"}
+
+  - id: metadata-refresh-failure-keeps-streaming
+    title: A failed metadata refresh keeps the current metadata and streams on
+    refs: [e52f3d4]
+    status: expected
+    config:
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>1</refresh_interval></metadata>"
+    files:
+      meta.sh: |
+        #!/bin/sh
+        # Fails on its fifth call: during the second metadata query.
+        f="$(dirname "$0")/count"
+        n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
+        [ "$n" -eq 4 ] && exit 1
+        echo "Title $n"
+      list.m3u: "{media:tone8.ogg}\n{media:tone8.ogg}\n"
+    expect:
+      exit: 0
+      log_contains: ["metadata update failed; keeping the current metadata"]
+      log_count: {"streaming: ": 2}
+
+  - id: metadata-song-not-truncated
+    title: The server receives long formatted metadata uncut
+    refs: [c527cc5]
+    status: expected
+    config:
+      intake: "<type>stdin</type>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><format_str>@a@ - @t@</format_str></metadata>"
+    files:
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in
+        title)  head -c 5000 /dev/zero | tr '\0' 't'; echo ;;
+        artist) head -c 5000 /dev/zero | tr '\0' 'a'; echo ;;
+        *)      echo x ;;
+        esac
+    run: {stdin: "{media:tone8.ogg}, through a pipe"}
+    expect:
+      exit: 0
+      server: {metadata_updates: "song of exactly 10003 characters"}
+
+  - id: metadata-normalize-strings
+    title: <normalize_strings> collapses whitespace on every metadata path
+    refs: [3be6ce4]
+    status: expected
+    files:
+      wsmeta.sh: |
+        #!/bin/sh
+        case "$1" in
+        "")     echo "   spaced    song   info   " ;;
+        artist) echo "  An    Artist  " ;;
+        title)  echo "  A     Title " ;;
+        album)  echo " Al   bum " ;;
+        esac
+        exit 0
+      ws.m3u: "{src}/tests/test02-whitespace.ogg\n"
+    variants:
+      - id: taglib
+        config:
+          intake: "<filename>{dir}/ws.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><normalize_strings>Yes</normalize_strings></metadata>"
+        expect: {log_contains: ["streaming: test artist - test title - test album"]}
+      - id: program-file-intake
+        config:
+          intake: "<filename>{dir}/ws.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/wsmeta.sh</program><normalize_strings>Yes</normalize_strings></metadata>"
+        expect: {log_contains: ["streaming: spaced song info"]}
+      - id: program-stdin-intake
+        config:
+          intake: "<type>stdin</type>"
+          blocks: "<metadata><program>{dir}/wsmeta.sh</program><normalize_strings>Yes</normalize_strings></metadata>"
+        run: {stdin: "{src}/tests/test02-whitespace.ogg"}
+        expect: {log_contains: ["streaming: spaced song info"]}
+      - id: sigusr2-refresh
+        config:
+          intake: "<filename>{dir}/ws.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/wsmeta.sh</program><normalize_strings>Yes</normalize_strings></metadata>"
+        run: {signals: [{after_log: "streaming:", signal: USR2}]}
+        expect:
+          server: {metadata_updates: [{artist: An Artist, title: A Title}]}
+      - id: off-control
+        config:
+          intake: "<filename>{dir}/ws.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/wsmeta.sh</program><normalize_strings>No</normalize_strings></metadata>"
+        expect: {log_contains: ["streaming:    spaced    song   info   "]}
+
+  - id: mp3-metadata-at-track-start
+    title: MP3 playlists send metadata at each track start; ID3v2 is stripped
+    refs: ["GH#44 analysis"]
+    status: expected
+    config:
+      format: MP3
+      intake: "<filename>{dir}/mp3.m3u</filename><stream_once>Yes</stream_once>"
+    files:
+      mp3.m3u: "{media:a44.mp3}\n{media:b48.mp3}\n"
+    expect:
+      exit: 0
+      log_contains: ["streaming: A44 - T44", "streaming: A48 - T48"]
+      server:
+        metadata_updates: [{artist: A44, title: T44}, {artist: A48, title: T48}]
+        bytes: "sum of both file sizes minus both ID3v2 tag sizes; the
+          received data contains no 'ID3'"
+
+  # ----------------------------------------------- playlists and lifecycle
+
+  - id: playlist-unresolvable-entry-skipped
+    title: A missing playlist entry is skipped, the broadcast goes on
+    refs: [fd6c032]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files:
+      list.m3u: "{media:tone8.ogg}\n{dir}/missing.ogg\n{media:tone8.ogg}\n"
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 2}
+      log_contains: ["missing.ogg"]
+
+  - id: playlist-nothing-to-stream
+    title: A pass that finds nothing to stream ends with exit 1, no spinning
+    refs: [21f072a, 2a2357e]
+    status: expected
+    variants:
+      - id: missing-playlist-file
+        config: {intake: "<filename>{dir}/no-such-playlist.m3u</filename>"}
+        expect: {exit: 1, log_contains: ["no-such-playlist.m3u: No such file or directory"]}
+      - id: empty-playlist
+        config: {intake: "<filename>{dir}/empty.m3u</filename>"}
+        files: {empty.m3u: ""}
+        expect: {exit: 1, log_contains: ["playlist empty"], cpu: "no busy loop"}
+      - id: program-prints-nothing
+        config: {intake: "<type>program</type><filename>{dir}/noout.sh</filename>"}
+        files:
+          noout.sh: |
+            #!/bin/sh
+            exit 0
+        expect: {exit: 1, log_contains: ["nothing to stream"]}
+
+  - id: playlist-sighup-removed-track
+    title: After SIGHUP, a removed current track restarts the playlist from the top
+    refs: [560fdc2]
+    status: expected
+    config: {intake: "<filename>{dir}/playlist.m3u</filename>"}
+    files:
+      playlist.m3u: "A.ogg .. E.ogg, one per line ({media:A.ogg} ...)"
+    run:
+      actions:
+        - {after_log: "C.ogg", write_file: {playlist.m3u: "the same list without C.ogg"}}
+        - {after_log: "C.ogg", signal: HUP}
+        - {after_log_count: {"streaming: ": 4}, signal: TERM}
+    expect:
+      log_contains: ["C.ogg: no longer in playlist; starting from the top"]
+      track_order: [A, B, C, A]
+    variants:
+      - id: control-track-kept
+        run:
+          actions:
+            - {after_log: "C.ogg", signal: HUP}
+            - {after_log_count: {"streaming: ": 4}, signal: TERM}
+        expect: {track_order: [A, B, C, D], log_absent: ["no longer in playlist"]}
+
+  - id: playlist-program-exit-status
+    title: A playlist program that fails or is killed counts as returning nothing
+    refs: [14c61a1]
+    status: expected
+    config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
+    variants:
+      - id: exits-1
+        files:
+          prog.sh: |
+            #!/bin/sh
+            echo "{media:tone8.ogg}"
+            exit 1
+        expect: {exit: 1, log_contains: ["exited with error code 1", "nothing to stream; giving up"]}
+      - id: killed
+        files:
+          prog.sh: |
+            #!/bin/sh
+            echo "{media:tone8.ogg}"
+            kill -9 $$
+        expect: {exit: 1, log_contains: ["exited with error code 137"]}
+
+  - id: playlist-program-end-marker
+    title: A program that ends its playlist every second call keeps streaming
+    refs: [8690f13]
+    status: expected
+    config: {intake: "<type>program</type><filename>{dir}/alt.sh</filename>"}
+    files:
+      alt.sh: |
+        #!/bin/sh
+        # One file, then an empty line (end of playlist), repeat.
+        m="$(dirname "$0")/alt.marker"
+        if [ -e "$m" ]; then rm -f "$m"; echo ""; else touch "$m"; echo "{src}/tests/test01-artist+album+title.ogg"; fi
+    run: {signals: [{after_log_count: {"streaming: ": 3}, signal: TERM}]}
+    expect: {exit: 0, log_count_min: {"streaming: ": 3}}
+
+  - id: exit-status
+    title: Exit status after streaming has started
+    refs: [2a2357e]
+    status: expected
+    variants:
+      - id: sigterm-mid-stream
+        config: {intake: "<filename>{dir}/long.m3u</filename>"}
+        files: {long.m3u: "{media:tone8.ogg}, repeated 10 times"}
+        run: {signals: [{at_s: 3, signal: TERM}]}
+        expect: {exit: 0, log_contains: ["INT or TERM signal received"]}
+      - id: server-lost-reconnect-gives-up
+        config:
+          server_extra: "<reconnect_attempts>1</reconnect_attempts>"
+          intake: "<filename>{dir}/long.m3u</filename><stream_once>Yes</stream_once>"
+        files: {long.m3u: "{media:tone8.ogg}, repeated 10 times"}
+        run: {actions: [{at_s: 3, stop_server: true}]}
+        expect: {exit: 1, log_contains: ["reconnect failed: giving up"]}
+
+  - id: pidfile
+    title: The pidfile is exclusive, and failing to write it is fatal
+    refs: [63e19e5]
+    status: expected
+    config: {intake: "<filename>{dir}/long.m3u</filename>"}
+    files: {long.m3u: "{media:tone8.ogg}, repeated 10 times"}
+    variants:
+      - id: second-instance
+        run: "start instance A with -p {dir}/ezstream.pid; once A streams,
+          start instance B with the same -p"
+        expect: "B exits 1; the pidfile still holds A's PID; after SIGTERM to
+          A the pidfile is removed"
+      - id: unwritable-path
+        run: "-p /nonexistent-dir/ezstream.pid"
+        expect: {exit: 1}
+      - id: stale-pidfile
+        run: "pre-create {dir}/ezstream.pid with leftover content, no lock
+          holder; start with -p it, then SIGTERM"
+        expect: "the file holds only the new PID while running and is
+          removed after SIGTERM"
+
+  # ------------------------------------------------ untrusted data, trust
+
+  - id: untrusted-values-quoted
+    title: File names and tags reach decoder and encoder as single literal arguments
+    refs: [f3996ff, e1ade2e, 67d8988]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>{dir}/args.sh dec @T@ @a@ @b@ @t@ @M@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders><encoder><name>E</name><format>Ogg</format><program>{dir}/args.sh enc @a@ @b@ @t@ @M@</program></encoder></encoders>
+    files:
+      args.sh: |
+        #!/bin/sh
+        # Prints each argument on its own line to stderr, passes data on.
+        role=$1; shift
+        for a in "$@"; do printf '%s arg: [%s]\n' "$role" "$a" >&2; done
+        if [ "$role" = dec ]; then cat "$1"; else cat; fi
+      list.m3u: "{dir}/a b'c;touch PWN_FILE;.ogg\n"
+    setup: "copy {media:tone8.ogg} to \"{dir}/a b'c;touch PWN_FILE;.ogg\" and
+      tag it with artist '$(touch PWN_ARTIST)', album '`touch PWN_ALBUM`',
+      title \"x'; touch PWN_TITLE; echo '\""
+    expect:
+      exit: 0
+      log_contains: ["dec arg: \\[.*a b'c;touch PWN_FILE;.ogg\\]",
+        "enc arg: \\[\\$\\(touch PWN_ARTIST\\)\\]"]
+      files_absent: [PWN_FILE, PWN_ARTIST, PWN_ALBUM, PWN_TITLE]
+
+  - id: long-values-and-command-bound
+    title: Long values pass whole; an over-long command skips the track
+    refs: [e1ade2e]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>sh -c 'printf "title %d bytes\n" ${#1} &gt;&amp;2; cat "$0"' @T@ @t@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+    variants:
+      - id: long-title
+        setup: "tag a copy of {media:tone8.ogg} with a 9000-byte title"
+        expect: {exit: 0, log_contains: ["title 9000 bytes"]}
+      - id: command-over-128k
+        setup: "tag a copy with a title that makes the whole command longer
+          than 128 KiB"
+        expect: {log_contains: ["cannot reencode: .*command longer than 131071 bytes"]}
+
+  - id: metadata-placeholder-expansion
+    title: "@M@ expansion in decoder and encoder commands"
+    refs: [67d8988, d198cf7]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+    files:
+      list.m3u: "{media:tone10-44k.ogg}\n"
+      meta.sh: |
+        #!/bin/sh
+        echo "Song A"
+    variants:
+      - id: generated
+        config:
+          blocks: |
+            <decoders><decoder><name>D</name><program>oggdec -R -b 16 -o - @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @M@ -</program></encoder></encoders>
+        expect: {log_contains: ["-t 'Vorbis Artist - Vorbis Title' -"]}
+      - id: empty-when-title-used
+        config:
+          blocks: |
+            <decoders><decoder><name>D</name><program>oggdec -R -b 16 -o - @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @t@ -l @M@ -</program></encoder></encoders>
+        expect:
+          exit: 0
+          log_contains: ["-t 'Vorbis Title' -l '' -"]
+          server: {bytes: "> 0 (the empty @M@ is one argument, so oggenc's
+            options stay aligned)"}
+      - id: format-string-with-program
+        config:
+          blocks: |
+            <metadata><program>{dir}/meta.sh</program><format_str>@a@ / @t@</format_str></metadata>
+            <decoders><decoder><name>D</name><program>oggdec -R -b 16 -o - @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @M@ -</program></encoder></encoders>
+        expect: {log_contains: ["-t 'Song A / Song A' -"]}
+
+  - id: program-trust
+    title: Playlist and metadata programs must lie in a trusted path
+    refs: [15b0988]
+    status: expected
+    config: {intake: "<type>program</type><filename>{dir}/progdir/prog.sh</filename>"}
+    files:
+      progdir/prog.sh: |
+        #!/bin/sh
+        echo "{media:tone8.ogg}"
+    variants:
+      - id: world-writable-dir
+        setup: "chmod 0777 {dir}/progdir"
+        expect: {exit: 1, log_contains: ["progdir: world writeable"]}
+      - id: sticky-dir
+        setup: "chmod 01777 {dir}/progdir"
+        expect: {log_contains: ["streaming: "]}
+      - id: symlink-into-world-writable-dir
+        setup: "a symlink in a trusted directory pointing to the program in
+          a 0777 directory; configure the symlink"
+        expect: {exit: 1, log_contains: ["world writeable"]}
+      - id: swapped-after-first-run
+        setup: "after the first track starts, replace the program with a
+          world-writable file"
+        expect: {log_contains: ["prog.sh: world writeable"]}
+      - id: symlink-in-trusted-path
+        setup: "a symlink in a trusted path to a trusted script that echoes
+          its $0 to a file"
+        expect: "the script runs; $0 is the resolved path"
+
+  - id: config-trust
+    title: The config file must lie in a trusted path
+    refs: [8d5c88a]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files: {list.m3u: "{media:tone8.ogg}\n"}
+    variants:
+      - id: world-writable-dir
+        setup: "config in {dir}/shared, chmod 0777 {dir}/shared"
+        expect: {exit: 1, log_contains: ["shared: world writeable"]}
+      - id: sticky-dir
+        setup: "config in a 01777 directory"
+        expect: {exit: 0}
+      - id: mode-0644
+        setup: "config mode 0644 in a 0755 directory"
+        expect: {exit: 0, log_contains: ["world readable"]}
+      - id: symlink-from-world-writable-dir
+        setup: "symlink in a 0777 directory to a trusted config"
+        expect: {exit: 0, notes: "the resolved target is checked and read"}
+
+  # --------------------------------------------- formats and re-encoding
+
+  - id: format-pacing
+    title: Ogg Vorbis, Ogg Opus, WebM and Matroska are streamed in real time
+    refs: ["GL#2288", 750c931]
+    status: expected
+    config: {intake: "<filename>{dir}/one.m3u</filename><stream_once>Yes</stream_once>"}
+    variants:
+      - id: ogg-vorbis
+        files: {one.m3u: "{media:tone60.ogg}\n"}
+      - id: ogg-opus
+        files: {one.m3u: "{media:tone60.opus}\n"}
+      - id: webm-opus
+        config: {format: WebM}
+        files: {one.m3u: "{media:tone60.webm}\n"}
+      - id: matroska-opus
+        config: {format: Matroska}
+        files: {one.m3u: "{media:tone60.mka}\n"}
+    expect:
+      exit: 0
+      log_contains: ["streaming: .* Artist - .* Title"]
+      duration_s: "about 57 for 60 s of audio, and the same for every
+        variant within 1 s (a 1 % rate error shows as 0.6 s)"
+
+  - id: example-opus-codecs
+    title: The example Opus decoder and encoder entries work
+    refs: ["GL#2288", 750c931]
+    status: expected
+    config: {intake: "<filename>{dir}/one.m3u</filename><stream_once>Yes</stream_once>"}
+    variants:
+      - id: opusenc-encoder
+        config:
+          stream_extra: "<encoder>Opus-VBR96</encoder>"
+          blocks: |
+            <decoders><decoder><name>Vorbis</name><program>oggdec -R -b 16 -o - @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>Opus-VBR96</name><format>Ogg</format><program>opusenc --vbr --bitrate 96 --title @t@ --artist @a@ --raw --raw-rate 44100 - -</program></encoder></encoders>
+        files: {one.m3u: "{media:tone10-44k.ogg}\n"}
+        expect:
+          log_contains: ["oggdec .* \\| opusenc .* --title 'Vorbis Title' --artist 'Vorbis Artist'"]
+          duration_s: "paced like format-pacing (a 60 s input takes about 57 s)"
+      - id: opusdec-decoder
+        config:
+          stream_extra: "<encoder>OggEnc-Q1.5</encoder>"
+          blocks: |
+            <decoders><decoder><name>Opus</name><program>opusdec --rate 44100 @T@ -</program><file_ext>.opus</file_ext></decoder></decoders>
+            <encoders><encoder><name>OggEnc-Q1.5</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @M@ -</program></encoder></encoders>
+        files: {one.m3u: "{media:tone60.opus}\n"}
+        expect: {exit: 0, server: {bytes: "> 0, starts with OggS"}}
+
+  - id: encoder-reads-files
+    title: An encoder with <file_ext> reads the files itself, without a decoder
+    refs: ["GH#45"]
+    status: expected
+    config: "examples/ezstream-video.xml, with <port>{port}</port> added to the
+      server and the intake changed to <filename>{dir}/video.m3u</filename>
+      <stream_once>Yes</stream_once>"
+    files: {video.m3u: "{media:clip.mp4}\n{media:clip.mkv}\n"}
+    expect:
+      exit: 0
+      log_contains: ["running command: ffmpeg -nostdin .* -i '.*clip.mp4'"]
+      log_absent: [" \\| "]
+      server: {bytes: "> 0, starts with OggS, Theora and Vorbis headers in
+        each chain"}
+      duration_s: "about the playing time of both clips"
+    variants:
+      - id: unlisted-extension-skipped
+        files: {video.m3u: "{media:tone10-44k.ogg}\n{media:clip.mp4}\n"}
+        expect:
+          log_contains: ["cannot encode: .*tone10-44k.ogg: unsupported file extension .ogg"]
+          log_count: {"streaming: ": 1}
+
+  - id: encoder-format-mismatch
+    title: An encoder whose format differs from the stream's is refused at startup
+    refs: ["GH#45"]
+    status: expected
+    config:
+      format: MP3
+      stream_extra: "<encoder>OggEnc-Q1.5</encoder>"
+      intake: "<filename>{dir}/one.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: "<encoders><encoder><name>OggEnc-Q1.5</name><format>Ogg</format><program>oggenc -r -q 1.5 -</program></encoder></encoders>"
+    files: {one.m3u: "{media:tone10-44k.ogg}\n"}
+    expect:
+      exit: 1
+      log_contains: ["stream: default: encoder \\(OggEnc-Q1.5\\): format Ogg does not match stream format MP3"]
+      server: {bytes: 0}
+
+  # -------------------------------------------------------- configuration
+
+  - id: config-without-default-stream
+    title: Configurations without a usable stream
+    refs: ["GH#42"]
+    status: will-change
+    variants:
+      - id: ezstream-0.x-config
+        config_raw: |
+          <ezstream>
+            <url>http://127.0.0.1:{port}/archive</url>
+            <sourcepassword>hackme</sourcepassword>
+            <format>MP3</format>
+            <filename>{dir}/player.sh</filename>
+            <playlist_program>1</playlist_program>
+          </ezstream>
+      - id: named-stream-only
+        config:
+          stream_extra: "<name>main</name>"
+          intake: "<filename>{dir}/list.m3u</filename>"
+    expect:
+      log_contains: ["stream: default: no configuration"]
+      notes: "today unknown elements are ignored silently; GH#42 is to warn
+        about them, hint at ezstream-cfgmigrate for 0.x files and explain
+        the missing default stream"
+
+  # ---------------------------------------------------------------- tools
+
+  - id: ezstream-file-sh
+    title: ezstream-file.sh passes file names and paths through intact
+    refs: [3194335]
+    status: expected
+    run: "ezstream-file.sh with a stand-in EZSTREAM that records its config
+      and the generated playlist; run under dash, bash, bash --posix, mksh"
+    variants:
+      - id: spaces-everywhere
+        run: "template, pidfile and file names containing spaces"
+        expect: "all intact in the generated config and playlist"
+      - id: backslash-and-tab-names
+        run: "a file named 'a\\tb.ogg' (literal backslash-t)"
+        expect: "kept as given, no real tab"
+      - id: names-from-stdin
+        run: "file names with leading/trailing blanks and backslashes on stdin"
+        expect: "kept as given"
+      - id: tmpdir-special-characters
+        run: "TMPDIR containing a space, &, comma, backslash, < and >"
+        expect: "no unrelated directory deleted, temp directory removed, the
+          <filename> in the generated config correct"
+      - id: ezstream-path-with-space
+        run: "EZSTREAM pointing to a binary path containing a space"
+        expect: "works"
+      - id: end-to-end
+        run: "the real ezstream against the fake server, TMPDIR with special
+          characters"
+        expect: "the track is streamed, the temp directory removed"
