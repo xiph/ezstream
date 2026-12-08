@@ -80,7 +80,8 @@ check_util_LDADD = $(check_util_DEPENDENCIES) @CHECK_LIBS@
 $(top_builddir)/src/libcommon_test.la: FORCE
 	cd $(top_builddir)/src && $(MAKE) $(AM_MAKEFLAGS) libcommon_test.la
 
-$(top_builddir)/src/libezstream_test.la: FORCE
+$(top_builddir)/src/libezstream_test.la: \
+    $(top_builddir)/src/libcommon_test.la FORCE
 	cd $(top_builddir)/src && $(MAKE) $(AM_MAKEFLAGS) libezstream_test.la
 
 FORCE:
