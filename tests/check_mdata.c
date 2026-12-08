@@ -269,52 +269,45 @@ START_TEST(test_mdata_format)
 	char	 xs[2 * BUFSIZ];
 	char	 format[sizeof("@t@") + sizeof(xs)];
 	char	 expected[sizeof("test title") + sizeof(xs)];
+	char	*track;
 	char	*str;
 
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
-	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
+	str = mdata_format(md, "@a@/@b@/@t@/@s@");
 	ck_assert_str_eq(str,
 	    "test artist/test album/test title"
-	    "/" SRCDIR "/test01-artist+album+title.ogg"
 	    "/test artist - test title - test album");
 	xfree(str);
+	track = util_char2utf8(SRCDIR "/test01-artist+album+title.ogg");
+	str = mdata_format(md, "@T@");
+	ck_assert_str_eq(str, track);
+	xfree(str);
+	xfree(track);
 
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
-	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_str_eq(str,
-	    "test artist//"
-	    "/" SRCDIR "/test12-artist.ogg"
-	    "/test artist");
+	str = mdata_format(md, "@a@/@b@/@t@/@s@");
+	ck_assert_str_eq(str, "test artist///test artist");
 	xfree(str);
 
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
-	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_str_eq(str,
-	    "//test title"
-	    "/" SRCDIR "/test15-title.ogg"
-	    "/test title");
+	str = mdata_format(md, "@a@/@b@/@t@/@s@");
+	ck_assert_str_eq(str, "//test title/test title");
 	xfree(str);
 
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
-	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
-	ck_assert_str_eq(str,
-	    "//"
-	    "/" SRCDIR "/test16-nometa.ogg"
-	    "/");
-	xfree(str);
-
-	str = mdata_format(md, "@T@ @T@");
-	ck_assert_str_eq(str,
-	    SRCDIR "/test16-nometa.ogg " SRCDIR "/test16-nometa.ogg");
+	str = mdata_format(md, "@a@/@b@/@t@/@s@");
+	ck_assert_str_eq(str, "///");
 	xfree(str);
 
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    SRCDIR "/test01-artist+album+title.ogg"), 0);
+	    "/music/a.ogg"), 0);
 	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
 	ck_assert_str_eq(str,
-	    "  artist  /  album  /  title  "
-	    "/" SRCDIR "/test01-artist+album+title.ogg"
-	    "/  songinfo  ");
+	    "  artist  /  album  /  title  //music/a.ogg/  songinfo  ");
+	xfree(str);
+
+	str = mdata_format(md, "@T@ @T@");
+	ck_assert_str_eq(str, "/music/a.ogg /music/a.ogg");
 	xfree(str);
 
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
