@@ -152,6 +152,42 @@ START_TEST(test_stream)
 }
 END_TEST
 
+START_TEST(test_stream_encoder_format)
+{
+	stream_t		 s;
+	cfg_server_t		 srv_cfg;
+	cfg_stream_t		 str_cfg;
+	cfg_intake_t		 int_cfg;
+	cfg_encoder_t		 enc;
+	cfg_server_list_t	 servers = cfg_get_servers();
+	cfg_stream_list_t	 streams = cfg_get_streams();
+	cfg_encoder_list_t	 encoders = cfg_get_encoders();
+
+	s = stream_create("test-stream");
+	srv_cfg = stream_get_cfg_server(s);
+	str_cfg = stream_get_cfg_stream(s);
+	int_cfg = stream_get_cfg_intake(s);
+	ck_assert_int_eq(cfg_server_set_hostname(srv_cfg, servers, "localhost", NULL), 0);
+	ck_assert_int_eq(cfg_server_set_password(srv_cfg, servers, "test", NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_mountpoint(str_cfg, streams, "/test.ogg", NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_format(str_cfg, streams, "ogg", NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(int_cfg, cfg_get_intakes(), "stream_test", NULL), 0);
+	ck_assert_int_eq(stream_configure(s), 0);
+
+	ck_assert_int_eq(cfg_stream_set_encoder(str_cfg, streams, "test-encoder", NULL), 0);
+	ck_assert_int_eq(stream_configure(s), 0);
+
+	enc = cfg_encoder_list_get(encoders, "test-encoder");
+	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "mp3", NULL), 0);
+	ck_assert_int_ne(stream_configure(s), 0);
+
+	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "ogg", NULL), 0);
+	ck_assert_int_eq(stream_configure(s), 0);
+
+	stream_destroy(&s);
+}
+END_TEST
+
 START_TEST(test_stream_metadata_unchanged)
 {
 	char	*m_str = NULL;
@@ -271,6 +307,7 @@ stream_suite(void)
 	tc_stream = tcase_create("Stream");
 	tcase_add_checked_fixture(tc_stream, setup_checked, teardown_checked);
 	tcase_add_test(tc_stream, test_stream);
+	tcase_add_test(tc_stream, test_stream_encoder_format);
 	suite_add_tcase(s, tc_stream);
 
 	tc_metadata = tcase_create("Metadata");

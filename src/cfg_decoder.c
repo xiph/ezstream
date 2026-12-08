@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2018 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -108,7 +108,6 @@ cfg_decoder_list_findext(struct cfg_decoder_list *dl, const char *ext)
 	return (NULL);
 }
 
-
 struct cfg_decoder *
 cfg_decoder_list_get(struct cfg_decoder_list *dl, const char *name)
 {
@@ -196,6 +195,7 @@ cfg_decoder_set_name(struct cfg_decoder *d, struct cfg_decoder_list *dl,
 	}
 
 	SET_XSTRDUP(d->name, name, errstrp);
+
 	return (0);
 }
 
@@ -258,20 +258,13 @@ cfg_decoder_add_match(struct cfg_decoder *d, struct cfg_decoder_list *dl,
 int
 cfg_decoder_validate(struct cfg_decoder *d, const char **errstrp)
 {
-	struct file_ext *e;
-	unsigned int	 num_exts;
-
 	if (!d->program) {
 		if (errstrp)
 			*errstrp = "program not set";
 		return (-1);
 	}
 
-	num_exts = 0;
-	TAILQ_FOREACH(e, &d->exts, entry) {
-		num_exts++;
-	}
-	if (!num_exts) {
+	if (TAILQ_EMPTY(&d->exts)) {
 		if (errstrp)
 			*errstrp = "no file extensions registered";
 		return (-1);

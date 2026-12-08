@@ -675,11 +675,25 @@ block.
 Set the full command line to encode the
 .Dq canonical internal format
 from standard input into a supported stream format on standard output.
+An encoder with
+.Sy \&<file_ext\ /\&>
+elements reads the media input file itself instead, represented by the
+.Sq @T@
+placeholder.
 .Pp
 Metadata placeholders may be used here.
 .Pp
 Example:
 .Dl \&<program\&>oggenc -r -q 1.5 -t @M@ -\&</program\&>
+.It Sy \&<file_ext\ /\&>
+Set a filename extension of media files that this encoder reads itself,
+without a decoder.
+Media files with other extensions cannot be encoded by such an encoder.
+.Pp
+It is possible to specify more than one
+.Sy \&<file_ext\ /\&>
+element per encoder to associate more than one file extension to the same
+encoder.
 .El
 .Sh SCRIPTING
 The
@@ -755,7 +769,12 @@ interpretation by the shell does not occur.
 .It Sy @T@
 Replaced with the media file name.
 Required in
-.Li /ezstream/decoders/decoder/program .
+.Li /ezstream/decoders/decoder/program ,
+and in
+.Li /ezstream/encoders/encoder/program
+of encoders with
+.Sy \&<file_ext\ /\&>
+elements.
 Available in
 .Li /ezstream/metadata/format_str .
 .It Sy @M@

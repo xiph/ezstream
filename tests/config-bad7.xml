@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<ezstream>
+
+  <servers>
+    <server>
+      <hostname>127.0.0.1</hostname>
+      <password>hackme</password>
+    </server>
+  </servers>
+
+  <streams>
+    <stream>
+      <mountpoint>/stream.ogg</mountpoint>
+      <format>Ogg</format>
+      <encoder>Test</encoder>
+    </stream>
+  </streams>
+
+  <intakes>
+    <intake>
+      <filename>playlist.txt</filename>
+    </intake>
+  </intakes>
+
+  <encoders>
+    <encoder>
+      <name>Test</name>
+      <format>Ogg</format>
+      <program>test</program>
+      <file_ext></file_ext>
+    </encoder>
+  </encoders>
+
+</ezstream>

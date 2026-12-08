@@ -8,6 +8,7 @@
 #include "check_cfg.h"
 
 static void	el_cb_(cfg_encoder_t, void *);
+static void	ext_cb_(const char *, void *);
 
 Suite * cfg_suite(void);
 void	setup_checked(void);
@@ -21,6 +22,15 @@ el_cb_(cfg_encoder_t enc, void *arg)
 	int	*count = (int *)arg;
 
 	ck_assert_ptr_ne(cfg_encoder_get_name(enc), NULL);
+	(*count)++;
+}
+
+static void
+ext_cb_(const char *ext, void *arg)
+{
+	int	*count = (int *)arg;
+
+	ck_assert_ptr_ne(ext, NULL);
 	(*count)++;
 }
 
@@ -146,6 +156,62 @@ START_TEST(test_encoder_validate)
 	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
 	ck_assert_str_eq(errstr,
 	    "duplicate placeholder " PLACEHOLDER_TITLE);
+
+	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, ".test", NULL),
+	    0);
+	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders, "test", NULL),
+	    0);
+	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
+	errstr = NULL;
+	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_str_eq(errstr,
+	    "missing placeholder " PLACEHOLDER_TRACK);
+
+	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
+	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK, NULL), 0);
+	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
+	errstr = NULL;
+	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_str_eq(errstr,
+	    "duplicate placeholder " PLACEHOLDER_TRACK);
+
+	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
+	    PLACEHOLDER_TRACK PLACEHOLDER_STRING, NULL), 0);
+	errstr = NULL;
+	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_str_eq(errstr,
+	    "prohibited placeholder " PLACEHOLDER_STRING);
+
+	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
+	    PLACEHOLDER_TRACK, NULL), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, NULL), 0);
+}
+END_TEST
+
+START_TEST(test_encoder_add_match)
+{
+	cfg_encoder_t	 enc = cfg_encoder_list_get(encoders, "test_encoder_add_match");
+	const char	*errstr;
+	int		 count = 0;
+
+	errstr = NULL;
+	ck_assert_int_ne(cfg_encoder_add_match(enc, encoders, NULL, NULL), 0);
+	ck_assert_int_ne(cfg_encoder_add_match(enc, encoders, NULL, &errstr),
+	    0);
+	ck_assert_str_eq(errstr, "empty");
+	ck_assert_int_ne(cfg_encoder_add_match(enc, encoders, "", NULL), 0);
+	ck_assert_int_eq(cfg_encoder_reads_files(enc), 0);
+
+	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, ".TeSt", NULL),
+	    0);
+	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, ".test2", NULL),
+	    0);
+	ck_assert_int_ne(cfg_encoder_reads_files(enc), 0);
+	ck_assert_int_ne(cfg_encoder_extsupport(enc, ".test"), 0);
+	ck_assert_int_ne(cfg_encoder_extsupport(enc, ".TEST2"), 0);
+	ck_assert_int_eq(cfg_encoder_extsupport(enc, ".test3"), 0);
+	cfg_encoder_ext_foreach(enc, ext_cb_, &count);
+	ck_assert_int_eq(count, 2);
 }
 END_TEST
 
@@ -165,6 +231,7 @@ cfg_suite(void)
 	tcase_add_test(tc_encoder, test_encoder_set_program);
 	tcase_add_test(tc_encoder, test_encoder_set_format_str);
 	tcase_add_test(tc_encoder, test_encoder_validate);
+	tcase_add_test(tc_encoder, test_encoder_add_match);
 	suite_add_tcase(s, tc_encoder);
 
 	return (s);

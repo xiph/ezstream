@@ -97,28 +97,37 @@ static char *
 build_reencode_cmd_(const char *extension, const char *filename,
     cfg_stream_t cfg_stream, mdata_t md)
 {
-	cfg_decoder_t		 decoder;
+	cfg_decoder_t		 decoder = NULL;
 	cfg_encoder_t		 encoder;
 	char			*artist, *album, *title, *songinfo, *tmp;
 	char			*filename_quoted;
 	char			*custom_songinfo;
 	struct util_dict	 dicts[6];
-	char			*dec_str;
+	char			*enc_str;
 	char			*cmd_str;
 	size_t			 cmd_str_size;
 
-	decoder = cfg_decoder_list_findext(cfg_get_decoders(), extension);
-	if (!decoder) {
-		log_error("cannot decode: %s: unsupported file extension %s",
-		    filename, extension);
-		return (NULL);
-	}
 	encoder = cfg_encoder_list_find(cfg_get_encoders(),
 	    cfg_stream_get_encoder(cfg_stream));
 	if (!encoder) {
 		log_error("cannot encode: %s: unknown encoder",
 		    cfg_stream_get_encoder(cfg_stream));
 		return (NULL);
+	}
+	if (cfg_encoder_reads_files(encoder)) {
+		if (!cfg_encoder_extsupport(encoder, extension)) {
+			log_error("cannot encode: %s: unsupported file extension %s",
+			    filename, extension);
+			return (NULL);
+		}
+	} else {
+		decoder = cfg_decoder_list_findext(cfg_get_decoders(),
+		    extension);
+		if (!decoder) {
+			log_error("cannot decode: %s: unsupported file extension %s",
+			    filename, extension);
+			return (NULL);
+		}
 	}
 
 	tmp = util_utf82char(mdata_get_artist(md));
@@ -159,7 +168,7 @@ build_reencode_cmd_(const char *extension, const char *filename,
 		custom_songinfo = util_shellquote(unquoted);
 		xfree(unquoted);
 	} else {
-		if (!cfg_get_metadata_program() &&
+		if (!cfg_get_metadata_program() && decoder &&
 		    strstr(cfg_decoder_get_program(decoder),
 			PLACEHOLDER_TITLE) != NULL) {
 			custom_songinfo = util_shellquote("");
@@ -188,22 +197,21 @@ build_reencode_cmd_(const char *extension, const char *filename,
 		dicts[4].to = custom_songinfo = util_shellquote("");
 	}
 
-	dec_str = util_expand_words(cfg_decoder_get_program(decoder), dicts);
-	cmd_str_size = strlen(dec_str) + 1;
-	if (cfg_encoder_get_program(encoder)) {
-		char	*enc_str;
+	enc_str = util_expand_words(cfg_encoder_get_program(encoder), dicts);
+	if (decoder) {
+		char	*dec_str;
 
-		enc_str = util_expand_words(cfg_encoder_get_program(encoder),
+		dec_str = util_expand_words(cfg_decoder_get_program(decoder),
 		    dicts);
-		cmd_str_size += strlen(" | ") + strlen(enc_str);
+		cmd_str_size = strlen(dec_str) + strlen(" | ") +
+		    strlen(enc_str) + 1;
 		cmd_str = xcalloc(cmd_str_size, sizeof(char));
 		snprintf(cmd_str, cmd_str_size, "%s | %s", dec_str, enc_str);
 		xfree(enc_str);
 		xfree(dec_str);
 	} else {
-		cmd_str = xcalloc(cmd_str_size, sizeof(char));
-		snprintf(cmd_str, cmd_str_size, "%s", dec_str);
-		xfree(dec_str);
+		cmd_str_size = strlen(enc_str) + 1;
+		cmd_str = enc_str;
 	}
 
 	if (cmd_str_size > REENCODE_CMD_SIZE_MAX) {

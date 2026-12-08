@@ -106,6 +106,7 @@ EXTRA_DIST	 = \
 	config-bad4.xml \
 	config-bad5.xml \
 	config-bad6.xml \
+	config-bad7.xml \
 	play-bad.sh \
 	play-bad2.sh \
 	play-bad3.sh \

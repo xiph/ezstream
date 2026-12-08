@@ -44,7 +44,7 @@ static int	cfgfile_xml_parse_encoders_(xmlDocPtr, xmlNodePtr);
 static void	cfgfile_xml_print_server_(cfg_server_t, void *);
 static void	cfgfile_xml_print_stream_(cfg_stream_t, void *);
 static void	cfgfile_xml_print_intake_(cfg_intake_t, void *);
-static void	cfgfile_xml_print_decoder_ext_(const char *, void *);
+static void	cfgfile_xml_print_file_ext_(const char *, void *);
 static void	cfgfile_xml_print_decoder_(cfg_decoder_t, void *);
 static void	cfgfile_xml_print_encoder_(cfg_encoder_t, void *);
 
@@ -373,6 +373,7 @@ cfgfile_xml_parse_encoder_(xmlDocPtr doc, xmlNodePtr cur)
 		XML_ENCODER_SET(e, el, cfg_encoder_set_name,       "name");
 		XML_ENCODER_SET(e, el, cfg_encoder_set_format_str, "format");
 		XML_ENCODER_SET(e, el, cfg_encoder_set_program,    "program");
+		XML_ENCODER_SET(e, el, cfg_encoder_add_match,      "file_ext");
 	}
 
 	if (0 > cfg_encoder_validate(e, &errstr)) {
@@ -459,6 +460,8 @@ cfgfile_xml_parse_encoders_(xmlDocPtr doc, xmlNodePtr cur)
  *             name
  *             format
  *             program
+ *             file_ext
+ *             ...
  *         ...
  */
 int
@@ -659,7 +662,7 @@ cfgfile_xml_print_intake_(cfg_intake_t i, void *arg)
 }
 
 static void
-cfgfile_xml_print_decoder_ext_(const char *ext, void *arg)
+cfgfile_xml_print_file_ext_(const char *ext, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
@@ -678,7 +681,7 @@ cfgfile_xml_print_decoder_(cfg_decoder_t d, void *arg)
 	if (cfg_decoder_get_program(d))
 		fprintf(fp, "      <program>%s</program>\n",
 		    cfg_decoder_get_program(d));
-	cfg_decoder_ext_foreach(d, cfgfile_xml_print_decoder_ext_, fp);
+	cfg_decoder_ext_foreach(d, cfgfile_xml_print_file_ext_, fp);
 	fprintf(fp, "    </decoder>\n");
 }
 
@@ -696,6 +699,7 @@ cfgfile_xml_print_encoder_(cfg_encoder_t e, void *arg)
 	if (cfg_encoder_get_program(e))
 		fprintf(fp, "      <program>%s</program>\n",
 		    cfg_encoder_get_program(e));
+	cfg_encoder_ext_foreach(e, cfgfile_xml_print_file_ext_, fp);
 	fprintf(fp, "    </encoder>\n");
 }
 

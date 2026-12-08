@@ -17,7 +17,7 @@
     <stream>
       <mountpoint>/video.ogg</mountpoint>
       <format>Ogg</format>
-      <!-- No encoder configured (see below). -->
+      <encoder>Theora-192x128</encoder>
     </stream>
   </streams>
 
@@ -27,17 +27,21 @@
     </intake>
   </intakes>
 
-  <decoders>
-    <decoder>
+  <encoders>
+    <encoder>
       <name>Theora-192x128</name>
+      <format>Ogg</format>
       <!--
-        Reencodes into Ogg Theora directly. The stream should be configured
-        without an encoder, so that the decoder output is passed through as-is.
+        Reads the listed media files itself and encodes them into Ogg Theora
+        video with Vorbis audio, so that no decoders are needed.
         -->
-      <program>ffmpeg2theora -x 192 -y 128 -a 0 -v 4 --title @M@ -o - @T@</program>
+      <program>ffmpeg -nostdin -loglevel error -i @T@ -s 192x128 -c:v libtheora -q:v 4 -c:a libvorbis -q:a 0 -metadata title=@M@ -f ogg -</program>
       <file_ext>.avi</file_ext>
+      <file_ext>.mkv</file_ext>
+      <file_ext>.mp4</file_ext>
       <file_ext>.mpg</file_ext>
-    </decoder>
-  </decoders>
+      <file_ext>.webm</file_ext>
+    </encoder>
+  </encoders>
 
 </ezstream>

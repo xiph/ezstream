@@ -48,8 +48,15 @@ int	cfg_encoder_set_format_str(cfg_encoder_t, cfg_encoder_list_t,
 	    const char *, const char **);
 int	cfg_encoder_set_program(cfg_encoder_t, cfg_encoder_list_t,
 	    const char *, const char **);
+int	cfg_encoder_add_match(cfg_encoder_t, cfg_encoder_list_t, const char *,
+	    const char **);
 
 int	cfg_encoder_validate(cfg_encoder_t, const char **);
+
+int	cfg_encoder_extsupport(cfg_encoder_t, const char *);
+void	cfg_encoder_ext_foreach(cfg_encoder_t, void (*)(const char *, void *),
+	    void *);
+int	cfg_encoder_reads_files(cfg_encoder_t);
 
 const char *
 	cfg_encoder_get_name(cfg_encoder_t);

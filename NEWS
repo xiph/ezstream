@@ -10,6 +10,8 @@ Changes in 1.1.0, released on YYYY-MM-DD:
    on GitLab (#2283).
  * Skip metadata updates that do not change anything. Via Joe Sliwka on
    GitLab (#2289).
+ * Add support for encoders that read files directly. This fixes the video
+   streaming example (via mozai on GitHub (#45)).
  * Fix regression that prevented normalizing strings
  * Make unwritable pidfiles a fatal error
  * Various bug fixes and security improvements

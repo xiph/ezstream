@@ -58,6 +58,7 @@ struct stream_libshout	 stream_libshout = {
 static int	stream_cfg_server_(struct stream *, cfg_server_t);
 static int	stream_cfg_tls_(struct stream *, cfg_server_t);
 static int	stream_cfg_stream_(struct stream *, cfg_stream_t);
+static int	stream_check_encoder_(struct stream *, cfg_stream_t);
 static void	stream_reset_(struct stream *);
 static void	stream_md_select_(struct stream_md *, mdata_t);
 static int	stream_md_equal_(const struct stream_md *,
@@ -351,6 +352,26 @@ stream_cfg_stream_(struct stream *s, cfg_stream_t cfg_stream)
 	return (0);
 }
 
+static int
+stream_check_encoder_(struct stream *s, cfg_stream_t cfg_stream)
+{
+	cfg_encoder_t	encoder;
+
+	if (!cfg_stream_get_encoder(cfg_stream))
+		return (0);
+	encoder = cfg_encoder_list_find(cfg_get_encoders(),
+	    cfg_stream_get_encoder(cfg_stream));
+	if (!encoder ||
+	    cfg_encoder_get_format(encoder) == cfg_stream_get_format(cfg_stream))
+		return (0);
+
+	log_error("stream: %s: encoder (%s): format %s does not match stream format %s",
+	    s->name, cfg_encoder_get_name(encoder),
+	    cfg_stream_fmt2str(cfg_encoder_get_format(encoder)),
+	    cfg_stream_get_format_str(cfg_stream));
+	return (-1);
+}
+
 void
 stream_reset_(struct stream *s)
 {
@@ -524,6 +545,11 @@ stream_configure(struct stream *s)
 	if (0 > cfg_intake_validate(cfg_intake, NULL)) {
 		log_error("stream: %s: referencing unconfigured intake (%s)",
 		    s->name, cfg_intake_get_name(cfg_intake));
+		stream_reset_(s);
+		return (-1);
+	}
+
+	if (0 > stream_check_encoder_(s, cfg_stream)) {
 		stream_reset_(s);
 		return (-1);
 	}

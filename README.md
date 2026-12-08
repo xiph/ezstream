@@ -107,11 +107,10 @@ fulfills the following requirements:
 
  1. Must be an executable that can be run from the command line without the
     need for a graphical display or terminal
- 2. Decoding software must be able to either
-    1. write raw audio data to standard output, or
-    2. write a properly encoded stream ready for distribution to standard
-       output
- 3. Encoding software must be able to read raw audio data from standard input
+ 2. Decoding software must be able to write raw audio data to standard output
+ 3. Encoding software must be able to either
+    1. read raw audio data from standard input, or
+    2. read the media files itself
 
 The following incomplete list of programs shows a few that are known to work.
 These are also used in the example configuration files:
@@ -133,7 +132,7 @@ These are also used in the example configuration files:
    - Encoder: flac (requires Ogg FLAC output)
 
  - Ogg Theora:
-   - Decoder/Encoder: ffmpeg2theora (http://v2v.cc/~j/ffmpeg2theora/)
+   - Encoder: ffmpeg (https://ffmpeg.org/)
 
 
 # Development
