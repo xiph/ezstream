@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 
+#include <langinfo.h>
 #include <stdio.h>
 
 #include "attributes.h"
@@ -34,6 +35,7 @@ struct util_libc {
 	int	(*stat)(const char *, struct stat *);
 	int	(*pclose)(FILE *);
 	FILE *	(*popen)(const char *, const char *);
+	char *	(*nl_langinfo)(nl_item);
 };
 
 #ifdef EZ_TEST_HOOKS

@@ -5,6 +5,7 @@
 
 void	hooks_trust_environment(void);
 void	hooks_restore(void);
+void	hooks_codeset(const char *);
 
 FILE *	hooks_popen_fail(const char *, const char *);
 FILE *	hooks_popen_unreadable(const char *, const char *);

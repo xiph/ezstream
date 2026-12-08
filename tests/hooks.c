@@ -1,6 +1,7 @@
 #include <sys/stat.h>
 
 #include <check.h>
+#include <langinfo.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@ static int	hooks_environment_stat_(const char *, struct stat *);
 
 static struct util_libc	 hooks_saved;
 static char		 hooks_fixtures[PATH_MAX];
+static char		 hooks_codeset_name[32];
 
 /*
  * Everything the tests create is named BUILDDIR "/check_*"; everything else
@@ -54,6 +56,27 @@ void
 hooks_restore(void)
 {
 	util_libc = hooks_saved;
+}
+
+static char *
+hooks_nl_langinfo_(nl_item item)
+{
+	(void)item;
+
+	return (hooks_codeset_name);
+}
+
+void
+hooks_codeset(const char *codeset)
+{
+	int	len;
+
+	len = snprintf(hooks_codeset_name, sizeof(hooks_codeset_name), "%s",
+	    codeset);
+	ck_assert_int_ge(len, 0);
+	ck_assert_int_lt(len, (int)sizeof(hooks_codeset_name));
+
+	util_libc.nl_langinfo = hooks_nl_langinfo_;
 }
 
 FILE *

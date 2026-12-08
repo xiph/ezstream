@@ -57,7 +57,8 @@ struct util_libc	 util_libc = {
 	atexit,
 	stat,
 	pclose,
-	popen
+	popen,
+	nl_langinfo
 };
 
 static char		*pidfile_path;
@@ -310,7 +311,7 @@ util_char2utf8(const char *in_str)
 	char	*codeset;
 
 	setlocale(LC_CTYPE, "");
-	codeset = nl_langinfo((nl_item)CODESET);
+	codeset = util_libc.nl_langinfo((nl_item)CODESET);
 	setlocale(LC_CTYPE, "C");
 
 	return (util_iconvert_(in_str, codeset, "UTF-8"));
@@ -322,7 +323,7 @@ util_utf82char(const char *in_str)
 	char	*codeset;
 
 	setlocale(LC_CTYPE, "");
-	codeset = nl_langinfo((nl_item)CODESET);
+	codeset = util_libc.nl_langinfo((nl_item)CODESET);
 	setlocale(LC_CTYPE, "C");
 
 	return (util_iconvert_(in_str, "UTF-8", codeset));

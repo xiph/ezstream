@@ -1,3 +1,7 @@
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif
+
 #include <sys/stat.h>
 
 #include <check.h>
@@ -332,24 +336,28 @@ END_TEST
 START_TEST(test_mdata_format_track_charset)
 {
 	const char	*track = "/music/caf\xe9.ogg";
-	char		*expected;
+#ifdef HAVE_ICONV
+	const char	*from_latin1 = "/music/caf\xc3\xa9.ogg caf\xc3\xa9";
+	const char	*from_invalid = "/music/caf?.ogg caf?";
+#else
+	const char	*from_latin1 = "/music/caf\xe9.ogg caf\xe9";
+	const char	*from_invalid = "/music/caf\xe9.ogg caf\xe9";
+#endif
 	char		*str;
 
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
 	    track), 0);
 	ck_assert_str_eq(mdata_get_filename(md), track);
 
-	expected = util_char2utf8(track);
-	str = mdata_format(md, "@T@");
-	ck_assert_str_eq(str, expected);
+	hooks_codeset("ISO-8859-1");
+	str = mdata_format(md, "@T@ @n@");
+	ck_assert_str_eq(str, from_latin1);
 	xfree(str);
-	xfree(expected);
 
-	expected = util_char2utf8("caf\xe9");
-	str = mdata_format(md, "@n@");
-	ck_assert_str_eq(str, expected);
+	hooks_codeset("UTF-8");
+	str = mdata_format(md, "@T@ @n@");
+	ck_assert_str_eq(str, from_invalid);
 	xfree(str);
-	xfree(expected);
 }
 END_TEST
 
@@ -426,6 +434,7 @@ setup_checked(void)
 	md = mdata_create();
 	ck_assert_ptr_ne(md, NULL);
 	hooks_trust_environment();
+	hooks_codeset("UTF-8");
 }
 
 void

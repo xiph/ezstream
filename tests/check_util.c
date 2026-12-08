@@ -197,6 +197,7 @@ START_TEST(test_util_utf8sanity)
 	const char	*test_str = "TESTing\t1234 !@#{}\n";
 	char		*str;
 
+	hooks_codeset("UTF-8");
 	str = util_char2utf8(test_str);
 	ck_assert_str_eq(str, test_str);
 	xfree(str);
@@ -213,6 +214,7 @@ START_TEST(test_util_utf82char_chunk_boundary)
 	char	 expected[sizeof(in)];
 	char	*str;
 
+	hooks_codeset("UTF-8");
 	memset(in, 'a', BUFSIZ - 1);
 	memcpy(in + BUFSIZ - 1, "\xff" "t", sizeof("\xff" "t"));
 	memcpy(expected, in, sizeof(in));
@@ -222,6 +224,34 @@ START_TEST(test_util_utf82char_chunk_boundary)
 
 	str = util_utf82char(in);
 	ck_assert_str_eq(str, expected);
+	xfree(str);
+}
+END_TEST
+
+START_TEST(test_util_charset_conversion)
+{
+#ifdef HAVE_ICONV
+	const char	*utf8_from_latin1 = "caf\xc3\xa9";
+	const char	*latin1_from_utf8 = "caf\xe9";
+	const char	*utf8_from_invalid = "caf?";
+#else
+	const char	*utf8_from_latin1 = "caf\xe9";
+	const char	*latin1_from_utf8 = "caf\xc3\xa9";
+	const char	*utf8_from_invalid = "caf\xe9";
+#endif
+	char		*str;
+
+	hooks_codeset("ISO-8859-1");
+	str = util_char2utf8("caf\xe9");
+	ck_assert_str_eq(str, utf8_from_latin1);
+	xfree(str);
+	str = util_utf82char("caf\xc3\xa9");
+	ck_assert_str_eq(str, latin1_from_utf8);
+	xfree(str);
+
+	hooks_codeset("UTF-8");
+	str = util_char2utf8("caf\xe9");
+	ck_assert_str_eq(str, utf8_from_invalid);
 	xfree(str);
 }
 END_TEST
@@ -516,6 +546,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_strrcmp);
 	tcase_add_test(tc_util, test_util_utf8sanity);
 	tcase_add_test(tc_util, test_util_utf82char_chunk_boundary);
+	tcase_add_test(tc_util, test_util_charset_conversion);
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
 	tcase_add_test(tc_util, test_util_shellquote_long);

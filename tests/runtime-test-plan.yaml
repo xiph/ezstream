@@ -66,10 +66,11 @@ environment:
         -vv shows info level; 'metadata unchanged' needs -vvv"
       - "Always run under a hard time limit that also kills (e.g.
         'timeout -k 5 90')"
-      - "Scenarios marked with an ISO-8859-1 locale need one; if only C and
-        C.UTF-8 are installed, build a private one with 'localedef -i de_DE
-        -f ISO-8859-1 {dir}/loc/de_DE.ISO-8859-1' and run with
-        LOCPATH={dir}/loc LC_ALL=de_DE.ISO-8859-1 (glibc)"
+      - "Character set conversion meets real locales only here; the unit
+        tests pin the codeset. Scenarios marked with an ISO-8859-1 locale need
+        one; if only C and C.UTF-8 are installed, build a private one with
+        'localedef -i de_DE -f ISO-8859-1 {dir}/loc/de_DE.ISO-8859-1' and run
+        with LOCPATH={dir}/loc LC_ALL=de_DE.ISO-8859-1 (glibc)"
   config_template: |
     <?xml version="1.0" encoding="UTF-8"?>
     <ezstream>
