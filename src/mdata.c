@@ -463,7 +463,10 @@ char *
 mdata_format(struct mdata *md, const char *format)
 {
 	struct util_dict	 dicts[6];
+	char			*track;
+	char			*str;
 
+	track = util_char2utf8(mdata_get_filename(md));
 	memset(dicts, 0, sizeof(dicts));
 	dicts[0].from = PLACEHOLDER_ARTIST;
 	dicts[0].to = mdata_get_artist(md) ? mdata_get_artist(md) : "";
@@ -472,9 +475,12 @@ mdata_format(struct mdata *md, const char *format)
 	dicts[2].from = PLACEHOLDER_TITLE;
 	dicts[2].to = mdata_get_title(md) ? mdata_get_title(md) : "";
 	dicts[3].from = PLACEHOLDER_TRACK;
-	dicts[3].to = mdata_get_filename(md) ? mdata_get_filename(md) : "";
+	dicts[3].to = track;
 	dicts[4].from = PLACEHOLDER_STRING;
 	dicts[4].to = mdata_get_songinfo(md) ? mdata_get_songinfo(md) : "";
 
-	return (util_expand_words(format, dicts));
+	str = util_expand_words(format, dicts);
+	xfree(track);
+
+	return (str);
 }

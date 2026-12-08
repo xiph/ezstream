@@ -634,6 +634,21 @@ scenarios:
         expect:
           exit: 0
           server: {metadata_updates: [{song: "{media:a44.mp3}"}]}
+      - id: non-utf8-file-name
+        config:
+          format: MP3
+          intake: "<filename>{dir}/latin1.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><format_str>@T@</format_str></metadata>"
+        run: "copy {media:a44.mp3} to {dir}/caf<byte 0xE9>.mp3 (ISO-8859-1
+          'é'), list that path in {dir}/latin1.m3u, run with LANG=C.UTF-8"
+        expect:
+          exit: 0
+          server: {metadata_updates: [{song: "{dir}/caf?.mp3"}]}
+          notes: "@T@ in <format_str> is converted from the locale's charset
+            to UTF-8 like the file's name; the byte is invalid in a UTF-8
+            locale and becomes '?', so the request never carries %E9.  In an
+            ISO-8859-1 locale it would become UTF-8 'é' (not run: no such
+            locale was installed)"
 
   - id: program-trust
     title: Playlist and metadata programs must lie in a trusted path

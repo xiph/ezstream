@@ -10,6 +10,7 @@
 #include "cfg.h"
 #include "log.h"
 #include "mdata.h"
+#include "util.h"
 #include "util_private.h"
 #include "xalloc.h"
 
@@ -335,6 +336,24 @@ START_TEST(test_mdata_format)
 }
 END_TEST
 
+START_TEST(test_mdata_format_track_charset)
+{
+	const char	*track = "/music/caf\xe9.ogg";
+	char		*expected;
+	char		*str;
+
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
+	    track), 0);
+	ck_assert_str_eq(mdata_get_filename(md), track);
+
+	expected = util_char2utf8(track);
+	str = mdata_format(md, "@T@");
+	ck_assert_str_eq(str, expected);
+	xfree(str);
+	xfree(expected);
+}
+END_TEST
+
 Suite *
 mdata_suite(void)
 {
@@ -354,6 +373,7 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
 	tcase_add_test(tc_mdata, test_mdata_run_program_popen_error);
 	tcase_add_test(tc_mdata, test_mdata_format);
+	tcase_add_test(tc_mdata, test_mdata_format_track_charset);
 	suite_add_tcase(s, tc_mdata);
 
 	return (s);
