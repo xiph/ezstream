@@ -256,6 +256,39 @@ START_TEST(test_util_charset_conversion)
 }
 END_TEST
 
+START_TEST(test_util_charset_conversion_long)
+{
+	char		 latin1[2 * BUFSIZ + 1];
+	char		 utf8[2 * (sizeof(latin1) - 1) + 1];
+	const char	*utf8_from_latin1, *latin1_from_utf8;
+	char		*str;
+	size_t		 i;
+
+	memset(latin1, '\xe9', sizeof(latin1) - 1);
+	latin1[sizeof(latin1) - 1] = '\0';
+	for (i = 0; i < sizeof(latin1) - 1; i++)
+		memcpy(utf8 + 2 * i, "\xc3\xa9", 2);
+	utf8[sizeof(utf8) - 1] = '\0';
+#ifdef HAVE_ICONV
+	utf8_from_latin1 = utf8;
+	latin1_from_utf8 = latin1;
+#else
+	utf8_from_latin1 = latin1;
+	latin1_from_utf8 = utf8;
+#endif
+
+	hooks_codeset("ISO-8859-1");
+	str = util_char2utf8(latin1);
+	ck_assert_uint_eq(strlen(str), strlen(utf8_from_latin1));
+	ck_assert(0 == strcmp(str, utf8_from_latin1));
+	xfree(str);
+	str = util_utf82char(utf8);
+	ck_assert_uint_eq(strlen(str), strlen(latin1_from_utf8));
+	ck_assert(0 == strcmp(str, latin1_from_utf8));
+	xfree(str);
+}
+END_TEST
+
 START_TEST(test_util_expand_words)
 {
 	ck_assert_ptr_eq(util_expand_words("", NULL), NULL);
@@ -547,6 +580,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_utf8sanity);
 	tcase_add_test(tc_util, test_util_utf82char_chunk_boundary);
 	tcase_add_test(tc_util, test_util_charset_conversion);
+	tcase_add_test(tc_util, test_util_charset_conversion_long);
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
 	tcase_add_test(tc_util, test_util_shellquote_long);
