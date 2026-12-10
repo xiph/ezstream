@@ -26,6 +26,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <langinfo.h>
 #include <limits.h>
 #include <locale.h>
@@ -58,7 +59,8 @@ struct util_libc	 util_libc = {
 	stat,
 	pclose,
 	popen,
-	nl_langinfo
+	nl_langinfo,
+	open
 };
 
 static char		*pidfile_path;
@@ -211,6 +213,22 @@ util_get_progname(const char *argv0)
 		return (p);
 	}
 #endif /* HAVE___PROGNAME */
+}
+
+int
+util_open_std_fds(void)
+{
+	int	fd;
+
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+		if (-1 != fcntl(fd, F_GETFD))
+			continue;
+		/* open() returns the lowest free descriptor, which is fd. */
+		if (fd != util_libc.open("/dev/null", O_RDWR))
+			return (-1);
+	}
+
+	return (0);
 }
 
 int

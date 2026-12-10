@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,15 +24,28 @@
 
 Suite * util_suite(void);
 
+enum std_fd_kind {
+	STD_FD_CLOSED,
+	STD_FD_DEVNULL,
+	STD_FD_PIPE,
+	STD_FD_OTHER
+};
+
 static int	fail_ftruncate_(int, off_t);
 static int	fail_fprintf_(FILE *, const char *, ...);
 static int	fail_fflush_(FILE *);
 static int	fail_atexit_(void (*)(void));
 static int	fail_stat_(const char *, struct stat *);
 static int	fail_pclose_(FILE *);
+static int	fail_open_(const char *, int, ...);
 static int	foreign_owner_stat_(const char *, struct stat *);
 static void	check_pid_file_error_(const char *, int);
 static void	write_program_(const char *);
+static void	save_std_fds_(int *);
+static void	restore_std_fds_(const int *);
+static void	close_std_fds_(void);
+static enum std_fd_kind
+		std_fd_kind_(int);
 
 static int
 fail_ftruncate_(int fd, off_t length)
@@ -85,6 +99,15 @@ fail_pclose_(FILE *fp)
 }
 
 static int
+fail_open_(const char *path, int flags, ...)
+{
+	(void)path;
+	(void)flags;
+	errno = ENOENT;
+	return (-1);
+}
+
+static int
 foreign_owner_stat_(const char *path, struct stat *sb)
 {
 	int	ret;
@@ -108,6 +131,58 @@ write_program_(const char *path)
 }
 
 static void
+save_std_fds_(int *saved)
+{
+	int	fd;
+
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+		saved[fd] = fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
+}
+
+static void
+restore_std_fds_(const int *saved)
+{
+	int	fd;
+
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+		if (-1 == saved[fd]) {
+			(void)close(fd);
+			continue;
+		}
+		(void)dup2(saved[fd], fd);
+		(void)close(saved[fd]);
+	}
+}
+
+static void
+close_std_fds_(void)
+{
+	int	fd;
+
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+		(void)close(fd);
+}
+
+static enum std_fd_kind
+std_fd_kind_(int fd)
+{
+	struct stat	sb, null_sb;
+	int		flags;
+
+	if (-1 == (flags = fcntl(fd, F_GETFL)))
+		return (STD_FD_CLOSED);
+	if (0 > fstat(fd, &sb))
+		return (STD_FD_OTHER);
+	if (S_ISFIFO(sb.st_mode))
+		return (STD_FD_PIPE);
+	if (0 == stat("/dev/null", &null_sb) &&
+	    sb.st_dev == null_sb.st_dev && sb.st_ino == null_sb.st_ino &&
+	    O_RDWR == (flags & O_ACCMODE))
+		return (STD_FD_DEVNULL);
+	return (STD_FD_OTHER);
+}
+
+static void
 check_pid_file_error_(const char *path, int error)
 {
 	errno = 0;
@@ -120,6 +195,76 @@ START_TEST(test_util_get_progname)
 {
 	/* Platform-dependent test might fail: */
 	ck_assert_str_ne(util_get_progname(NULL), "");
+}
+END_TEST
+
+START_TEST(test_util_open_std_fds_all_open)
+{
+	int			saved[3], pfd[2], prepared, ret;
+	int			next_before, next_after, fd;
+	enum std_fd_kind	kinds[3];
+
+	save_std_fds_(saved);
+	close_std_fds_();
+	prepared = 0 == pipe(pfd) && STDIN_FILENO == pfd[0] &&
+	    STDOUT_FILENO == pfd[1] && STDERR_FILENO == dup(STDIN_FILENO);
+	next_before = dup(STDIN_FILENO);
+	(void)close(next_before);
+	ret = util_open_std_fds();
+	next_after = dup(STDIN_FILENO);
+	(void)close(next_after);
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+		kinds[fd] = std_fd_kind_(fd);
+	restore_std_fds_(saved);
+
+	ck_assert(prepared);
+	ck_assert_int_eq(ret, 0);
+	ck_assert_int_eq(next_after, next_before);
+	ck_assert_int_eq(kinds[STDIN_FILENO], STD_FD_PIPE);
+	ck_assert_int_eq(kinds[STDOUT_FILENO], STD_FD_PIPE);
+	ck_assert_int_eq(kinds[STDERR_FILENO], STD_FD_PIPE);
+}
+END_TEST
+
+START_TEST(test_util_open_std_fds_closed)
+{
+	int			saved[3], pfd[2], prepared, ret, fd;
+	enum std_fd_kind	kinds[3];
+
+	save_std_fds_(saved);
+	close_std_fds_();
+	prepared = 0 == pipe(pfd) && STDIN_FILENO == pfd[0] &&
+	    STDOUT_FILENO == pfd[1] && 0 == close(STDIN_FILENO);
+	ret = util_open_std_fds();
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+		kinds[fd] = std_fd_kind_(fd);
+	restore_std_fds_(saved);
+
+	ck_assert(prepared);
+	ck_assert_int_eq(ret, 0);
+	ck_assert_int_eq(kinds[STDIN_FILENO], STD_FD_DEVNULL);
+	ck_assert_int_eq(kinds[STDOUT_FILENO], STD_FD_PIPE);
+	ck_assert_int_eq(kinds[STDERR_FILENO], STD_FD_DEVNULL);
+}
+END_TEST
+
+START_TEST(test_util_open_std_fds_error)
+{
+	int			saved[3], ret, error;
+	enum std_fd_kind	kind;
+
+	util_libc.open = fail_open_;
+	save_std_fds_(saved);
+	close_std_fds_();
+	errno = 0;
+	ret = util_open_std_fds();
+	error = errno;
+	kind = std_fd_kind_(STDIN_FILENO);
+	restore_std_fds_(saved);
+
+	ck_assert_int_eq(ret, -1);
+	ck_assert_int_eq(error, ENOENT);
+	ck_assert_int_eq(kind, STD_FD_CLOSED);
 }
 END_TEST
 
@@ -574,6 +719,9 @@ util_suite(void)
 	tcase_add_checked_fixture(tc_util, hooks_trust_environment,
 	    hooks_restore);
 	tcase_add_test(tc_util, test_util_get_progname);
+	tcase_add_test(tc_util, test_util_open_std_fds_all_open);
+	tcase_add_test(tc_util, test_util_open_std_fds_closed);
+	tcase_add_test(tc_util, test_util_open_std_fds_error);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_write_pid_file);
 	tcase_add_test(tc_util, test_util_strrcmp);

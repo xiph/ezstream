@@ -786,6 +786,11 @@ main(int argc, char *argv[])
 	cfg_stream_t	 cfg_stream;
 	cfg_intake_t	 cfg_intake;
 
+	if (0 > util_open_std_fds()) {
+		log_syserr(ERROR, errno, "/dev/null");
+		return (1);
+	}
+
 	ret = 1;
 	if (0 > cfg_init() ||
 	    0 > cmdline_parse(argc, argv, &ret) ||

@@ -31,6 +31,7 @@ struct util_dict {
 
 const char *
 	util_get_progname(const char *);
+int	util_open_std_fds(void);
 int	util_write_pid_file(const char *);
 int	util_strrcmp(const char *, const char *);
 int	util_strrcasecmp(const char *, const char *);

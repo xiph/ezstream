@@ -214,15 +214,38 @@ scenarios:
         ezstream exit promptly after the signal"
 
   - id: stdin-closed-at-start
-    title: Starting with fd 0 closed and a stdin intake
-    refs: ["not yet classified, 2026-12-07"]
-    status: known-issue
+    title: Closed standard descriptors at start behave like /dev/null
+    refs: ["util_open_std_fds()"]
+    status: expected
     config: {intake: "<type>stdin</type>"}
-    run: {stdin: "closed (sh: <&-)", hard_kill_after_s: 20}
+    run: {stdin: "closed (sh: <&-)"}
     expect:
-      notes: "libshout's server socket becomes fd 0, ezstream reads its own
-        connection and hangs; SIGTERM does not end it, only SIGKILL.  Run
-        only with a hard kill"
+      exit: 0
+      log_contains: ["streaming: standard input"]
+      server: {bytes: 0}
+      duration_s: "well under 1"
+      notes: "as with an empty stdin.  Before, whatever ezstream opened first
+        took fd 0 and was read as input: the syslog socket with glibc and a
+        running syslog daemon (hang until SIGKILL), otherwise /etc/hosts or
+        the pidfile"
+    pitfalls:
+      - "Start ezstream itself with the descriptor closed, not under GNU
+        timeout: timeout reopened a closed fd 2 on /dev/null.  Enforce the
+        time limit from outside"
+    variants:
+      - id: with-pidfile
+        run: {args: "-p {dir}/ezstream.pid"}
+      - id: stderr-closed
+        config: {intake: "<filename>{media:tone8.ogg}</filename><stream_once>Yes</stream_once>"}
+        run: {stdin: "/dev/null", stderr: "closed (sh: 2>&-)"}
+        expect:
+          exit: 0
+          log_contains: []
+          server: {bytes: "equal to the file size"}
+          duration_s: "about the playing time of the file"
+          notes: "fd 2 is /dev/null, so log output is discarded.  Before, the
+            syslog socket (glibc) or whatever was opened first took fd 2 and
+            received the log lines"
 
   # ------------------------------------------------------------- metadata
 
