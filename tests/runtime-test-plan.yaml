@@ -199,8 +199,8 @@ scenarios:
       duration_s: "well under 1"
 
   - id: stdin-sigterm-while-blocked
-    title: SIGTERM while ezstream waits for stdin data
-    refs: ["not yet classified, 2026-12-07"]
+    title: SIGTERM while ezstream waits for input data
+    refs: ["known issue of the blocking design (SA_RESTART since ea8d29f)"]
     status: known-issue
     config: {intake: "<type>stdin</type>"}
     run:
@@ -210,8 +210,32 @@ scenarios:
       exit: 0
       log_contains: ["INT or TERM signal received"]
       duration_s: "about 12 (exits only when the writer closes the pipe)"
-      notes: "SA_RESTART restarts the blocked read(); a fix would make
-        ezstream exit promptly after the signal"
+      notes: "SA_RESTART restarts the blocked read(), so signals take effect
+        only once the input delivers data or ends; the TERM notice is logged
+        at exit.  With data flowing, TERM takes effect at once (see
+        exit-status/sigterm-mid-stream).  Signalling the whole process group
+        masks it, because the producer ends too.  A non-blocking design
+        should exit soon after the signal"
+    variants:
+      - id: decoder-stalls
+        config:
+          stream_extra: "<encoder>E</encoder>"
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: |
+            <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+        files:
+          dec.sh: |
+            #!/bin/sh
+            sleep 12
+            exec cat "$1"
+          list.m3u: "{media:tone8.ogg}\n"
+        run: {stdin: "/dev/null"}
+        expect:
+          duration_s: "about 12 (exits once the decoder's first data
+            arrives)"
+          server: {bytes: "one read of up to 4 KiB, sent after the data
+            arrives"}
 
   - id: stdin-closed-at-start
     title: Closed standard descriptors at start behave like /dev/null
@@ -493,7 +517,11 @@ scenarios:
         config: {intake: "<filename>{dir}/long.m3u</filename>"}
         files: {long.m3u: "{media:tone8.ogg}, repeated 10 times"}
         run: {signals: [{at_s: 3, signal: TERM}]}
-        expect: {exit: 0, log_contains: ["INT or TERM signal received"]}
+        expect:
+          exit: 0
+          log_contains: ["INT or TERM signal received"]
+          duration_s: "well under 1 after the signal (the signal interrupts
+            libshout's pacing sleep)"
       - id: server-lost-reconnect-gives-up
         config:
           server_extra: "<reconnect_attempts>1</reconnect_attempts>"
