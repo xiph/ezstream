@@ -390,6 +390,10 @@ scenarios:
         config:
           intake: "<filename>{dir}/ws.m3u</filename><stream_once>Yes</stream_once>"
           blocks: "<metadata><program>{dir}/wsmeta.sh</program><normalize_strings>Yes</normalize_strings></metadata>"
+        files:
+          ws.m3u: "{src}/tests/test02-whitespace.ogg, repeated 4 times (a
+            single 1 s file fits into libshout's initial burst, so ezstream
+            may end before the signal arrives)"
         run: {signals: [{after_log: "streaming:", signal: USR2}]}
         expect:
           server: {metadata_updates: [{artist: An Artist, title: A Title}]}
