@@ -362,8 +362,15 @@ stream_check_encoder_(struct stream *s, cfg_stream_t cfg_stream)
 		return (0);
 	encoder = cfg_encoder_list_find(cfg_get_encoders(),
 	    cfg_stream_get_encoder(cfg_stream));
-	if (!encoder ||
-	    cfg_encoder_get_format(encoder) == cfg_stream_get_format(cfg_stream))
+	if (!encoder) {
+		if (cfg_intake_reads_stdin(stream_get_cfg_intake(s)))
+			return (0);
+		log_error("stream: %s: referencing unconfigured encoder (%s)",
+		    s->name, cfg_stream_get_encoder(cfg_stream));
+		return (-1);
+	}
+	if (cfg_encoder_get_format(encoder) ==
+	    cfg_stream_get_format(cfg_stream))
 		return (0);
 
 	log_error("stream: %s: encoder (%s): format %s does not match stream format %s",

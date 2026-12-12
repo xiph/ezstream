@@ -147,6 +147,22 @@ scenarios:
       - id: legacy-form
         config: {intake: "<filename>stdin</filename>"}
 
+  - id: stdin-ignores-encoder
+    title: A stdin intake streams as-is, so an unknown encoder name is not an error
+    refs: ["unknown encoder check, 2026-12-12"]
+    status: expected
+    config:
+      stream_extra: "<encoder>Nope</encoder>"
+      intake: "<type>stdin</type>"
+    run: {stdin: "{media:tone8.ogg}, through a pipe"}
+    expect:
+      exit: 0
+      log_absent: ["unconfigured encoder"]
+      server: {bytes: "equal to the input size"}
+    variants:
+      - id: legacy-form
+        config: {intake: "<filename>stdin</filename>"}
+
   - id: stdin-reconnect-continues
     title: After a send failure and a successful reconnect, stdin keeps streaming
     refs: [6ffc983]
@@ -1166,17 +1182,6 @@ scenarios:
           exit: 0
           log_contains: ["cannot decode: .*a44.mp3: unsupported file extension .mp3"]
           log_count: {"streaming: ": 1}
-      - id: unknown-encoder
-        config: {stream_extra: "<encoder>Nope</encoder>"}
-        files: {list.m3u: "{media:tone8.ogg}\n"}
-        expect:
-          exit: 0
-          log_contains: ["cannot encode: Nope: unknown encoder"]
-          server: {bytes: 0}
-          notes: "a stream naming an encoder that doesn't exist passes the
-            startup check (stream_check_encoder_() accepts an unknown name)
-            and fails at every track; a pass in which every track failed
-            ends with exit 0"
       - id: no-file-extension
         setup: "copy {media:tone8.ogg} to {dir}/noext"
         files: {list.m3u: "{dir}/noext\n{media:tone8.ogg}\n"}
@@ -1434,6 +1439,18 @@ scenarios:
         files: {bad.xml: "<ezstream><servers>\n"}
         run: "{ezstream} -c {dir}/bad.xml"
         expect: {exit: 1, stderr_contains: ["parser error"]}
+      - id: unknown-encoder
+        config:
+          stream_extra: "<encoder>Nope</encoder>"
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+        files: {list.m3u: "{media:tone8.ogg}\n"}
+        expect:
+          exit: 1
+          log_contains: ["stream: default: referencing unconfigured encoder (Nope)"]
+          server: "no connection"
+          notes: "before the check, every track failed with \"cannot encode:
+            Nope: unknown encoder\"; stdin intakes don't use the encoder, see
+            stdin-ignores-encoder"
       - id: no-server
         config: {intake: "<filename>{dir}/list.m3u</filename>"}
         files: {list.m3u: "{media:A.ogg}\n"}

@@ -198,7 +198,10 @@ START_TEST(test_stream_encoder_format)
 	ck_assert_int_eq(stream_configure(s), 0);
 
 	ck_assert_int_eq(cfg_stream_set_encoder(str_cfg, streams, "test-encoder", NULL), 0);
+	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_eq(cfg_intake_set_type(int_cfg, cfg_get_intakes(), "stdin", NULL), 0);
 	ck_assert_int_eq(stream_configure(s), 0);
+	ck_assert_int_eq(cfg_intake_set_type(int_cfg, cfg_get_intakes(), "autodetect", NULL), 0);
 
 	enc = cfg_encoder_list_get(encoders, "test-encoder");
 	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "mp3", NULL), 0);

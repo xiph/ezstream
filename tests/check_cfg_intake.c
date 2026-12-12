@@ -137,6 +137,31 @@ START_TEST(test_intake_validate)
 }
 END_TEST
 
+START_TEST(test_intake_reads_stdin)
+{
+	cfg_intake_t	in = cfg_intake_list_get(intakes,
+	    "test_intake_reads_stdin");
+
+	ck_assert_int_eq(cfg_intake_reads_stdin(in), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(in, intakes, "StdIn", NULL),
+	    0);
+	ck_assert_int_ne(cfg_intake_reads_stdin(in), 0);
+	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "file", NULL), 0);
+	ck_assert_int_ne(cfg_intake_reads_stdin(in), 0);
+	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "playlist", NULL), 0);
+	ck_assert_int_eq(cfg_intake_reads_stdin(in), 0);
+	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "program", NULL), 0);
+	ck_assert_int_eq(cfg_intake_reads_stdin(in), 0);
+	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "stdin", NULL), 0);
+	ck_assert_int_ne(cfg_intake_reads_stdin(in), 0);
+
+	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "file", NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(in, intakes, "stdin.ogg",
+	    NULL), 0);
+	ck_assert_int_eq(cfg_intake_reads_stdin(in), 0);
+}
+END_TEST
+
 Suite *
 cfg_suite(void)
 {
@@ -156,6 +181,7 @@ cfg_suite(void)
 	tcase_add_test(tc_intake, test_intake_set_stream_once);
 	tcase_add_test(tc_intake, test_intake_set_rel_to_list);
 	tcase_add_test(tc_intake, test_intake_validate);
+	tcase_add_test(tc_intake, test_intake_reads_stdin);
 	suite_add_tcase(s, tc_intake);
 
 	return (s);

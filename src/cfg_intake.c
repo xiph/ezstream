@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 - 2022 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2017 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -302,4 +302,19 @@ int
 cfg_intake_get_rel_to_list(struct cfg_intake *i)
 {
 	return (i->rel_to_list);
+}
+
+int
+cfg_intake_reads_stdin(struct cfg_intake *i)
+{
+	switch (i->type) {
+	case CFG_INTAKE_STDIN:
+		return (1);
+	case CFG_INTAKE_AUTODETECT:
+	case CFG_INTAKE_FILE:
+		return (NULL != cfg_intake_get_filename(i) &&
+		    0 == strcasecmp(cfg_intake_get_filename(i), "stdin"));
+	default:
+		return (0);
+	}
 }
