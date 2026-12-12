@@ -59,6 +59,10 @@ maintainer in the current conversation take precedence over this file.
   it. Input validation is not a security control; separating code from data
   is (e.g. exact shell quoting with `util_shellquote()`). Size limits protect
   ezstream from untested behaviour, so measure what the limit is about.
+- Mediate every real boundary, but don't invent problems to mediate. A
+  check that tells a user what they did wrong stays. A check only against
+  ezstream's own mistakes stays only if it lowers future cost; by default,
+  delete it. Consistency with the surrounding code counts.
 - The separation of code and data is absolute, everywhere. Data (playlist
   entries, program output, tags, file names, substituted values) is never
   interpreted: no magic values such as a file named "stdin", and no
@@ -88,6 +92,10 @@ maintainer in the current conversation take precedence over this file.
   The one exception is the failure branch of an `assert()` for a condition
   no test can produce. An assertion never has side effects: `-DNDEBUG`
   removes it.
+- Code moved out of `src/ezstream.c` can't fail first. Move it verbatim,
+  compare the runtime scenarios on HEAD and the change as the evidence
+  that behaviour didn't change, and add its unit tests in the same change.
+  Deletions and interface changes are separate steps.
 - Tests test ezstream's code, not the environment. They MUST NOT depend on
   the locale, on where the tree lives (absolute or non-ASCII paths), or on
   who owns the directories above it. Create fixtures only inside the build
