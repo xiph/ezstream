@@ -59,6 +59,10 @@ maintainer in the current conversation take precedence over this file.
   it. Input validation is not a security control; separating code from data
   is (e.g. exact shell quoting with `util_shellquote()`). Size limits protect
   ezstream from untested behaviour, so measure what the limit is about.
+- The separation of code and data is absolute, everywhere. Data (playlist
+  entries, program output, tags, file names, substituted values) is never
+  interpreted: no magic values such as a file named "stdin", and no
+  placeholders found inside or across substituted values.
 
 ## Code style
 

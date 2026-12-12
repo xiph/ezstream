@@ -247,8 +247,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	if (songLen != NULL)
 		*songLen = 0;
 
-	if ((isStdin && *isStdin) ||
-	    strcasecmp(filename, "stdin") == 0) {
+	if (isStdin && *isStdin) {
 		if (cfg_get_metadata_program()) {
 			md = mdata_create();
 			mdata_set_normalize_strings(md,
@@ -564,7 +563,7 @@ streamFile(stream_t stream, const char *fileName)
 	struct timespec	 startTime;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
 	cfg_intake_t	 cfg_intake = stream_get_cfg_intake(stream);
-	int		 isStdin = cfg_intake_get_type(cfg_intake) == CFG_INTAKE_STDIN;
+	int		 isStdin = cfg_intake_reads_stdin(cfg_intake);
 
 	stream_forget_metadata(stream);
 	if ((filepstream = openResource(stream, fileName, &popenFlag, &md, &isStdin, &songLen))

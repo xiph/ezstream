@@ -1,5 +1,7 @@
 Changes in x.x, released on YYYY-MM-DD:
 
+ * Ezstream no longer interprets playlist entries named "stdin" as anything
+   but a file.
  * Various bug fixes
 
 

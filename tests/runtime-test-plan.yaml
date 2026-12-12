@@ -450,6 +450,29 @@ scenarios:
       log_count: {"streaming: ": 2}
       log_contains: ["missing.ogg"]
 
+  - id: playlist-entry-named-stdin
+    title: A playlist entry "stdin" is a file name, never standard input
+    refs: ["absolute separation of code and data, 2026-12-12"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files: {list.m3u: "stdin\n{media:tone8.ogg}\n"}
+    run: {stdin: "{media:A.ogg}, through a pipe"}
+    expect:
+      exit: 0
+      log_contains: ["stdin: cannot determine file type", "streaming: tone8"]
+      log_absent: ["streaming: standard input"]
+      server: {bytes: "the size of tone8.ogg; nothing from standard input"}
+      notes: "the entry is relative and there is no file of that name, so it
+        is skipped like any entry without a file name extension. Only the
+        configured intake can mean standard input (<type>stdin</type>, or
+        the legacy <filename>stdin</filename> outside playlist mode)."
+    variants:
+      - id: playlist-program
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
+        files:
+          prog.sh: "prints stdin, then the path of {media:tone8.ogg}, then an
+            empty line (end of the playlist), one line per call"
+
   - id: playlist-nothing-to-stream
     title: A pass that finds nothing to stream ends with exit 1, no spinning
     refs: [21f072a, 2a2357e]
