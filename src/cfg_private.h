@@ -139,6 +139,14 @@ struct cfg {
 	(t) = num;					\
 } while (0)
 
+#define CHECKPH_OVERLAP(s)	do {					\
+	if (cfg_placeholders_overlap((s))) {				\
+		if (errstrp)						\
+			*errstrp = "overlapping placeholders";		\
+		return (-1);						\
+	}								\
+} while (0)
+
 #define CHECKPH_PROHIBITED(s, p)	do {				\
 	if (NULL != strstr((s), (p))) { 				\
 		if (errstrp)						\
@@ -154,5 +162,7 @@ struct cfg {
 		return (-1);						\
 	}								\
 } while (0)
+
+int	cfg_placeholders_overlap(const char *);
 
 #endif /* EZ_CFG_PRIVATE_H */

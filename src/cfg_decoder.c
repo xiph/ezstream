@@ -270,6 +270,7 @@ cfg_decoder_validate(struct cfg_decoder *d, const char **errstrp)
 		return (-1);
 	}
 
+	CHECKPH_OVERLAP(d->program);
 	CHECKPH_PROHIBITED(d->program, PLACEHOLDER_STRING);
 	CHECKPH_REQUIRED(d->program, PLACEHOLDER_TRACK);
 

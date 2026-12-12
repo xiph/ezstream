@@ -159,6 +159,30 @@ cfg_file_check(const char *file)
 	return (resolved);
 }
 
+int
+cfg_placeholders_overlap(const char *str)
+{
+	static const char *const	 placeholders[] = {
+		PLACEHOLDER_METADATA, PLACEHOLDER_ARTIST, PLACEHOLDER_ALBUM,
+		PLACEHOLDER_TITLE, PLACEHOLDER_TRACK, PLACEHOLDER_NAME,
+		PLACEHOLDER_STRING, NULL
+	};
+	const char *const		*p;
+	size_t				 i, end = 0;
+
+	for (i = 0; str[i]; i++) {
+		for (p = placeholders; *p; p++) {
+			if (0 != strncmp(&str[i], *p, strlen(*p)))
+				continue;
+			if (i < end)
+				return (1);
+			end = i + strlen(*p);
+		}
+	}
+
+	return (0);
+}
+
 cfg_decoder_list_t
 cfg_get_decoders(void)
 {
@@ -277,6 +301,7 @@ cfg_set_metadata_format_str(const char *format_str, const char **errstrp)
 		return (-1);
 	}
 
+	CHECKPH_OVERLAP(format_str);
 	CHECKPH_PROHIBITED(format_str, PLACEHOLDER_METADATA);
 
 	if (cfg.metadata.format_str)

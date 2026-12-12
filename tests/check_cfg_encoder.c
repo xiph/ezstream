@@ -137,6 +137,13 @@ START_TEST(test_encoder_validate)
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
+	    "@a@n@", NULL), 0);
+	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
+	errstr = NULL;
+	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_str_eq(errstr, "overlapping placeholders");
+
+	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    PLACEHOLDER_METADATA PLACEHOLDER_METADATA
 	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST
 	    PLACEHOLDER_TITLE PLACEHOLDER_TITLE

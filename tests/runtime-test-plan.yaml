@@ -1474,6 +1474,28 @@ scenarios:
           notes: "before the check, every track failed with \"cannot encode:
             Nope: unknown encoder\"; stdin intakes don't use the encoder, see
             stdin-ignores-encoder"
+      - id: overlapping-placeholders
+        config:
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><format_str>@a@t@</format_str></metadata>"
+        files: {list.m3u: "{media:tone8.ogg}\n"}
+        expect:
+          exit: 1
+          log_contains: ["metadata: format_str: overlapping placeholders"]
+          server: "no connection"
+          notes: "the middle @ would belong to both @a@ and @t@; before, the
+            outcome depended on how the expansion scanned the text"
+      - id: overlapping-placeholders-decoder
+        config:
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<decoders><decoder><name>D</name><program>sed 's@a@b@' @T@</program><file_ext>.ogg</file_ext></decoder></decoders>"
+        files: {list.m3u: "{media:tone8.ogg}\n"}
+        expect:
+          exit: 1
+          log_contains: ["decoder (D): overlapping placeholders"]
+          server: "no connection"
+          notes: "a sed command with @ as its delimiter; before, @b@ was
+            silently replaced with the album"
       - id: no-server
         config: {intake: "<filename>{dir}/list.m3u</filename>"}
         files: {list.m3u: "{media:A.ogg}\n"}

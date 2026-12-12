@@ -276,6 +276,7 @@ cfg_encoder_validate(struct cfg_encoder *e, const char **errstrp)
 		return (-1);
 	}
 
+	CHECKPH_OVERLAP(e->program);
 	if (TAILQ_EMPTY(&e->exts))
 		CHECKPH_PROHIBITED(e->program, PLACEHOLDER_TRACK);
 	else

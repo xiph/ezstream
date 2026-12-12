@@ -119,6 +119,19 @@ START_TEST(test_decoder_validate)
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
+	    "sed 's@a@b@' @T@", NULL), 0);
+	ck_assert_int_ne(cfg_decoder_validate(dec, NULL), 0);
+	errstr = NULL;
+	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_str_eq(errstr, "overlapping placeholders");
+
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
+	    "@T@ @a@s@", NULL), 0);
+	errstr = NULL;
+	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_str_eq(errstr, "overlapping placeholders");
+
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK
 	    PLACEHOLDER_METADATA PLACEHOLDER_METADATA
 	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST

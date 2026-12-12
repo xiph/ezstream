@@ -171,6 +171,19 @@ START_TEST(test_metadata_format_str)
 	ck_assert_str_eq(errstr2,
 	    "prohibited placeholder " PLACEHOLDER_METADATA);
 
+	ck_assert_int_eq(cfg_set_metadata_format_str("@a@t@", NULL), -1);
+	errstr2 = NULL;
+	ck_assert_int_eq(cfg_set_metadata_format_str("@a@t@", &errstr2), -1);
+	ck_assert_ptr_ne(errstr2, NULL);
+	ck_assert_str_eq(errstr2, "overlapping placeholders");
+	errstr2 = NULL;
+	ck_assert_int_eq(cfg_set_metadata_format_str("x @T@M@ y", &errstr2),
+	    -1);
+	ck_assert_ptr_ne(errstr2, NULL);
+	ck_assert_str_eq(errstr2, "overlapping placeholders");
+	ck_assert_int_eq(cfg_set_metadata_format_str(
+	    "@@a@ @a@@ @a@x@ @a@ t@ @x@y@ user@example.org", NULL), 0);
+
 	ck_assert_int_eq(cfg_set_metadata_format_str(
 	    PLACEHOLDER_TRACK PLACEHOLDER_TRACK PLACEHOLDER_NAME PLACEHOLDER_NAME
 	    PLACEHOLDER_STRING PLACEHOLDER_STRING
