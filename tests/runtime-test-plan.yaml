@@ -1231,18 +1231,20 @@ scenarios:
   - id: unparsable-media-file
     title: A file TagLib can't parse
     refs: ["coverage, 2026-12-11"]
-    status: known-issue
+    status: expected
     config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
     files:
       bogus.ogg: "not audio\n"
       list.m3u: "{dir}/bogus.ogg\n{media:tone8.ogg}\n"
     expect:
-      exit: "killed by SIGSEGV"
-      notes: "mdata_parse_file() doesn't check taglib_file_tag() (and
-        taglib_file_audioproperties()) for NULL; TagLib 2.2.1 returns a
-        file object for an invalid .ogg, its tag is NULL, and
-        taglib_tag_artist(NULL) crashes.  Same code since 1.0.0.  A fix
-        would skip the file like any other unusable one"
+      exit: 0
+      log_contains: ["{dir}/bogus.ogg: unable to extract metadata",
+        "streaming: bogus \\({dir}/bogus.ogg\\)", "streaming: tone8"]
+      server: {bytes: "equal to the size of {media:tone8.ogg} (libshout
+        drops what isn't Ogg)"}
+      notes: "like a file TagLib can't open: the name is the metadata.
+        Before the fix, ezstream crashed (SIGSEGV): TagLib returns a file
+        object for an invalid .ogg, but its tag is NULL"
 
   - id: metadata-usr2-without-program
     title: SIGUSR2 without a metadata program changes nothing

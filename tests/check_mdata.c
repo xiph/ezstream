@@ -6,6 +6,7 @@
 
 #include <check.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,6 +120,35 @@ START_TEST(test_mdata_parse_file)
 	ck_assert_str_eq(mdata_get_album(md), "");
 	ck_assert_str_eq(mdata_get_title(md), "");
 	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
+}
+END_TEST
+
+START_TEST(test_mdata_parse_file_invalid)
+{
+	const char	*extensions[] = { "ogg", "flac", "opus", "m4a", "xyz" };
+	char		 path[PATH_MAX];
+	size_t		 i;
+
+	for (i = 0; i < sizeof(extensions) / sizeof(extensions[0]); i++) {
+		FILE	*fp;
+
+		ck_assert_int_lt(snprintf(path, sizeof(path),
+		    BUILDDIR "/check_mdata-invalid.%s", extensions[i]),
+		    (int)sizeof(path));
+		fp = fopen(path, "w");
+		ck_assert_ptr_ne(fp, NULL);
+		ck_assert_int_ge(fputs("not audio\n", fp), 0);
+		ck_assert_int_eq(fclose(fp), 0);
+
+		ck_assert_int_eq(mdata_parse_file(md, path), 0);
+		ck_assert_str_eq(mdata_get_name(md), "check_mdata-invalid");
+		ck_assert_str_eq(mdata_get_songinfo(md), "check_mdata-invalid");
+		ck_assert_ptr_eq(mdata_get_artist(md), NULL);
+		ck_assert_ptr_eq(mdata_get_album(md), NULL);
+		ck_assert_ptr_eq(mdata_get_title(md), NULL);
+		ck_assert_int_lt(mdata_get_length(md), 0);
+		ck_assert_int_eq(unlink(path), 0);
+	}
 }
 END_TEST
 
@@ -409,6 +439,7 @@ mdata_suite(void)
 	tcase_add_checked_fixture(tc_mdata, setup_checked, teardown_checked);
 	tcase_add_test(tc_mdata, test_mdata_md);
 	tcase_add_test(tc_mdata, test_mdata_parse_file);
+	tcase_add_test(tc_mdata, test_mdata_parse_file_invalid);
 	tcase_add_test(tc_mdata, test_mdata_run_program);
 	tcase_add_test(tc_mdata, test_mdata_run_program_space);
 	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);

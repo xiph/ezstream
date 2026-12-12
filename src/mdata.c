@@ -313,7 +313,13 @@ mdata_parse_file(struct mdata *md, const char *filename)
 		return (0);
 	}
 
-	tt = taglib_file_tag(tf);
+	if ((tt = taglib_file_tag(tf)) == NULL) {
+		taglib_file_free(tf);
+		log_info("%s: unable to extract metadata",
+		    md->filename);
+		md->songinfo = xstrdup(md->name);
+		return (0);
+	}
 
 	str = taglib_tag_artist(tt);
 	if (0 < strlen(str))
