@@ -84,6 +84,7 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 	optind = 1;
 	for (;;) {
 		int	ch;
+		int	ret;
 
 		ch = getopt(argc, argv, OPTSTRING);
 		if (0 > ch)
@@ -91,8 +92,9 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 
 		switch (ch) {
 		case OPT_CONFIGFILE:
-			assert(0 == cfg_set_program_config_type(CFG_TYPE_XMLFILE,
-				   NULL));
+			ret = cfg_set_program_config_type(CFG_TYPE_XMLFILE, NULL);
+			assert(0 == ret);
+			(void)ret;
 			if (0 > cfg_set_program_config_file(optarg, &err_str)) {
 				fprintf(stderr, "-%c: argument %s\n",
 				    OPT_CONFIGFILE, err_str);
