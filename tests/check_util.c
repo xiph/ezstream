@@ -434,9 +434,58 @@ START_TEST(test_util_charset_conversion_long)
 }
 END_TEST
 
+static void
+expand_eq_(const char *in, const char *artist, const char *expected)
+{
+	struct util_dict	 dicts[] = {
+		{ "@a@", artist },
+		{ "@t@", "Title" },
+		{ "@T@", "/path/to/track.ogg" },
+		{ NULL, NULL }
+	};
+	char			*out;
+
+	out = util_expand_words(in, dicts);
+	ck_assert_str_eq(out, expected);
+	xfree(out);
+}
+
 START_TEST(test_util_expand_words)
 {
+	struct util_dict	 dicts[] = { { "@a@", NULL }, { NULL, NULL } };
+	char			 value[9001], expected[2 * sizeof(value)];
+	char			*out;
+
 	ck_assert_ptr_eq(util_expand_words("", NULL), NULL);
+	out = util_expand_words("text", NULL);
+	ck_assert_str_eq(out, "text");
+	xfree(out);
+
+	expand_eq_("no placeholders", "Artist", "no placeholders");
+	expand_eq_("@a@", "Artist", "Artist");
+	expand_eq_("@a@ - @t@", "Artist", "Artist - Title");
+	expand_eq_("[@a@]", "Artist", "[Artist]");
+	expand_eq_("@a@@t@", "Artist", "ArtistTitle");
+	expand_eq_("@a@ @a@", "Artist", "Artist Artist");
+	expand_eq_("@T@ @t@", "Artist", "/path/to/track.ogg Title");
+	expand_eq_("@@a@", "Artist", "@Artist");
+	expand_eq_("@a@@", "Artist", "Artist@");
+	expand_eq_("user@example.org", "Artist", "user@example.org");
+	expand_eq_("@ @@ @x@ @A@ @a a@", "Artist", "@ @@ @x@ @A@ @a a@");
+	expand_eq_("[@a@]", "", "[]");
+	expand_eq_("[@a@]", "@t@", "[@t@]");
+	expand_eq_("@a@", "@t@", "@t@");
+	expand_eq_("\303\204@a@\303\226", "Bj\303\266rk",
+	    "\303\204Bj\303\266rk\303\226");
+
+	memset(value, 'x', sizeof(value) - 1);
+	value[sizeof(value) - 1] = '\0';
+	snprintf(expected, sizeof(expected), "%s|%s", value, value);
+	dicts[0].to = value;
+	out = util_expand_words("@a@|@a@", dicts);
+	ck_assert_uint_eq(strlen(out), strlen(expected));
+	ck_assert(0 == strcmp(out, expected));
+	xfree(out);
 }
 END_TEST
 
