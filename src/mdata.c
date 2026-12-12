@@ -20,6 +20,7 @@
 
 #include "compat.h"
 
+#include <assert.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -327,6 +328,7 @@ mdata_parse_file(struct mdata *md, const char *filename)
 	taglib_tag_free_strings();
 
 	ta = taglib_file_audioproperties(tf);
+	assert(NULL != ta);
 	md->length = taglib_audioproperties_length(ta);
 
 	taglib_file_free(tf);
