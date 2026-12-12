@@ -639,6 +639,22 @@ scenarios:
             <decoders><decoder><name>D</name><program>oggdec -R -b 16 -o - @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
             <encoders><encoder><name>E</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @M@ -</program></encoder></encoders>
         expect: {log_contains: ["-t 'Song A / Song A' -"]}
+      - id: program-without-format-string
+        config:
+          blocks: |
+            <metadata><program>{dir}/meta.sh</program></metadata>
+            <decoders><decoder><name>D</name><program>cat @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>cat; : @M@</program></encoder></encoders>
+        expect: {log_contains: ["\\| cat; : 'Song A'"]}
+      - id: title-in-decoder
+        config:
+          blocks: |
+            <decoders><decoder><name>D</name><program>cat @T@; : @t@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>cat; : @M@</program></encoder></encoders>
+        expect:
+          log_contains: ["; : 'Vorbis Title' \\| cat; : ''"]
+          notes: "without a metadata program, @t@ in the decoder empties @M@
+            as @t@ in the encoder does"
 
   - id: track-placeholder-path
     title: "@T@ is the media file's path everywhere, empty on stdin"
@@ -886,8 +902,15 @@ scenarios:
     expect:
       exit: 0
       log_contains: ["streaming: .* Artist - .* Title"]
-      duration_s: "about 57 for 60 s of audio, and the same for every
-        variant within 1 s (a 1 % rate error shows as 0.6 s)"
+      duration_s: "55 to 61 for 60 s of audio: libshout ends early by its
+        initial burst (about 8 KiB) plus the last chunk, so the lead depends
+        on the bitrate (about 2 s at 25 kbps Vorbis, 0.1 s at 96 kbps Opus)
+        and total durations of different formats aren't comparable"
+      pace: "wall-clock seconds per second of audio between 25 % and 75 % of
+        the stream, from the stream's own timestamps (Ogg granule positions,
+        Matroska/WebM cluster timecodes) and the arrival time at the server:
+        1.00 within 2 % for every variant, all variants within 2 % of each
+        other"
 
   - id: example-opus-codecs
     title: The example Opus decoder and encoder entries work
@@ -1016,3 +1039,383 @@ scenarios:
         run: "the real ezstream against the fake server, TMPDIR with special
           characters"
         expect: "the track is streamed, the temp directory removed"
+
+  # ------------------------------------- added to cover src/ezstream.c
+
+  - id: playlist-usr1-skips-track
+    title: SIGUSR1 skips to the next track of a playlist
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename>"}
+    files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+    run:
+      signals:
+        - {after_log: "streaming: ", signal: USR1}
+        - {after_log_count: {"streaming: ": 2}, signal: TERM}
+    expect:
+      exit: 0
+      log_contains: ["USR1 signal received: skipping current track"]
+      track_order: [A, B]
+      duration_s: "well under the 4 s of A"
+
+  - id: playlist-shuffle
+    title: A shuffled playlist plays every entry once per pass
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once><shuffle>Yes</shuffle>"}
+    files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n{media:C.ogg}\n"}
+    expect: {exit: 0, track_order: "A, B and C, each once, in any order"}
+    variants:
+      - id: sighup-reshuffles
+        config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle>"}
+        run:
+          signals:
+            - {after_log: "streaming: ", signal: HUP}
+            - {after_log_count: {"streaming: ": 3}, signal: TERM}
+        expect:
+          exit: 0
+          log_contains: ["rereading playlist"]
+          log_absent: ["no longer in playlist"]
+
+  - id: playlist-rel-to-list
+    title: With <rel_to_list>, relative entries are relative to the playlist
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/media/list.m3u</filename><stream_once>Yes</stream_once><rel_to_list>Yes</rel_to_list>"}
+    setup: "copy {media:A.ogg} to {dir}/media/A.ogg"
+    files: {media/list.m3u: "A.ogg\n{media:B.ogg}\n"}
+    expect:
+      exit: 0
+      log_contains: ["streaming: A \\({dir}/media/A.ogg\\)", "streaming: B"]
+    variants:
+      - id: relative-without-option
+        config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+        setup: "copy {media:A.ogg} to {dir}/A.ogg; run in {dir}"
+        files: {list.m3u: "A.ogg\n"}
+        expect:
+          exit: 0
+          log_contains: ["streaming: A \\({dir}/A.ogg\\)"]
+          notes: "without <rel_to_list>, a relative entry is relative to the
+            working directory"
+
+  - id: playlist-pass-starts-over
+    title: Without <stream_once>, the next pass starts at the top
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename>"}
+    files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+    run: {signals: [{after_log_count: {"streaming: ": 3}, signal: TERM}]}
+    expect: {exit: 0, track_order: [A, B, A], log_absent: ["rereading playlist"]}
+
+  - id: playlist-sighup-edge-cases
+    title: SIGHUP with a deleted playlist or a playlist program
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    variants:
+      - id: playlist-deleted
+        config: {intake: "<filename>{dir}/list.m3u</filename>"}
+        files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+        run:
+          actions:
+            - {after_log: "streaming: ", delete_file: list.m3u}
+            - {after_log: "streaming: ", signal: HUP}
+        expect:
+          exit: 1
+          log_contains: ["rereading playlist", "{dir}/list.m3u: No such file or directory"]
+      - id: playlist-program
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
+        files:
+          prog.sh: |
+            #!/bin/sh
+            echo "{media:A.ogg}"
+        run:
+          signals:
+            - {after_log: "streaming: ", signal: HUP}
+            - {after_log_count: {"streaming: ": 2}, signal: TERM}
+        expect:
+          exit: 0
+          log_contains: ["HUP signal received"]
+          log_absent: ["rereading playlist"]
+
+  - id: playlist-autodetect-txt
+    title: An intake file ending in .txt is a playlist
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.txt</filename><stream_once>Yes</stream_once>"}
+    files: {list.txt: "{media:A.ogg}\n{media:B.ogg}\n"}
+    expect: {exit: 0, track_order: [A, B]}
+
+  - id: track-cannot-be-opened
+    title: A track that can't be opened is skipped; the next one plays
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files:
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in artist) echo PA;; title) echo PT;; *) echo PS;; esac
+    variants:
+      - id: decoder-unsupported-extension
+        config:
+          stream_extra: "<encoder>E</encoder>"
+          blocks: |
+            <decoders><decoder><name>D</name><program>cat @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+        files: {list.m3u: "{media:a44.mp3}\n{media:tone8.ogg}\n"}
+        expect:
+          exit: 0
+          log_contains: ["cannot decode: .*a44.mp3: unsupported file extension .mp3"]
+          log_count: {"streaming: ": 1}
+      - id: unknown-encoder
+        config: {stream_extra: "<encoder>Nope</encoder>"}
+        files: {list.m3u: "{media:tone8.ogg}\n"}
+        expect:
+          exit: 0
+          log_contains: ["cannot encode: Nope: unknown encoder"]
+          server: {bytes: 0}
+          notes: "a stream naming an encoder that doesn't exist passes the
+            startup check (stream_check_encoder_() accepts an unknown name)
+            and fails at every track; a pass in which every track failed
+            ends with exit 0"
+      - id: no-file-extension
+        setup: "copy {media:tone8.ogg} to {dir}/noext"
+        files: {list.m3u: "{dir}/noext\n{media:tone8.ogg}\n"}
+        expect:
+          exit: 0
+          log_contains: ["{dir}/noext: cannot determine file type"]
+          log_count: {"streaming: ": 1}
+      - id: unreadable-file
+        setup: "copy {media:tone8.ogg} to {dir}/locked.ogg, chmod 0 (not
+          as root); a metadata program, so TagLib doesn't refuse the file
+          first"
+        config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
+        files: {list.m3u: "{dir}/locked.ogg\n{media:tone8.ogg}\n"}
+        expect:
+          exit: 0
+          log_contains: ["{dir}/locked.ogg: Permission denied"]
+          log_count: {"streaming: ": 1}
+      - id: directory-entry
+        setup: "a directory {dir}/dir.ogg; a metadata program, so TagLib
+          doesn't refuse it first"
+        config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
+        files: {list.m3u: "{dir}/dir.ogg\n{media:tone8.ogg}\n"}
+        expect:
+          exit: 0
+          log_contains: ["sendStream: {dir}/dir.ogg: Is a directory"]
+          log_count: {"streaming: ": 2}
+      - id: metadata-program-fails
+        config: {blocks: "<metadata><program>{dir}/fail.sh</program></metadata>"}
+        files:
+          fail.sh: |
+            #!/bin/sh
+            exit 1
+          list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"
+        expect:
+          exit: 0
+          log_count: {"fail.sh: exited with error code 1": 2, "streaming: ": 0}
+          server: {bytes: 0}
+      - id: decoder-fork-fails
+        config:
+          stream_extra: "<encoder>E</encoder>"
+          blocks: |
+            <decoders><decoder><name>D</name><program>cat @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+        files: {list.m3u: "{media:A.ogg}\n"}
+        run: "under 'prlimit --nproc=1' (as a user other than root), so
+          popen() can't fork"
+        expect:
+          exit: 0
+          log_contains: ["execution error: cat .* \\| cat: Resource temporarily unavailable"]
+          server: {bytes: 0}
+
+  - id: unparsable-media-file
+    title: A file TagLib can't parse
+    refs: ["coverage, 2026-12-11"]
+    status: known-issue
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files:
+      bogus.ogg: "not audio\n"
+      list.m3u: "{dir}/bogus.ogg\n{media:tone8.ogg}\n"
+    expect:
+      exit: "killed by SIGSEGV"
+      notes: "mdata_parse_file() doesn't check taglib_file_tag() (and
+        taglib_file_audioproperties()) for NULL; TagLib 2.2.1 returns a
+        file object for an invalid .ogg, its tag is NULL, and
+        taglib_tag_artist(NULL) crashes.  Same code since 1.0.0.  A fix
+        would skip the file like any other unusable one"
+
+  - id: metadata-usr2-without-program
+    title: SIGUSR2 without a metadata program changes nothing
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+    run: {signals: [{after_log: "streaming: ", signal: USR2}]}
+    expect: {exit: 0, log_count: {"streaming: ": 2}, server: {metadata_updates: []}}
+
+  - id: metadata-no-updates
+    title: <no_updates> suppresses refreshes
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config:
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>1</refresh_interval><no_updates>Yes</no_updates></metadata>"
+    files:
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in artist) echo PA;; title) echo PT;; *) echo PS;; esac
+      list.m3u: "{media:tone8.ogg}\n"
+    expect:
+      exit: 0
+      log_count: {"running metadata program": 0}
+      server: {metadata_updates: []}
+
+  - id: metadata-update-rejected
+    title: The server refuses metadata updates
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    files:
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in artist) echo PA;; title) echo PT;; *) echo PS;; esac
+    run: {server: {metadata: "403 Forbidden"}}
+    variants:
+      - id: refresh-keeps-streaming
+        config:
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>1</refresh_interval></metadata>"
+        files: {list.m3u: "{media:tone8.ogg}\n"}
+        expect:
+          exit: 0
+          log_contains: ["shout_set_metadata: error -3", "metadata update failed; keeping the current metadata"]
+          server: {bytes: "equal to the file size"}
+      - id: stdin-start-gives-up
+        config:
+          intake: "<type>stdin</type>"
+          blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"
+        run: {stdin: "{media:A.ogg}, through a pipe"}
+        expect:
+          exit: 1
+          log_contains: ["too many errors; giving up"]
+          server: {bytes: 0}
+
+  - id: option-quiet-stderr
+    title: -q silences the decoder's and encoder's stderr
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+    files:
+      dec.sh: |
+        #!/bin/sh
+        echo "decoder noise" >&2
+        exec cat "$1"
+      list.m3u: "{media:A.ogg}\n"
+    variants:
+      - id: decoder-stderr-suppressed
+        run: {args: "-q"}
+        expect: {exit: 0, log_absent: ["decoder noise"], log_contains: ["streaming: A"]}
+      - id: control-without-q
+        expect: {exit: 0, log_contains: ["decoder noise"]}
+      - id: carriage-return-on-exit
+        config: {intake: "<filename>{dir}/long.m3u</filename>"}
+        files: {long.m3u: "{media:tone8.ogg}\n"}
+        run: {args: "-q", signals: [{at_s: 2, signal: TERM}]}
+        expect: {exit: 0, stdout: "\\r", notes: "-q with -v prints a carriage
+          return before the TERM notice"}
+      - id: no-carriage-return-without-v
+        config: {intake: "<filename>{dir}/long.m3u</filename>"}
+        files: {long.m3u: "{media:tone8.ogg}\n"}
+        run: {command: "{ezstream} -q -c {dir}/ezstream.xml (no -v)", signals: [{at_s: 2, signal: TERM}]}
+        expect: {exit: 0, stdout: ""}
+
+  - id: option-rtstatus
+    title: -r prints the stream status on stdout
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    variants:
+      - id: playlist
+        config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+        files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+        run: {args: "-r"}
+        expect:
+          exit: 0
+          stdout: "lines like '  [   1/2   ]  [ 0h00m02s/0h00m04s]  [   55.28 kbps]  ' ending in \\r"
+      - id: playlist-program
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
+        files:
+          prog.sh: |
+            #!/bin/sh
+            echo "{media:A.ogg}"
+        run: {args: "-r", signals: [{at_s: 3, signal: TERM}]}
+        expect: {exit: 0, stdout: "contains '  [prog.sh]'"}
+      - id: stdin
+        config: {intake: "<type>stdin</type>"}
+        run: {args: "-r", stdin: "{media:A.ogg}, through a pipe"}
+        expect: {exit: 0, stdout: "'  [ 0h00m02s]' style, no position and no length"}
+      - id: single-file
+        config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"}
+        run: {args: "-r"}
+        expect: {exit: 0, stdout: "'  [ 0h00m02s/0h00m04s]' style, no position"}
+
+  - id: reconnect-attempts
+    title: Reconnecting after the server is gone
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    files: {list.m3u: "{media:tone8.ogg}\n{media:tone8.ogg}\n"}
+    run: {actions: [{at_s: 2, stop_server: true}]}
+    variants:
+      - id: limited-attempts-give-up
+        config:
+          server_extra: "<reconnect_attempts>2</reconnect_attempts>"
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+        expect:
+          exit: 1
+          log_contains: ["attempt #1/2", "attempt #2/2", "reconnect failed: giving up"]
+          duration_s: "about 5 s more than the failure (one sleep(5) between attempts)"
+      - id: term-while-reconnecting
+        config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+        run:
+          actions:
+            - {at_s: 2, stop_server: true}
+            - {after_log: "attempt #1", signal: TERM}
+        expect:
+          exit: 0
+          log_contains: ["INT or TERM signal received"]
+          log_absent: ["attempt #3"]
+
+  - id: stdin-write-only-fd
+    title: A stdin intake whose fd 0 is open for writing only
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    config: {intake: "<type>stdin</type>"}
+    run: {stdin: "fd 0 opened write-only (sh: 0>/dev/null)"}
+    expect:
+      exit: 0
+      log_contains: ["no \\(more\\) data available on standard input"]
+      server: {bytes: 0}
+
+  - id: startup-failures
+    title: ezstream refuses to start
+    refs: ["coverage, 2026-12-11"]
+    status: expected
+    variants:
+      - id: invalid-option
+        run: "{ezstream} -x"
+        expect: {exit: 2, stderr_contains: ["invalid option", "usage: ezstream"]}
+      - id: missing-config
+        run: "{ezstream} -c {dir}/none.xml"
+        expect: {exit: 1, log_contains: ["{dir}/none.xml: No such file or directory"]}
+      - id: malformed-config
+        files: {bad.xml: "<ezstream><servers>\n"}
+        run: "{ezstream} -c {dir}/bad.xml"
+        expect: {exit: 1, stderr_contains: ["parser error"]}
+      - id: no-server
+        config: {intake: "<filename>{dir}/list.m3u</filename>"}
+        files: {list.m3u: "{media:A.ogg}\n"}
+        run: {server: "not listening"}
+        expect: {exit: 1, log_contains: ["initial server connection failed"]}
