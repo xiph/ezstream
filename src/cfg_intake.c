@@ -26,6 +26,7 @@
 
 #include "cfg_private.h"
 #include "cfg_intake.h"
+#include "util.h"
 #include "xalloc.h"
 
 struct cfg_intake {
@@ -314,6 +315,24 @@ cfg_intake_reads_stdin(struct cfg_intake *i)
 	case CFG_INTAKE_FILE:
 		return (NULL != cfg_intake_get_filename(i) &&
 		    0 == strcasecmp(cfg_intake_get_filename(i), "stdin"));
+	default:
+		return (0);
+	}
+}
+
+int
+cfg_intake_reads_playlist(struct cfg_intake *i)
+{
+	switch (i->type) {
+	case CFG_INTAKE_PLAYLIST:
+	case CFG_INTAKE_PROGRAM:
+		return (1);
+	case CFG_INTAKE_AUTODETECT:
+		return (NULL != cfg_intake_get_filename(i) &&
+		    (0 == util_strrcasecmp(cfg_intake_get_filename(i),
+			".m3u") ||
+		     0 == util_strrcasecmp(cfg_intake_get_filename(i),
+			".txt")));
 	default:
 		return (0);
 	}

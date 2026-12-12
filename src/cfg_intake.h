@@ -74,5 +74,6 @@ int	cfg_intake_get_shuffle(cfg_intake_t);
 int	cfg_intake_get_stream_once(cfg_intake_t);
 int	cfg_intake_get_rel_to_list(cfg_intake_t);
 int	cfg_intake_reads_stdin(cfg_intake_t);
+int	cfg_intake_reads_playlist(cfg_intake_t);
 
 #endif /* EZ_CFG_INTAKE_H */

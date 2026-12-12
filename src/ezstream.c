@@ -682,10 +682,6 @@ streamPlaylist(stream_t stream)
 			if ((playlist = playlist_program(cfg_intake_get_filename(cfg_intake))) == NULL)
 				return (0);
 			break;
-		case CFG_INTAKE_STDIN:
-			if ((playlist = playlist_read(NULL)) == NULL)
-				return (0);
-			break;
 		default:
 			if ((playlist = playlist_read(cfg_intake_get_filename(cfg_intake))) == NULL)
 				return (0);
@@ -858,17 +854,8 @@ main(int argc, char *argv[])
 	    cfg_server_get_port(cfg_server),
 	    cfg_stream_get_mountpoint(cfg_stream));
 
-	if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(cfg_intake) ||
-	    CFG_INTAKE_PLAYLIST == cfg_intake_get_type(cfg_intake) ||
-	    (CFG_INTAKE_AUTODETECT == cfg_intake_get_type(cfg_intake) &&
-		(util_strrcasecmp(cfg_intake_get_filename(cfg_intake), ".m3u") == 0 ||
-		    util_strrcasecmp(cfg_intake_get_filename(cfg_intake), ".txt") == 0)))
-		playlistMode = 1;
-	else
-		playlistMode = 0;
-	stdinMode = CFG_INTAKE_STDIN == cfg_intake_get_type(cfg_intake) ||
-	    (!playlistMode &&
-		0 == strcasecmp(cfg_intake_get_filename(cfg_intake), "stdin"));
+	playlistMode = cfg_intake_reads_playlist(cfg_intake);
+	stdinMode = cfg_intake_reads_stdin(cfg_intake);
 
 	do {
 		if (playlistMode) {
