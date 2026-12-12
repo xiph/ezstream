@@ -70,6 +70,8 @@ maintainer in the current conversation take precedence over this file.
   declarations at the top of a block.
 - Write clean code instead of comments. A comment may only make an
   assumption explicit; protect invariants with tests.
+- The man page documents what users configure and must know. Don't add text
+  that only says something behaves correctly; NEWS records fixes.
 - No leading underscores in identifiers. File-scope helpers end in `_`
   (`foo_()`). Include guards are `EZ_<FILE>_H`.
 - Copyright lines read `Copyright (C) <first> - <last> <Name> <email>`. When
