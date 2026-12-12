@@ -79,6 +79,9 @@ maintainer in the current conversation take precedence over this file.
 - Code outside `src/ezstream.c` is developed test-first: write the test, show
   it failing on the unchanged code for the intended reason, then implement.
   New code needs 100% branch coverage, and its tests are part of the change.
+  The one exception is the failure branch of an `assert()` for a condition
+  no test can produce. An assertion never has side effects: `-DNDEBUG`
+  removes it.
 - Tests test ezstream's code, not the environment. They MUST NOT depend on
   the locale, on where the tree lives (absolute or non-ASCII paths), or on
   who owns the directories above it. Create fixtures only inside the build
@@ -109,6 +112,11 @@ maintainer in the current conversation take precedence over this file.
 
 ## Verifying a change before handing it over
 
+Scope each step to what the diff can affect, and decide that from evidence
+(`git diff --name-status`, coverage of the changed lines, identical object
+files), not from a guess. After a revision, repeat only the steps it can
+affect.
+
 1. Build in a scratch copy of the tracked files
    (`git ls-files -z | xargs -0 cp --parents -t <dir>`, then `./autogen.sh`),
    never in the maintainer's working tree.
@@ -117,10 +125,13 @@ maintainer in the current conversation take precedence over this file.
 3. Coverage: configure with
    `CFLAGS='-O0 -fprofile-arcs -ftest-coverage -fstack-protector-all'` and
    check the changed functions with `gcov -b -c`.
-4. Warnings: compare a clean build plus `make check` against HEAD.
+4. Warnings: compile the changed files with the default flags, and with
+   `-DNDEBUG` when an `assert()` changed, and compare against HEAD.
 5. Behaviour in `src/ezstream.c` or character set conversion: run the
-   affected runtime scenarios on HEAD and on the change, and compare.
-6. `make distcheck`.
+   runtime scenarios that execute the changed lines on HEAD and on the
+   change, and compare.
+6. `make distcheck` when files are added, removed or renamed, or the build
+   system changes.
 
 ## External data and state
 
