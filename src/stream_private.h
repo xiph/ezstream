@@ -21,6 +21,7 @@
 
 struct stream_libshout {
 	int	(*shout_open)(shout_t *);
+	int	(*shout_close)(shout_t *);
 	int	(*shout_set_metadata)(shout_t *, shout_metadata_t *);
 };
 

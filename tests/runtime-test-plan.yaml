@@ -1379,6 +1379,24 @@ scenarios:
           exit: 1
           log_contains: ["attempt #1/2", "attempt #2/2", "reconnect failed: giving up"]
           duration_s: "about 5 s more than the failure (one sleep(5) between attempts)"
+      - id: server-returns
+        config:
+          server_extra: "<reconnect_attempts>3</reconnect_attempts>"
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+        run:
+          actions:
+            - {at_s: 2, stop_server: true}
+            - {after_log: "connect: .*Couldn't connect", start_server: "on the same port"}
+        expect:
+          exit: 0
+          log_contains: ["attempt #2/3", "reconnect: .*success"]
+          log_absent: ["reconnect failed: giving up"]
+          server: "a second data connection, after the reconnect"
+        notes: "Since libshout 2.4.2, a failed shout_open() keeps its
+          connection object, and shout_open() refuses while one exists.
+          Unless ezstream closes the handle before each attempt, every later
+          attempt fails although the server is back (ezstream 1.0.0 to
+          1.1.0)."
       - id: term-while-reconnecting
         config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
         run:

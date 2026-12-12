@@ -52,6 +52,7 @@ static const
 #endif
 struct stream_libshout	 stream_libshout = {
 	shout_open,
+	shout_close,
 	shout_set_metadata
 };
 
@@ -665,12 +666,14 @@ stream_connect(struct stream *s)
 void
 stream_disconnect(struct stream *s)
 {
-	if (!stream_get_connected(s)) {
+	int	ret;
+
+	ret = stream_libshout.shout_close(s->shout);
+	if (SHOUTERR_UNCONNECTED == ret) {
 		log_debug("stream: %s: not connected", s->name);
 		return;
 	}
-	log_debug("stream: %s: disconnecting: %d", s->name,
-	    shout_close(s->shout));
+	log_debug("stream: %s: disconnecting: %d", s->name, ret);
 }
 
 void

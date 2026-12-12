@@ -26,6 +26,8 @@ static unsigned int		set_metadata_calls;
 static int			set_metadata_ret;
 static stream_t 		md_stream;
 static mdata_t			md;
+static int			connection_kept;
+static unsigned int		open_attempts;
 
 static int
 count_set_metadata_(shout_t *shout, shout_metadata_t *shout_md)
@@ -48,6 +50,27 @@ open_fail_(shout_t *shout)
 {
 	(void)shout;
 	return (SHOUTERR_NOCONNECT);
+}
+
+static int
+open_fail_keep_(shout_t *shout)
+{
+	(void)shout;
+	if (connection_kept)
+		return (SHOUTERR_CONNECTED);
+	open_attempts++;
+	connection_kept = 1;
+	return (SHOUTERR_NOCONNECT);
+}
+
+static int
+close_kept_(shout_t *shout)
+{
+	(void)shout;
+	if (!connection_kept)
+		return (SHOUTERR_UNCONNECTED);
+	connection_kept = 0;
+	return (SHOUTERR_SUCCESS);
 }
 
 START_TEST(test_stream)
@@ -282,6 +305,21 @@ START_TEST(test_stream_metadata_connect)
 }
 END_TEST
 
+START_TEST(test_stream_reconnect)
+{
+	connection_kept = 0;
+	open_attempts = 0;
+	stream_libshout.shout_open = open_fail_keep_;
+	stream_libshout.shout_close = close_kept_;
+
+	stream_disconnect(md_stream);
+	ck_assert_int_ne(stream_connect(md_stream), 0);
+	stream_disconnect(md_stream);
+	ck_assert_int_ne(stream_connect(md_stream), 0);
+	ck_assert_uint_eq(open_attempts, 2);
+}
+END_TEST
+
 START_TEST(test_stream_metadata_forget)
 {
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
@@ -318,6 +356,7 @@ stream_suite(void)
 	tcase_add_test(tc_metadata, test_stream_metadata_changed);
 	tcase_add_test(tc_metadata, test_stream_metadata_failed);
 	tcase_add_test(tc_metadata, test_stream_metadata_connect);
+	tcase_add_test(tc_metadata, test_stream_reconnect);
 	tcase_add_test(tc_metadata, test_stream_metadata_forget);
 	suite_add_tcase(s, tc_metadata);
 
