@@ -72,6 +72,8 @@ static char *	util_iconvert_(const char *, const char *, const char *);
 static void	util_cleanup_pidfile_(void);
 static int	util_others_can_modify_(const struct stat *);
 static int	util_check_trusted_(const char *, struct stat *);
+static struct util_dict *
+		util_dict_match_(const char *, struct util_dict[]);
 
 static char *
 util_iconvert_(const char *in_str, const char *from, const char *to)
@@ -188,6 +190,19 @@ util_check_trusted_(const char *path, struct stat *st)
 	}
 
 	return (0);
+}
+
+static struct util_dict *
+util_dict_match_(const char *s, struct util_dict dicts[])
+{
+	struct util_dict	*d;
+
+	for (d = dicts; d && d->from; d++) {
+		if (d->from[0] && 0 == strncmp(s, d->from, strlen(d->from)))
+			return (d);
+	}
+
+	return (NULL);
 }
 
 const char *
@@ -350,43 +365,37 @@ util_utf82char(const char *in_str)
 char *
 util_expand_words(const char *in, struct util_dict dicts[])
 {
-	size_t	 i;
-	char	*out;
-	size_t	 out_size = strlen(in) + 1;
+	struct util_dict	*d;
+	const char		*s, *piece;
+	char			*out;
+	size_t			 out_size, used, len;
 
 	/* empty input string? */
-	if (1 == out_size)
+	if (!in[0])
 		return (NULL);
 
-	out = xstrdup(in);
-	i = out_size - 1;
-	while (i--) {
-		struct util_dict *d = dicts;
-
-		while (d && d->from) {
-			if (0 == strncmp(&out[i], d->from, strlen(d->from))) {
-				char	*buf, *tmp;
-				size_t	 buf_len;
-
-				buf_len = strlen(&out[i]) + strlen(d->to)
-				    - strlen(d->from);
-				buf = xcalloc(buf_len + 1, sizeof(*buf));
-				snprintf(buf, buf_len + 1, "%s%s",
-				    d->to, &out[i + strlen(d->from)]);
-
-				out_size += buf_len;
-				tmp = xcalloc(out_size, sizeof(*tmp));
-				snprintf(tmp, i + 1, "%s", out);
-				snprintf(tmp + i, out_size - i, "%s", buf);
-				free(buf);
-				free(out);
-				out = tmp;
-
-				break;
-			}
-			d++;
+	out_size = strlen(in) + 1;
+	out = xcalloc(out_size, sizeof(*out));
+	used = 0;
+	s = in;
+	while (*s) {
+		if ((d = util_dict_match_(s, dicts)) != NULL) {
+			piece = d->to;
+			len = strlen(d->to);
+			s += strlen(d->from);
+		} else {
+			piece = s;
+			len = 1;
+			s++;
 		}
+		while (out_size - used <= len) {
+			out = xreallocarray(out, out_size, 2);
+			out_size *= 2;
+		}
+		memcpy(out + used, piece, len);
+		used += len;
 	}
+	out[used] = '\0';
 
 	return (out);
 }

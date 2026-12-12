@@ -453,6 +453,7 @@ expand_eq_(const char *in, const char *artist, const char *expected)
 START_TEST(test_util_expand_words)
 {
 	struct util_dict	 dicts[] = { { "@a@", NULL }, { NULL, NULL } };
+	struct util_dict	 unnamed[] = { { "", "X" }, { NULL, NULL } };
 	char			 value[9001], expected[2 * sizeof(value)];
 	char			*out;
 
@@ -475,6 +476,12 @@ START_TEST(test_util_expand_words)
 	expand_eq_("[@a@]", "", "[]");
 	expand_eq_("[@a@]", "@t@", "[@t@]");
 	expand_eq_("@a@", "@t@", "@t@");
+	expand_eq_("@@a@", "t@x", "@t@x");
+	expand_eq_("@t@@a@", "t@!", "Titlet@!");
+
+	out = util_expand_words("ab", unnamed);
+	ck_assert_str_eq(out, "ab");
+	xfree(out);
 	expand_eq_("\303\204@a@\303\226", "Bj\303\266rk",
 	    "\303\204Bj\303\266rk\303\226");
 

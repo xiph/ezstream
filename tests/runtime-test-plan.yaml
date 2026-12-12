@@ -871,6 +871,26 @@ scenarios:
       log_contains: ["running command: cat '{media:a44.mp3}'; : 'PT' 'PT' 'PA' 'PA' 'PB' 'PB' 'PA/PA PT/PT PB/PB PS/PS' 'PA/PA PT/PT PB/PB PS/PS' | cat; : 'PA/PA PT/PT PB/PB PS/PS' 'PA/PA PT/PT PB/PB PS/PS' 'PA' 'PA' 'PT' 'PT'"]
       server: {metadata_updates: [{song: "PA/PA PT/PT PB/PB PS/PS"}]}
 
+  - id: placeholders-values-not-searched
+    title: Text that replaces a placeholder is never searched for placeholders
+    refs: ["absolute separation of code and data, 2026-12-12"]
+    status: expected
+    files:
+      mp3.m3u: "{media:a44.mp3}\n"
+      meta.sh: |
+        #!/bin/sh
+        case "$1" in artist) echo 't@x';; title) echo Title;; *) echo S;; esac
+    config:
+      format: MP3
+      intake: "<filename>{dir}/mp3.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><format_str>@@a@ @t@@a@</format_str></metadata>"
+    expect:
+      exit: 0
+      server: {metadata_updates: [{song: "@t@x Titlet@x"}]}
+      notes: "the artist's t@ must neither complete the configured @ into @t@
+        nor take the closing @ of @t@; before, the server got
+        \"Titlex @tTitlex\""
+
   - id: program-trust
     title: Playlist and metadata programs must lie in a trusted path
     refs: [15b0988]
