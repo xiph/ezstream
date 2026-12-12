@@ -509,6 +509,7 @@ stream_destroy(struct stream **s_p)
 	struct stream	*s = *s_p;
 
 	stream_md_clear_(&s->md_sent);
+	stream_libshout.shout_close(s->shout);
 	shout_free(s->shout);
 	xfree(s->name);
 	xfree(s);

@@ -323,6 +323,23 @@ START_TEST(test_stream_reconnect)
 }
 END_TEST
 
+START_TEST(test_stream_destroy)
+{
+	stream_t	s;
+
+	connection_kept = 0;
+	stream_libshout.shout_open = open_fail_keep_;
+	stream_libshout.shout_close = close_kept_;
+
+	s = stream_create("test-destroy");
+	ck_assert_int_ne(stream_connect(s), 0);
+	ck_assert_int_eq(connection_kept, 1);
+	stream_destroy(&s);
+	ck_assert_ptr_eq(s, NULL);
+	ck_assert_int_eq(connection_kept, 0);
+}
+END_TEST
+
 START_TEST(test_stream_metadata_forget)
 {
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
@@ -360,6 +377,7 @@ stream_suite(void)
 	tcase_add_test(tc_metadata, test_stream_metadata_failed);
 	tcase_add_test(tc_metadata, test_stream_metadata_connect);
 	tcase_add_test(tc_metadata, test_stream_reconnect);
+	tcase_add_test(tc_metadata, test_stream_destroy);
 	tcase_add_test(tc_metadata, test_stream_metadata_forget);
 	suite_add_tcase(s, tc_metadata);
 
