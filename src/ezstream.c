@@ -109,11 +109,6 @@ build_reencode_cmd_(const char *extension, const char *filename,
 
 	encoder = cfg_encoder_list_find(cfg_get_encoders(),
 	    cfg_stream_get_encoder(cfg_stream));
-	if (!encoder) {
-		log_error("cannot encode: %s: unknown encoder",
-		    cfg_stream_get_encoder(cfg_stream));
-		return (NULL);
-	}
 	if (cfg_encoder_reads_files(encoder)) {
 		if (!cfg_encoder_extsupport(encoder, extension)) {
 			log_error("cannot encode: %s: unsupported file extension %s",
@@ -242,12 +237,10 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	mdata_t 	 md;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
 
-	if (md_p != NULL)
-		*md_p = NULL;
-	if (songLen != NULL)
-		*songLen = 0;
+	*md_p = NULL;
+	*songLen = 0;
 
-	if (isStdin && *isStdin) {
+	if (*isStdin) {
 		if (cfg_get_metadata_program()) {
 			md = mdata_create();
 			mdata_set_normalize_strings(md,
@@ -260,20 +253,15 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 				return (NULL);
 			}
 
-			if (md_p != NULL)
-				*md_p = md;
-			else
-				mdata_destroy(&md);
+			*md_p = md;
 		}
 
-		if (isStdin != NULL)
-			*isStdin = 1;
+		*isStdin = 1;
 		filep = stdin;
 		return (filep);
 	}
 
-	if (isStdin != NULL)
-		*isStdin = 0;
+	*isStdin = 0;
 
 	extension[0] = '\0';
 	dot = strrchr(filename, '.');
@@ -300,8 +288,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	}
 	if (NULL == md)
 		return (NULL);
-	if (songLen != NULL)
-		*songLen = mdata_get_length(md);
+	*songLen = mdata_get_length(md);
 
 	*popenFlag = 0;
 	if (cfg_stream_get_encoder(cfg_stream)) {
@@ -313,10 +300,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 			mdata_destroy(&md);
 			return (NULL);
 		}
-		if (md_p != NULL)
-			*md_p = md;
-		else
-			mdata_destroy(&md);
+		*md_p = md;
 		log_info("running command: %s", pCommandString);
 
 		if (cfg_get_program_quiet_stderr()) {
@@ -360,10 +344,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		return (filep);
 	}
 
-	if (md_p != NULL)
-		*md_p = md;
-	else
-		mdata_destroy(&md);
+	*md_p = md;
 
 	if ((filep = fopen(filename, "rb")) == NULL) {
 		log_error("%s: %s", filename, strerror(errno));
