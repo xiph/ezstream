@@ -269,6 +269,38 @@ START_TEST(test_playlist_free)
 }
 END_TEST
 
+START_TEST(test_playlist_entry_path)
+{
+	playlist_t	 p;
+	char		*real, *path;
+
+	p = playlist_read(SRCDIR "/playlist.txt");
+	ck_assert_ptr_ne(p, NULL);
+
+	path = playlist_entry_path(p, "/nonexistent/a.ogg", 1);
+	ck_assert_str_eq(path, "/nonexistent/a.ogg");
+	free(path);
+	path = playlist_entry_path(p, "nonexistent.ogg", 0);
+	ck_assert_str_eq(path, "nonexistent.ogg");
+	free(path);
+	path = playlist_entry_path(p, "nonexistent.ogg", 1);
+	ck_assert_str_eq(path, SRCDIR "/nonexistent.ogg");
+	free(path);
+
+	real = realpath(SRCDIR "/test01-artist+album+title.ogg", NULL);
+	ck_assert_ptr_ne(real, NULL);
+	path = playlist_entry_path(p, "test01-artist+album+title.ogg", 1);
+	ck_assert_str_eq(path, real);
+	free(path);
+	path = playlist_entry_path(p, real, 0);
+	ck_assert_str_eq(path, real);
+	free(path);
+	free(real);
+
+	playlist_free(&p);
+}
+END_TEST
+
 Suite *
 playlist_suite(void)
 {
@@ -289,6 +321,7 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program_failure);
 	tcase_add_test(tc_playlist, test_playlist_program_popen_errors);
 	tcase_add_test(tc_playlist, test_playlist_free);
+	tcase_add_test(tc_playlist, test_playlist_entry_path);
 	suite_add_tcase(s, tc_playlist);
 
 	return (s);

@@ -106,4 +106,6 @@ void		playlist_shuffle(playlist_t);
  */
 const char *	playlist_get_location(playlist_t);
 
+char *		playlist_entry_path(playlist_t, const char *, int);
+
 #endif /* EZ_PLAYLIST_H */

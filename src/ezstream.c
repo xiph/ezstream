@@ -63,7 +63,6 @@ const char *	getTimeString(long);
 int		sendStream(stream_t, FILE *, const char *, int, const char *,
 			   struct timespec *);
 int		streamFile(stream_t, const char *);
-static char *	playlist_entry_path_(playlist_t, const char *, int);
 int		streamPlaylist(stream_t);
 int		ez_shutdown(int);
 
@@ -483,25 +482,6 @@ streamFile(stream_t stream, const char *fileName)
 	return (retval);
 }
 
-static char *
-playlist_entry_path_(playlist_t pl, const char *entry, int rel_to_list)
-{
-	char	 tmp_path[2 * PATH_MAX];
-	char	*path;
-
-	if ('/' == entry[0] || !rel_to_list)
-		(void)snprintf(tmp_path, sizeof(tmp_path), "%s", entry);
-	else
-		(void)snprintf(tmp_path, sizeof(tmp_path), "%s/%s",
-		    playlist_get_location(pl), entry);
-
-	path = realpath(tmp_path, NULL);
-	if (NULL == path)
-		path = xstrdup(tmp_path);
-
-	return (path);
-}
-
 int
 streamPlaylist(stream_t stream)
 {
@@ -543,7 +523,7 @@ streamPlaylist(stream_t stream)
 		have_entry = 1;
 		strlcpy(song_prev, song_next, sizeof(song_prev));
 
-		song_path = playlist_entry_path_(playlist, song_next,
+		song_path = playlist_entry_path(playlist, song_next,
 		    cfg_intake_get_rel_to_list(cfg_intake));
 		ret = streamFile(stream, song_path);
 		xfree(song_path);

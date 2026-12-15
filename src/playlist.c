@@ -418,3 +418,22 @@ playlist_get_location(struct playlist *pl)
 {
 	return (pl->location);
 }
+
+char *
+playlist_entry_path(struct playlist *pl, const char *entry, int rel_to_list)
+{
+	char	 tmp_path[2 * PATH_MAX];
+	char	*path;
+
+	if ('/' == entry[0] || !rel_to_list)
+		(void)snprintf(tmp_path, sizeof(tmp_path), "%s", entry);
+	else
+		(void)snprintf(tmp_path, sizeof(tmp_path), "%s/%s",
+		    playlist_get_location(pl), entry);
+
+	path = realpath(tmp_path, NULL);
+	if (NULL == path)
+		path = xstrdup(tmp_path);
+
+	return (path);
+}
