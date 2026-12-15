@@ -3,18 +3,28 @@
 #include <check.h>
 #include <langinfo.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "log_private.h"
 #include "util_private.h"
 
 #include "hooks.h"
 
 static int	hooks_environment_stat_(const char *, struct stat *);
+static void	hooks_save_util_(void);
+static void	hooks_vsyslog_(int, const char *, va_list)
+		    ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static struct util_libc	 hooks_saved;
+static int		 hooks_saved_util;
+static struct log_libc	 hooks_saved_log;
+static int		 hooks_saved_logging;
+static char		*hooks_logged_msg;
+static int		 hooks_logged_prio;
 static char		 hooks_fixtures[PATH_MAX];
 static char		 hooks_codeset_name[32];
 
@@ -36,6 +46,15 @@ hooks_environment_stat_(const char *path, struct stat *sb)
 	return (0);
 }
 
+static void
+hooks_save_util_(void)
+{
+	if (hooks_saved_util)
+		return;
+	hooks_saved = util_libc;
+	hooks_saved_util = 1;
+}
+
 void
 hooks_trust_environment(void)
 {
@@ -48,14 +67,23 @@ hooks_trust_environment(void)
 	ck_assert_int_ge(len, 0);
 	ck_assert_int_lt(len, (int)sizeof(hooks_fixtures));
 
-	hooks_saved = util_libc;
+	hooks_save_util_();
 	util_libc.stat = hooks_environment_stat_;
 }
 
 void
 hooks_restore(void)
 {
-	util_libc = hooks_saved;
+	if (hooks_saved_util) {
+		util_libc = hooks_saved;
+		hooks_saved_util = 0;
+	}
+	if (hooks_saved_logging) {
+		log_libc = hooks_saved_log;
+		hooks_saved_logging = 0;
+	}
+	free(hooks_logged_msg);
+	hooks_logged_msg = NULL;
 }
 
 static char *
@@ -76,7 +104,48 @@ hooks_codeset(const char *codeset)
 	ck_assert_int_ge(len, 0);
 	ck_assert_int_lt(len, (int)sizeof(hooks_codeset_name));
 
+	hooks_save_util_();
 	util_libc.nl_langinfo = hooks_nl_langinfo_;
+}
+
+static void
+hooks_vsyslog_(int priority, const char *fmt, va_list ap)
+{
+	va_list	ap2;
+	int	len;
+
+	va_copy(ap2, ap);
+	len = vsnprintf(NULL, 0, fmt, ap2);
+	va_end(ap2);
+	ck_assert_int_ge(len, 0);
+
+	free(hooks_logged_msg);
+	hooks_logged_msg = calloc((size_t)len + 1, sizeof(char));
+	ck_assert_ptr_ne(hooks_logged_msg, NULL);
+	(void)vsnprintf(hooks_logged_msg, (size_t)len + 1, fmt, ap);
+	hooks_logged_prio = priority;
+}
+
+void
+hooks_capture_log(void)
+{
+	if (!hooks_saved_logging) {
+		hooks_saved_log = log_libc;
+		hooks_saved_logging = 1;
+	}
+	log_libc.vsyslog = hooks_vsyslog_;
+}
+
+const char *
+hooks_logged(void)
+{
+	return (hooks_logged_msg);
+}
+
+int
+hooks_logged_priority(void)
+{
+	return (hooks_logged_prio);
 }
 
 FILE *

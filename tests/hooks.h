@@ -6,6 +6,10 @@
 void	hooks_trust_environment(void);
 void	hooks_restore(void);
 void	hooks_codeset(const char *);
+void	hooks_capture_log(void);
+const char *
+	hooks_logged(void);
+int	hooks_logged_priority(void);
 
 FILE *	hooks_popen_fail(const char *, const char *);
 FILE *	hooks_popen_unreadable(const char *, const char *);

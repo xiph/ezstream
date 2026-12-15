@@ -1,4 +1,3 @@
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <syslog.h>
@@ -7,7 +6,6 @@
 
 #include "cfg.h"
 #include "log.h"
-#include "log_private.h"
 #include "mdata.h"
 #include "reencode.h"
 #include "xalloc.h"
@@ -17,8 +15,6 @@
 #define TRACK		"/music/a.ogg"
 #define SONGINFO	"'test artist - test title - test album'"
 
-static void		capture_log_(int, const char *, va_list)
-			    ATTRIBUTE_FORMAT(printf, 2, 0);
 static cfg_stream_t	stream_with_encoder_(const char *);
 static void		decoder_(const char *, const char *);
 
@@ -26,27 +22,7 @@ Suite * reencode_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
-static struct log_libc	saved_log_libc;
-static char		*logged;
-static int		logged_priority;
 static mdata_t		md;
-
-static void
-capture_log_(int priority, const char *fmt, va_list ap)
-{
-	va_list	ap2;
-	int	len;
-
-	va_copy(ap2, ap);
-	len = vsnprintf(NULL, 0, fmt, ap2);
-	va_end(ap2);
-	ck_assert_int_ge(len, 0);
-
-	xfree(logged);
-	logged = xcalloc((size_t)len + 1, sizeof(char));
-	(void)vsnprintf(logged, (size_t)len + 1, fmt, ap);
-	logged_priority = priority;
-}
 
 static cfg_stream_t
 stream_with_encoder_(const char *program)
@@ -86,8 +62,8 @@ START_TEST(test_reencode_decoder_encoder)
 	xfree(cmd);
 
 	ck_assert_ptr_eq(reencode_build_cmd(".mp3", TRACK, s, md), NULL);
-	ck_assert_int_eq(logged_priority, LOG_ERR);
-	ck_assert_str_eq(logged,
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_str_eq(hooks_logged(),
 	    "cannot decode: " TRACK ": unsupported file extension .mp3");
 }
 END_TEST
@@ -152,8 +128,8 @@ START_TEST(test_reencode_encoder_reads_files)
 	xfree(cmd);
 
 	ck_assert_ptr_eq(reencode_build_cmd(".mp3", TRACK, s, md), NULL);
-	ck_assert_int_eq(logged_priority, LOG_ERR);
-	ck_assert_str_eq(logged,
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_str_eq(hooks_logged(),
 	    "cannot encode: " TRACK ": unsupported file extension .mp3");
 }
 END_TEST
@@ -178,14 +154,14 @@ START_TEST(test_reencode_cmd_size_max)
 
 	name[len] = 'x';
 	ck_assert_ptr_eq(reencode_build_cmd(".ogg", name, s, md), NULL);
-	ck_assert_int_eq(logged_priority, LOG_ERR);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 	expected_size = len + 2 + 64;
 	expected = xcalloc(expected_size, sizeof(char));
 	(void)snprintf(expected, expected_size,
 	    "cannot reencode: %s: command longer than %lu bytes", name,
 	    (unsigned long)(max - 1));
-	ck_assert_uint_eq(strlen(logged), strlen(expected));
-	ck_assert(0 == strcmp(logged, expected));
+	ck_assert_uint_eq(strlen(hooks_logged()), strlen(expected));
+	ck_assert(0 == strcmp(hooks_logged(), expected));
 	xfree(expected);
 	xfree(name);
 }
@@ -221,8 +197,7 @@ setup_checked(void)
 	    0 < log_init(cfg_get_program_name()))
 		ck_abort_msg("setup_checked failed");
 
-	saved_log_libc = log_libc;
-	log_libc.vsyslog = capture_log_;
+	hooks_capture_log();
 	hooks_codeset("UTF-8");
 	md = mdata_create();
 	ck_assert_int_eq(mdata_parse_file(md,
@@ -234,9 +209,6 @@ teardown_checked(void)
 {
 	mdata_destroy(&md);
 	hooks_restore();
-	log_libc = saved_log_libc;
-	xfree(logged);
-	logged = NULL;
 	log_exit();
 	cfg_exit();
 }
