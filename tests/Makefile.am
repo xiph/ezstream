@@ -12,6 +12,7 @@ TESTS		 = \
 	check_log \
 	check_mdata \
 	check_playlist \
+	check_reencode \
 	check_stream \
 	check_util \
 	check_xalloc
@@ -66,6 +67,11 @@ check_playlist_SOURCES = check_playlist.c hooks.c hooks.h
 check_playlist_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_playlist_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_playlist_LDADD = $(check_playlist_DEPENDENCIES) @CHECK_LIBS@
+
+check_reencode_SOURCES = check_reencode.c hooks.c hooks.h
+check_reencode_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_reencode_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_reencode_LDADD = $(check_reencode_DEPENDENCIES) @CHECK_LIBS@
 
 check_stream_SOURCES = check_stream.c hooks.c hooks.h
 check_stream_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS

@@ -18,6 +18,7 @@ noinst_HEADERS	 = \
 	log_private.h \
 	mdata.h \
 	playlist.h \
+	reencode.h \
 	stream.h \
 	stream_private.h \
 	util.h \
@@ -47,6 +48,7 @@ libezstream_la_SOURCES = \
 	cmdline.c \
 	mdata.c \
 	playlist.c \
+	reencode.c \
 	stream.c
 libezstream_la_DEPENDENCIES = \
 	$(builddir)/libcommon.la \
