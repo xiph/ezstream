@@ -27,26 +27,29 @@
 #include "log.h"
 #include "mdata.h"
 #include "track.h"
+#include "xalloc.h"
 
-int
-track_ext(const char *filename, char *extension, size_t extension_size)
+char *
+track_ext(const char *filename)
 {
+	const char	*name, *dot;
+	char		*extension;
 	unsigned char	*p;
-	const char	*dot;
 
-	extension[0] = '\0';
-	dot = strrchr(filename, '.');
-	if (dot != NULL)
-		strlcpy(extension, dot, extension_size);
+	name = strrchr(filename, '/');
+	if (NULL == name)
+		name = filename;
+	dot = strrchr(name, '.');
+	if (NULL == dot) {
+		log_error("%s: cannot determine file type", filename);
+		return (NULL);
+	}
+
+	extension = xstrdup(dot);
 	for (p = (unsigned char *)extension; *p != '\0'; p++)
 		*p = (unsigned char)tolower(*p);
 
-	if (strlen(extension) == 0) {
-		log_error("%s: cannot determine file type", filename);
-		return (-1);
-	}
-
-	return (0);
+	return (extension);
 }
 
 mdata_t

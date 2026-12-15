@@ -17,11 +17,9 @@
 #ifndef EZ_TRACK_H
 #define EZ_TRACK_H
 
-#include <stddef.h>
-
 #include "mdata.h"
 
-int	track_ext(const char *, char *, size_t);
+char *	track_ext(const char *);
 mdata_t	track_mdata(const char *);
 
 #endif /* EZ_TRACK_H */

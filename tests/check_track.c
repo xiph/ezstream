@@ -6,6 +6,7 @@
 #include "log.h"
 #include "mdata.h"
 #include "track.h"
+#include "xalloc.h"
 
 #include "hooks.h"
 
@@ -18,21 +19,52 @@ void	teardown_checked(void);
 
 START_TEST(test_track_ext)
 {
-	char	ext[25];
+	char	*ext;
 
-	ck_assert_int_eq(track_ext("/music/a.OGG", ext, sizeof(ext)), 0);
+	ext = track_ext("/music/a.OGG");
 	ck_assert_str_eq(ext, ".ogg");
-	ck_assert_int_eq(track_ext("/music/a.tar.mp3", ext, sizeof(ext)), 0);
+	xfree(ext);
+	ext = track_ext("/music/a.tar.mp3");
 	ck_assert_str_eq(ext, ".mp3");
-	ck_assert_int_eq(track_ext("/music/a.", ext, sizeof(ext)), 0);
+	xfree(ext);
+	ext = track_ext("/music/a.");
 	ck_assert_str_eq(ext, ".");
+	xfree(ext);
+	ext = track_ext("a.Mp3");
+	ck_assert_str_eq(ext, ".mp3");
+	xfree(ext);
 
 	ck_assert_ptr_eq(hooks_logged(), NULL);
-	ck_assert_int_ne(track_ext("/music/a", ext, sizeof(ext)), 0);
-	ck_assert_str_eq(ext, "");
+	ck_assert_ptr_eq(track_ext("/music/a"), NULL);
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 	ck_assert_str_eq(hooks_logged(),
 	    "/music/a: cannot determine file type");
+	ck_assert_ptr_eq(track_ext("a"), NULL);
+	ck_assert_str_eq(hooks_logged(), "a: cannot determine file type");
+}
+END_TEST
+
+START_TEST(test_track_ext_long)
+{
+	char	*ext;
+
+	ext = track_ext("/music/a.abcdefghijklmnopqrstuvwxyz");
+	ck_assert_str_eq(ext, ".abcdefghijklmnopqrstuvwxyz");
+	xfree(ext);
+}
+END_TEST
+
+START_TEST(test_track_ext_directory)
+{
+	char	*ext;
+
+	ext = track_ext("/music.d/a.ogg");
+	ck_assert_str_eq(ext, ".ogg");
+	xfree(ext);
+
+	ck_assert_ptr_eq(track_ext("/music.d/a"), NULL);
+	ck_assert_str_eq(hooks_logged(),
+	    "/music.d/a: cannot determine file type");
 }
 END_TEST
 
@@ -100,6 +132,8 @@ track_suite(void)
 	tc_track = tcase_create("Track");
 	tcase_add_checked_fixture(tc_track, setup_checked, teardown_checked);
 	tcase_add_test(tc_track, test_track_ext);
+	tcase_add_test(tc_track, test_track_ext_long);
+	tcase_add_test(tc_track, test_track_ext_directory);
 	tcase_add_test(tc_track, test_track_mdata_file);
 	tcase_add_test(tc_track, test_track_mdata_program);
 	suite_add_tcase(s, tc_track);

@@ -94,7 +94,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	     mdata_t *md_p, int isStdin)
 {
 	FILE		*filep = NULL;
-	char		 extension[25];
+	char		*extension;
 	char		*pCommandString = NULL;
 	mdata_t 	 md;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
@@ -117,12 +117,15 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		return (filep);
 	}
 
-	if (0 > track_ext(filename, extension, sizeof(extension)))
+	extension = track_ext(filename);
+	if (NULL == extension)
 		return (filep);
 
 	md = track_mdata(filename);
-	if (NULL == md)
+	if (NULL == md) {
+		xfree(extension);
 		return (NULL);
+	}
 
 	*popenFlag = 0;
 	if (cfg_stream_get_encoder(cfg_stream)) {
@@ -130,6 +133,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 
 		pCommandString = reencode_build_cmd(extension, filename,
 		    cfg_stream, md);
+		xfree(extension);
 		if (NULL == pCommandString) {
 			mdata_destroy(&md);
 			return (NULL);
@@ -178,6 +182,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		return (filep);
 	}
 
+	xfree(extension);
 	*md_p = md;
 
 	if ((filep = fopen(filename, "rb")) == NULL) {
