@@ -21,6 +21,7 @@ noinst_HEADERS	 = \
 	reencode.h \
 	stream.h \
 	stream_private.h \
+	track.h \
 	util.h \
 	util_private.h \
 	xalloc.h
@@ -49,7 +50,8 @@ libezstream_la_SOURCES = \
 	mdata.c \
 	playlist.c \
 	reencode.c \
-	stream.c
+	stream.c \
+	track.c
 libezstream_la_DEPENDENCIES = \
 	$(builddir)/libcommon.la \
 	$(top_builddir)/compat/libcompat.la

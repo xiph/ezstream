@@ -30,6 +30,7 @@
 #include "playlist.h"
 #include "reencode.h"
 #include "stream.h"
+#include "track.h"
 #include "util.h"
 #include "xalloc.h"
 
@@ -56,8 +57,6 @@ volatile sig_atomic_t	 quit;
 
 void		sig_handler(int);
 
-static int	track_ext_(const char *, char *, size_t);
-static mdata_t	track_mdata_(const char *);
 static FILE *	openResource(stream_t, const char *, int *, mdata_t *, int);
 int		reconnect(stream_t);
 const char *	getTimeString(long);
@@ -90,47 +89,6 @@ sig_handler(int sig)
 	}
 }
 
-static int
-track_ext_(const char *filename, char *extension, size_t extension_size)
-{
-	unsigned char	*p;
-	const char	*dot;
-
-	extension[0] = '\0';
-	dot = strrchr(filename, '.');
-	if (dot != NULL)
-		strlcpy(extension, dot, extension_size);
-	for (p = (unsigned char *)extension; *p != '\0'; p++)
-		*p = (unsigned char)tolower(*p);
-
-	if (strlen(extension) == 0) {
-		log_error("%s: cannot determine file type", filename);
-		return (-1);
-	}
-
-	return (0);
-}
-
-static mdata_t
-track_mdata_(const char *filename)
-{
-	mdata_t	md;
-
-	md = mdata_create();
-	mdata_set_normalize_strings(md,
-	    cfg_get_metadata_normalize_strings());
-	if (cfg_get_metadata_program()) {
-		if (0 > mdata_run_program(md, cfg_get_metadata_program(),
-			filename))
-			mdata_destroy(&md);
-	} else {
-		if (0 > mdata_parse_file(md, filename))
-			mdata_destroy(&md);
-	}
-
-	return (md);
-}
-
 static FILE *
 openResource(stream_t stream, const char *filename, int *popenFlag,
 	     mdata_t *md_p, int isStdin)
@@ -145,7 +103,7 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 
 	if (isStdin) {
 		if (cfg_get_metadata_program()) {
-			md = track_mdata_(NULL);
+			md = track_mdata(NULL);
 			if (NULL == md ||
 			    0 > stream_set_metadata(stream, md, NULL)) {
 				mdata_destroy(&md);
@@ -159,10 +117,10 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		return (filep);
 	}
 
-	if (0 > track_ext_(filename, extension, sizeof(extension)))
+	if (0 > track_ext(filename, extension, sizeof(extension)))
 		return (filep);
 
-	md = track_mdata_(filename);
+	md = track_mdata(filename);
 	if (NULL == md)
 		return (NULL);
 
@@ -489,7 +447,7 @@ streamFile(stream_t stream, const char *fileName)
 
 					log_info("running metadata program: %s",
 					    cfg_get_metadata_program());
-					md = track_mdata_(isStdin ? NULL : fileName);
+					md = track_mdata(isStdin ? NULL : fileName);
 					if (NULL == md ||
 					    0 > stream_set_metadata(stream, md, &mdataStr)) {
 						log_warning("metadata update failed; keeping the current metadata");
