@@ -56,8 +56,9 @@ volatile sig_atomic_t	 quit;
 
 void		sig_handler(int);
 
-static FILE *	openResource(stream_t, const char *, int *, mdata_t *,
-			     int *, long *);
+static int	track_ext_(const char *, char *, size_t);
+static mdata_t	track_mdata_(const char *);
+static FILE *	openResource(stream_t, const char *, int *, mdata_t *, int);
 int		reconnect(stream_t);
 const char *	getTimeString(long);
 int		sendStream(stream_t, FILE *, const char *, int, const char *,
@@ -89,55 +90,31 @@ sig_handler(int sig)
 	}
 }
 
-static FILE *
-openResource(stream_t stream, const char *filename, int *popenFlag,
-	     mdata_t *md_p, int *isStdin, long *songLen)
+static int
+track_ext_(const char *filename, char *extension, size_t extension_size)
 {
-	FILE		*filep = NULL;
-	char		 extension[25];
 	unsigned char	*p;
 	const char	*dot;
-	char		*pCommandString = NULL;
-	mdata_t 	 md;
-	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
-
-	*md_p = NULL;
-	*songLen = 0;
-
-	if (*isStdin) {
-		if (cfg_get_metadata_program()) {
-			md = mdata_create();
-			mdata_set_normalize_strings(md,
-			    cfg_get_metadata_normalize_strings());
-
-			if (0 > mdata_run_program(md, cfg_get_metadata_program(),
-				NULL) ||
-			    0 > stream_set_metadata(stream, md, NULL)) {
-				mdata_destroy(&md);
-				return (NULL);
-			}
-
-			*md_p = md;
-		}
-
-		*isStdin = 1;
-		filep = stdin;
-		return (filep);
-	}
-
-	*isStdin = 0;
 
 	extension[0] = '\0';
 	dot = strrchr(filename, '.');
 	if (dot != NULL)
-		strlcpy(extension, dot, sizeof(extension));
+		strlcpy(extension, dot, extension_size);
 	for (p = (unsigned char *)extension; *p != '\0'; p++)
 		*p = (unsigned char)tolower(*p);
 
 	if (strlen(extension) == 0) {
 		log_error("%s: cannot determine file type", filename);
-		return (filep);
+		return (-1);
 	}
+
+	return (0);
+}
+
+static mdata_t
+track_mdata_(const char *filename)
+{
+	mdata_t	md;
 
 	md = mdata_create();
 	mdata_set_normalize_strings(md,
@@ -150,9 +127,44 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		if (0 > mdata_parse_file(md, filename))
 			mdata_destroy(&md);
 	}
+
+	return (md);
+}
+
+static FILE *
+openResource(stream_t stream, const char *filename, int *popenFlag,
+	     mdata_t *md_p, int isStdin)
+{
+	FILE		*filep = NULL;
+	char		 extension[25];
+	char		*pCommandString = NULL;
+	mdata_t 	 md;
+	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
+
+	*md_p = NULL;
+
+	if (isStdin) {
+		if (cfg_get_metadata_program()) {
+			md = track_mdata_(NULL);
+			if (NULL == md ||
+			    0 > stream_set_metadata(stream, md, NULL)) {
+				mdata_destroy(&md);
+				return (NULL);
+			}
+
+			*md_p = md;
+		}
+
+		filep = stdin;
+		return (filep);
+	}
+
+	if (0 > track_ext_(filename, extension, sizeof(extension)))
+		return (filep);
+
+	md = track_mdata_(filename);
 	if (NULL == md)
 		return (NULL);
-	*songLen = mdata_get_length(md);
 
 	*popenFlag = 0;
 	if (cfg_stream_get_encoder(cfg_stream)) {
@@ -403,7 +415,7 @@ streamFile(stream_t stream, const char *fileName)
 	int		 popenFlag = 0;
 	char		*songLenStr = NULL;
 	int		 ret, retval = 0;
-	long		 songLen;
+	long		 songLen = 0;
 	mdata_t 	 md = NULL;
 	struct timespec	 startTime;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
@@ -411,8 +423,8 @@ streamFile(stream_t stream, const char *fileName)
 	int		 isStdin = cfg_intake_reads_stdin(cfg_intake);
 
 	stream_forget_metadata(stream);
-	if ((filepstream = openResource(stream, fileName, &popenFlag, &md, &isStdin, &songLen))
-	    == NULL) {
+	if ((filepstream = openResource(stream, fileName, &popenFlag, &md,
+	    isStdin)) == NULL) {
 		mdata_destroy(&md);
 		if (++resource_errors > 100) {
 			log_error("too many errors; giving up");
@@ -438,6 +450,7 @@ streamFile(stream_t stream, const char *fileName)
 		if (CFG_STREAM_MP3 == cfg_stream_get_format(cfg_stream))
 			stream_set_metadata(stream, md, NULL);
 
+		songLen = mdata_get_length(md);
 		mdata_destroy(&md);
 	} else if (isStdin)
 		log_notice("streaming: standard input");
@@ -476,12 +489,8 @@ streamFile(stream_t stream, const char *fileName)
 
 					log_info("running metadata program: %s",
 					    cfg_get_metadata_program());
-					md = mdata_create();
-					mdata_set_normalize_strings(md,
-					    cfg_get_metadata_normalize_strings());
-					if (0 > mdata_run_program(md,
-						cfg_get_metadata_program(),
-						isStdin ? NULL : fileName) ||
+					md = track_mdata_(isStdin ? NULL : fileName);
+					if (NULL == md ||
 					    0 > stream_set_metadata(stream, md, &mdataStr)) {
 						log_warning("metadata update failed; keeping the current metadata");
 					} else if (mdataStr != NULL) {
