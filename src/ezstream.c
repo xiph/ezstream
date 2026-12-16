@@ -317,7 +317,7 @@ sendStream(stream_t stream, FILE *filepstream, const char *fileName,
 		if (cfg_get_program_rtstatus_output()) {
 			double	oldTime, newTime;
 
-			if (!isStdin && playlistMode) {
+			if (playlistMode) {
 				if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(cfg_intake)) {
 					char *tmp = xstrdup(cfg_intake_get_filename(cfg_intake));
 					printf("  [%s]", basename(tmp));
@@ -636,9 +636,6 @@ main(int argc, char *argv[])
 	 * Ignore SIGPIPE, which has been seen to give a long-running ezstream
 	 * process trouble. EOF and/or EPIPE are also easier to handle.
 	 */
-#ifndef SIG_IGN
-# define SIG_IGN	 (void (*)(int))1
-#endif /* !SIG_IGN */
 	act.sa_handler = SIG_IGN;
 	if (sigaction(SIGPIPE, &act, NULL) == -1) {
 		log_syserr(ERROR, errno, "sigaction");
