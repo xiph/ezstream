@@ -2,8 +2,10 @@
 
 #include <check.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "cfg.h"
@@ -301,6 +303,38 @@ START_TEST(test_playlist_entry_path)
 }
 END_TEST
 
+START_TEST(test_playlist_entry_path_long)
+{
+	playlist_t	 p;
+	char		 entry[2 * PATH_MAX + 2];
+	char		*expected, *path;
+	size_t		 size;
+
+	p = playlist_read(SRCDIR "/playlist.txt");
+	ck_assert_ptr_ne(p, NULL);
+
+	entry[0] = '/';
+	memset(entry + 1, 'x', sizeof(entry) - 2);
+	entry[sizeof(entry) - 1] = '\0';
+	path = playlist_entry_path(p, entry, 1);
+	ck_assert_uint_eq(strlen(path), strlen(entry));
+	ck_assert(0 == strcmp(path, entry));
+	free(path);
+
+	size = strlen(SRCDIR "/") + strlen(entry + 1) + 1;
+	expected = malloc(size);
+	ck_assert_ptr_ne(expected, NULL);
+	(void)snprintf(expected, size, SRCDIR "/%s", entry + 1);
+	path = playlist_entry_path(p, entry + 1, 1);
+	ck_assert_uint_eq(strlen(path), strlen(expected));
+	ck_assert(0 == strcmp(path, expected));
+	free(path);
+	free(expected);
+
+	playlist_free(&p);
+}
+END_TEST
+
 Suite *
 playlist_suite(void)
 {
@@ -322,6 +356,7 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program_popen_errors);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	tcase_add_test(tc_playlist, test_playlist_entry_path);
+	tcase_add_test(tc_playlist, test_playlist_entry_path_long);
 	suite_add_tcase(s, tc_playlist);
 
 	return (s);
