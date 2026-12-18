@@ -23,6 +23,8 @@ maintainer in the current conversation take precedence over this file.
 - One change at a time; each must be reviewable and committable on its own.
   When handing over, say what changed and how you verified it, and name new
   untracked files (`git diff` doesn't show them).
+- Work in iterations, each with a stated done criterion and kept within one
+  session. Every iteration ends potentially releasable: fully tested.
 - Where no rule decides and judgment is needed, don't decide. Present a choice
   between concrete outcomes with their second- and third-order effects, and
   give your recommendation.
