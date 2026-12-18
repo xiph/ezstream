@@ -61,6 +61,9 @@ maintainer in the current conversation take precedence over this file.
   it. Input validation is not a security control; separating code from data
   is (e.g. exact shell quoting with `util_shellquote()`). Size limits protect
   ezstream from untested behaviour, so measure what the limit is about.
+- Prefer proven patterns to new ones: OpenSSH-style privilege separation,
+  OpenBSD's `socketpair()` and `imsg` IPC, portability through `compat/`.
+  Use them only where first principles require them.
 - Mediate every real boundary, but don't invent problems to mediate. A
   check that tells a user what they did wrong stays. A check only against
   ezstream's own mistakes stays only if it lowers future cost; by default,
