@@ -97,6 +97,12 @@ maintainer in the current conversation take precedence over this file.
   The one exception is the failure branch of an `assert()` for a condition
   no test can produce. An assertion never has side effects: `-DNDEBUG`
   removes it.
+- A test asserts every effect of the branches it runs: the exact return
+  value, the error string or `errno` the caller reads, and the state the
+  module's interface shows afterwards, after a failure too. Where a log
+  message is a branch's only effect, assert its priority and the text
+  ezstream composes (not libc's, such as `strerror()`) through the
+  `log_libc` hook. An exit test's expected status is its assertion.
 - Code moved out of `src/ezstream.c` can't fail first. Move it verbatim,
   compare the runtime scenarios on HEAD and the change as the evidence
   that behaviour didn't change, and add its unit tests in the same change.
