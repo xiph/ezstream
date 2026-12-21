@@ -53,7 +53,7 @@ struct playlist {
 };
 
 static struct playlist * playlist_create_(const char *);
-static int		playlist_add_(struct playlist *, const char *);
+static void		playlist_add_(struct playlist *, const char *);
 static unsigned int	playlist_random_(void);
 static const char *	playlist_run_program_(struct playlist *);
 
@@ -74,7 +74,7 @@ playlist_create_(const char *filename)
 	return (pl);
 }
 
-static int
+static void
 playlist_add_(struct playlist *pl, const char *entry)
 {
 	size_t	num;
@@ -93,8 +93,6 @@ playlist_add_(struct playlist *pl, const char *entry)
 
 	pl->list[num - 1] = xstrdup(entry);
 	pl->num = num;
-
-	return (1);
 }
 
 static unsigned int
@@ -238,11 +236,7 @@ playlist_read(const char *filename)
 			continue;
 
 		/* We got one. */
-		if (!playlist_add_(pl, buf)) {
-			fclose(filep);
-			playlist_free(&pl);
-			return (NULL);
-		}
+		playlist_add_(pl, buf);
 	}
 	if (ferror(filep)) {
 		log_error("playlist_read: %s: %s", pl->filename,
