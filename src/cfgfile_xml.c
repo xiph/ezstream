@@ -33,6 +33,7 @@
 static void	cfgfile_xml_unknown_element_(xmlDocPtr, xmlNodePtr);
 static xmlChar *
 		cfgfile_xml_block_name_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_check_unnamed_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_server_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_servers_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_stream_(xmlDocPtr, xmlNodePtr);
@@ -46,6 +47,7 @@ static int	cfgfile_xml_parse_encoder_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_encoders_(xmlDocPtr, xmlNodePtr);
 static void	cfgfile_xml_print_text_(FILE *, int, const char *,
 		    const char *);
+static void	cfgfile_xml_print_name_(FILE *, const char *, unsigned int);
 static void	cfgfile_xml_print_server_(cfg_server_t, void *);
 static void	cfgfile_xml_print_stream_(cfg_stream_t, void *);
 static void	cfgfile_xml_print_intake_(cfg_intake_t, void *);
@@ -84,9 +86,36 @@ cfgfile_xml_block_name_(xmlDocPtr doc, xmlNodePtr block)
 	return (NULL);
 }
 
+static int
+cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
+{
+	xmlNodePtr	section = block->parent->parent->xmlChildrenNode;
+	xmlNodePtr	other;
+
+	for (; section; section = section->next) {
+		if (0 != xmlStrcasecmp(section->name, block->parent->name))
+			continue;
+		for (other = section->xmlChildrenNode; other;
+		    other = other->next) {
+			if (other == block ||
+			    0 != xmlStrcasecmp(other->name, block->name))
+				continue;
+			log_error("%s[%ld]: %s (%s): ambiguous: name missing with multiple %s blocks",
+			    doc->name, xmlGetLineNo(block),
+			    STD_CHAR(block->name), CFG_DEFAULT,
+			    STD_CHAR(block->name));
+			return (-1);
+		}
+	}
+
+	return (0);
+}
+
 #define XML_BLOCK_GET(b, l, find, get)	do {				\
 	xmlChar *name = cfgfile_xml_block_name_(doc, cur);		\
 									\
+	if (!name && 0 > cfgfile_xml_check_unnamed_(doc, cur))		\
+		return (-1);						\
 	if (name && name[0] && !(find)((l), STD_CHAR(name)))		\
 		(b) = (get)((l), STD_CHAR(name));			\
 	else								\
@@ -648,13 +677,20 @@ cfgfile_xml_print_text_(FILE *fp, int indent, const char *name,
 }
 
 static void
+cfgfile_xml_print_name_(FILE *fp, const char *name, unsigned int num_blocks)
+{
+	if (1 < num_blocks || 0 != strcasecmp(name, CFG_DEFAULT))
+		cfgfile_xml_print_text_(fp, 6, "name", name);
+}
+
+static void
 cfgfile_xml_print_server_(cfg_server_t s, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
 	fprintf(fp, "    <server>\n");
-	if (0 != strcasecmp(cfg_server_get_name(s), CFG_DEFAULT))
-		cfgfile_xml_print_text_(fp, 6, "name", cfg_server_get_name(s));
+	cfgfile_xml_print_name_(fp, cfg_server_get_name(s),
+	    cfg_server_list_nentries(cfg_get_servers()));
 	fprintf(fp, "      <protocol>%s</protocol>\n",
 	    cfg_server_get_protocol_str(s));
 	if (cfg_server_get_hostname(s))
@@ -695,8 +731,8 @@ cfgfile_xml_print_stream_(cfg_stream_t s, void *arg)
 	FILE	*fp = (FILE *)arg;
 
 	fprintf(fp, "    <stream>\n");
-	if (0 != strcasecmp(cfg_stream_get_name(s), CFG_DEFAULT))
-		cfgfile_xml_print_text_(fp, 6, "name", cfg_stream_get_name(s));
+	cfgfile_xml_print_name_(fp, cfg_stream_get_name(s),
+	    cfg_stream_list_nentries(cfg_get_streams()));
 	if (cfg_stream_get_mountpoint(s))
 		cfgfile_xml_print_text_(fp, 6, "mountpoint",
 		    cfg_stream_get_mountpoint(s));
@@ -746,8 +782,8 @@ cfgfile_xml_print_intake_(cfg_intake_t i, void *arg)
 	FILE	*fp = (FILE *)arg;
 
 	fprintf(fp, "    <intake>\n");
-	if (0 != strcasecmp(cfg_intake_get_name(i), CFG_DEFAULT))
-		cfgfile_xml_print_text_(fp, 6, "name", cfg_intake_get_name(i));
+	cfgfile_xml_print_name_(fp, cfg_intake_get_name(i),
+	    cfg_intake_list_nentries(cfg_get_intakes()));
 	if (cfg_intake_get_type(i))
 		fprintf(fp, "      <type>%s</type>\n",
 		    cfg_intake_get_type_str(i));
@@ -777,8 +813,8 @@ cfgfile_xml_print_decoder_(cfg_decoder_t d, void *arg)
 	FILE	*fp = (FILE *)arg;
 
 	fprintf(fp, "    <decoder>\n");
-	if (0 != strcasecmp(cfg_decoder_get_name(d), CFG_DEFAULT))
-		cfgfile_xml_print_text_(fp, 6, "name", cfg_decoder_get_name(d));
+	cfgfile_xml_print_name_(fp, cfg_decoder_get_name(d),
+	    cfg_decoder_list_nentries(cfg_get_decoders()));
 	if (cfg_decoder_get_program(d))
 		cfgfile_xml_print_text_(fp, 6, "program",
 		    cfg_decoder_get_program(d));
@@ -792,8 +828,8 @@ cfgfile_xml_print_encoder_(cfg_encoder_t e, void *arg)
 	FILE	*fp = (FILE *)arg;
 
 	fprintf(fp, "    <encoder>\n");
-	if (0 != strcasecmp(cfg_encoder_get_name(e), CFG_DEFAULT))
-		cfgfile_xml_print_text_(fp, 6, "name", cfg_encoder_get_name(e));
+	cfgfile_xml_print_name_(fp, cfg_encoder_get_name(e),
+	    cfg_encoder_list_nentries(cfg_get_encoders()));
 	fprintf(fp, "      <format>%s</format>\n",
 	    cfg_stream_fmt2str(cfg_encoder_get_format(e)));
 	if (cfg_encoder_get_program(e))

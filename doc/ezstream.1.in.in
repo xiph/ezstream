@@ -177,6 +177,7 @@ Set the name of the server configuration.
 This may be referenced in a
 .Sy \&<stream\ /\&> .
 .Pp
+The name must be set if there is more than one server configuration.
 The name is case-aware, but not case-sensitive.
 .Pp
 Default:
@@ -308,6 +309,7 @@ element.
 .It Sy \&<name\ /\&>
 Set the name of the stream configuration.
 .Pp
+The name must be set if there is more than one stream configuration.
 The name is case-aware, but not case-sensitive.
 .Pp
 .Em Note:
@@ -440,6 +442,7 @@ Set the name of the intake configuration.
 This may be referenced in a
 .Sy \&<stream\ /\&> .
 .Pp
+The name must be set if there is more than one intake configuration.
 The name is case-aware, but not case-sensitive.
 .Pp
 Default:
@@ -605,6 +608,7 @@ element.
 .It Sy \&<name\ /\&>
 Set the name of the decoder configuration.
 .Pp
+The name must be set if there is more than one decoder configuration.
 The name is case-aware, but not case-sensitive.
 .Pp
 Default:

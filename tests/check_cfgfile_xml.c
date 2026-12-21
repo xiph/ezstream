@@ -115,6 +115,7 @@ static const char	full_xml[] =
     "      <reconnect_attempts>7</reconnect_attempts>\n"
     "    </server>\n"
     "    <server>\n"
+    "      <name>default</name>\n"
     "      <protocol>http</protocol>\n"
     "      <hostname>b.example.com</hostname>\n"
     "      <password>password</password>\n"
@@ -140,6 +141,7 @@ static const char	full_xml[] =
     "      <stream_channels>channels</stream_channels>\n"
     "    </stream>\n"
     "    <stream>\n"
+    "      <name>default</name>\n"
     "      <format>Ogg</format>\n"
     "    </stream>\n"
     "  </streams>\n"
@@ -157,6 +159,7 @@ static const char	full_xml[] =
     "      <stream_once>yes</stream_once>\n"
     "    </intake>\n"
     "    <intake>\n"
+    "      <name>default</name>\n"
     "      <filename>c.txt</filename>\n"
     "      <rel_to_list>yes</rel_to_list>\n"
     "    </intake>\n"
@@ -170,6 +173,7 @@ static const char	full_xml[] =
     "      <file_ext>.b</file_ext>\n"
     "    </decoder>\n"
     "    <decoder>\n"
+    "      <name>default</name>\n"
     "      <program>decode @T@</program>\n"
     "      <file_ext>.c</file_ext>\n"
     "    </decoder>\n"
@@ -183,6 +187,7 @@ static const char	full_xml[] =
     "      <file_ext>.d</file_ext>\n"
     "    </encoder>\n"
     "    <encoder>\n"
+    "      <name>default</name>\n"
     "      <format>Ogg</format>\n"
     "      <program>encode</program>\n"
     "    </encoder>\n"
@@ -464,33 +469,34 @@ START_TEST(test_defaults)
 }
 END_TEST
 
-START_TEST(test_unnamed_first)
+START_TEST(test_default_first)
 {
 	ck_assert_int_eq(reload_text_("<ezstream>\n"
 	    "<servers>\n"
 	    "<server><hostname>a.example.com</hostname><port>8001</port>"
-	    "<password>a</password></server>\n"
+	    "<password>a</password><name>default</name></server>\n"
 	    "<server><hostname>b.example.com</hostname>"
 	    "<password>b</password><name>b</name></server>\n"
 	    "</servers>\n"
 	    "<streams>\n"
 	    "<stream><mountpoint>/a</mountpoint><format>Ogg</format>"
-	    "</stream>\n"
+	    "<name>default</name></stream>\n"
 	    "<stream><format>MP3</format><name>b</name></stream>\n"
 	    "</streams>\n"
 	    "<intakes>\n"
-	    "<intake><filename>a</filename><shuffle>yes</shuffle></intake>\n"
+	    "<intake><filename>a</filename><shuffle>yes</shuffle>"
+	    "<name>default</name></intake>\n"
 	    "<intake><filename>b</filename><name>b</name></intake>\n"
 	    "</intakes>\n"
 	    "<decoders>\n"
 	    "<decoder><program>a @T@</program><file_ext>.a</file_ext>"
-	    "</decoder>\n"
+	    "<name>default</name></decoder>\n"
 	    "<decoder><program>b @T@</program><file_ext>.b</file_ext>"
 	    "<name>b</name></decoder>\n"
 	    "</decoders>\n"
 	    "<encoders>\n"
 	    "<encoder><format>Ogg</format><program>a @T@</program>"
-	    "<file_ext>.a</file_ext></encoder>\n"
+	    "<file_ext>.a</file_ext><name>default</name></encoder>\n"
 	    "<encoder><format>MP3</format><program>b</program>"
 	    "<name>b</name></encoder>\n"
 	    "</encoders>\n"
@@ -499,6 +505,7 @@ START_TEST(test_unnamed_first)
 	    "\n"
 	    "  <servers>\n"
 	    "    <server>\n"
+	    "      <name>default</name>\n"
 	    "      <protocol>http</protocol>\n"
 	    "      <hostname>a.example.com</hostname>\n"
 	    "      <port>8001</port>\n"
@@ -514,6 +521,7 @@ START_TEST(test_unnamed_first)
 	    "\n"
 	    "  <streams>\n"
 	    "    <stream>\n"
+	    "      <name>default</name>\n"
 	    "      <mountpoint>/a</mountpoint>\n"
 	    "      <format>Ogg</format>\n"
 	    "    </stream>\n"
@@ -525,6 +533,7 @@ START_TEST(test_unnamed_first)
 	    "\n"
 	    "  <intakes>\n"
 	    "    <intake>\n"
+	    "      <name>default</name>\n"
 	    "      <filename>a</filename>\n"
 	    "      <shuffle>yes</shuffle>\n"
 	    "    </intake>\n"
@@ -536,6 +545,7 @@ START_TEST(test_unnamed_first)
 	    "\n"
 	    "  <decoders>\n"
 	    "    <decoder>\n"
+	    "      <name>default</name>\n"
 	    "      <program>a @T@</program>\n"
 	    "      <file_ext>.a</file_ext>\n"
 	    "    </decoder>\n"
@@ -548,6 +558,7 @@ START_TEST(test_unnamed_first)
 	    "\n"
 	    "  <encoders>\n"
 	    "    <encoder>\n"
+	    "      <name>default</name>\n"
 	    "      <format>Ogg</format>\n"
 	    "      <program>a @T@</program>\n"
 	    "      <file_ext>.a</file_ext>\n"
@@ -559,6 +570,121 @@ START_TEST(test_unnamed_first)
 	    "    </encoder>\n"
 	    "  </encoders>\n"
 	    "</ezstream>\n");
+}
+END_TEST
+
+START_TEST(test_sole_unnamed)
+{
+	const char	*xml = "<ezstream>\n"
+	    "\n"
+	    "  <servers>\n"
+	    "    <server>\n"
+	    "      <protocol>http</protocol>\n"
+	    "      <hostname>a.example.com</hostname>\n"
+	    "      <password>a</password>\n"
+	    "    </server>\n"
+	    "  </servers>\n"
+	    "\n"
+	    "  <streams>\n"
+	    "    <stream>\n"
+	    "      <format>Ogg</format>\n"
+	    "    </stream>\n"
+	    "  </streams>\n"
+	    "\n"
+	    "  <intakes>\n"
+	    "    <intake>\n"
+	    "      <filename>a</filename>\n"
+	    "    </intake>\n"
+	    "  </intakes>\n"
+	    "\n"
+	    "  <decoders>\n"
+	    "    <decoder>\n"
+	    "      <program>a @T@</program>\n"
+	    "      <file_ext>.a</file_ext>\n"
+	    "    </decoder>\n"
+	    "  </decoders>\n"
+	    "\n"
+	    "  <encoders>\n"
+	    "    <encoder>\n"
+	    "      <format>Ogg</format>\n"
+	    "      <program>a</program>\n"
+	    "    </encoder>\n"
+	    "  </encoders>\n"
+	    "</ezstream>\n";
+
+	hooks_capture_log();
+	ck_assert_int_eq(reload_text_(xml), 0);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	expect_printed_(xml);
+}
+END_TEST
+
+START_TEST(test_misplaced_block)
+{
+	char		 text[BUFSIZ], expected[BUFSIZ];
+	size_t		 i;
+
+	hooks_capture_log();
+	for (i = 0; i < num_blocks; i++) {
+		(void)snprintf(text, sizeof(text), "<ezstream>\n"
+		    "<metadata><%s></%s></metadata>\n"
+		    "<%s><%s>%s</%s></%s>\n"
+		    "</ezstream>\n", blocks[i].block, blocks[i].block,
+		    blocks[i].section, blocks[i].block, blocks[i].complete,
+		    blocks[i].block, blocks[i].section);
+		ck_assert_int_eq(reload_text_(text), 0);
+		(void)snprintf(expected, sizeof(expected),
+		    TEST_XML "[2]: unknown element in metadata: %s",
+		    blocks[i].block);
+		ck_assert_str_eq(hooks_logged(), expected);
+	}
+}
+END_TEST
+
+START_TEST(test_ambiguous_unnamed)
+{
+	const struct {
+		const char	*first;
+		const char	*second;
+		int		 two_sections;
+		unsigned int	 line;
+	}		 cases[] = {
+		{ "", "<name>a</name>", 0, 3 },
+		{ "<name>a</name>", "", 0, 4 },
+		{ "", "", 0, 3 },
+		{ "<name>a</name>", "", 1, 4 }
+	};
+	char		 text[BUFSIZ], expected[BUFSIZ], between[64];
+	size_t		 i, j;
+
+	hooks_capture_log();
+	for (i = 0; i < num_blocks; i++) {
+		for (j = 0; j < sizeof(cases) / sizeof(cases[0]); j++) {
+			between[0] = '\0';
+			if (cases[j].two_sections)
+				(void)snprintf(between, sizeof(between),
+				    "</%s><%s>", blocks[i].section,
+				    blocks[i].section);
+			(void)snprintf(text, sizeof(text), "<ezstream>\n"
+			    "<%s>\n"
+			    "<%s>%s%s</%s>%s\n"
+			    "<%s>%s%s</%s>\n"
+			    "</%s>\n"
+			    "</ezstream>\n", blocks[i].section,
+			    blocks[i].block, cases[j].first,
+			    blocks[i].complete, blocks[i].block, between,
+			    blocks[i].block, cases[j].second,
+			    blocks[i].complete, blocks[i].block,
+			    blocks[i].section);
+			ck_assert_int_eq(reload_text_(text), -1);
+			(void)snprintf(expected, sizeof(expected),
+			    TEST_XML "[%u]: %s (default): ambiguous: "
+			    "name missing with multiple %s blocks",
+			    cases[j].line, blocks[i].block, blocks[i].block);
+			ck_assert_str_eq(hooks_logged(), expected);
+			ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+		}
+	}
 }
 END_TEST
 
@@ -793,7 +919,10 @@ cfgfile_xml_suite(void)
 	tcase_add_test(tc_xmlcfg, test_unknown_elements);
 	tcase_add_test(tc_xmlcfg, test_full);
 	tcase_add_test(tc_xmlcfg, test_defaults);
-	tcase_add_test(tc_xmlcfg, test_unnamed_first);
+	tcase_add_test(tc_xmlcfg, test_default_first);
+	tcase_add_test(tc_xmlcfg, test_sole_unnamed);
+	tcase_add_test(tc_xmlcfg, test_misplaced_block);
+	tcase_add_test(tc_xmlcfg, test_ambiguous_unnamed);
 	tcase_add_test(tc_xmlcfg, test_duplicate_names);
 	tcase_add_test(tc_xmlcfg, test_empty_elements);
 	tcase_add_test(tc_xmlcfg, test_incomplete_blocks);
