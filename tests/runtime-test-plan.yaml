@@ -38,8 +38,8 @@ environment:
         server that reads OPTIONS until EOF swallows the metadata request
         that follows on that connection"
       - "GET /admin/metadata?...: record the query parameters song, artist,
-        title (URL-decoded), answer 200 with a small <iceresponse> XML body
-        and close"
+        title, charset (URL-decoded), answer 200 with a small <iceresponse>
+        XML body and close"
       - "any other method (PUT or SOURCE from libshout): answer
         'HTTP/1.0 200 OK', then read until EOF; record bytes per connection
         and optionally the raw data"
@@ -385,6 +385,7 @@ scenarios:
       log_contains: ["streaming: A44 - T44", "streaming: A48 - T48"]
       server:
         metadata_updates: [{artist: A44, title: T44}, {artist: A48, title: T48}]
+        metadata_charset: "UTF-8, in every update"
         bytes: "sum of both file sizes minus both ID3v2 tag sizes; the
           received data contains no 'ID3'"
 

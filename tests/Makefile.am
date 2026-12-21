@@ -152,6 +152,7 @@ EXTRA_DIST	 = \
 	test-meta03-huge.sh \
 	test-meta04-kill.sh \
 	test-meta05-empty.sh \
-	test-meta06-other-title.sh
+	test-meta06-other-title.sh \
+	test-meta07-other-artist.sh
 
 CLEANFILES	 = *~ *.core core *.gcno *.gcda

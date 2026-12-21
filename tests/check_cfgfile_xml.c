@@ -19,11 +19,26 @@
 
 #include "hooks.h"
 
+#define TEST_XML	BUILDDIR "/check_cfgfile_xml.xml"
 #define UNKNOWN_XML	SRCDIR "/config-unknown.xml"
 #define UNKNOWN_MAX	16
+#define DEFAULTS_XML	"<ezstream>\n"	\
+	"\n"				\
+	"  <servers>\n"		\
+	"  </servers>\n"		\
+	"\n"				\
+	"  <streams>\n"		\
+	"  </streams>\n"		\
+	"\n"				\
+	"  <intakes>\n"		\
+	"  </intakes>\n"
 #define SPECIAL 	"a&b<c>d]]>e\rf\"g'h&amp;\xc3\xa4"
 
+static FILE *	create_test_xml_(void);
+static int	reload_test_xml_(FILE *);
 static int	reload_printed_(void);
+static int	reload_text_(const char *);
+static void	expect_printed_(const char *);
 static void	test_cfgfile_rw_(const char *cfgfile);
 static const char *
 		special_(size_t);
@@ -37,6 +52,142 @@ void	teardown_checked(void);
 static struct log_libc	saved_log_libc;
 static char		unknown_msgs[UNKNOWN_MAX][BUFSIZ];
 static size_t		num_unknown_msgs;
+
+static const struct {
+	const char	*section;
+	const char	*block;
+	const char	*incomplete;
+	const char	*elements[16];
+} blocks[] = {
+	{ "servers", "server", "hostname missing", { "name", "protocol",
+	    "hostname", "port", "user", "password", "reconnect_attempts",
+	    "tls", "tls_cipher_suite", "ca_dir", "ca_file", "client_cert",
+	    NULL } },
+	{ "streams", "stream", "format missing or unsupported", { "name",
+	    "mountpoint", "intake", "server", "public", "format", "encoder",
+	    "stream_name", "stream_url", "stream_genre", "stream_description",
+	    "stream_quality", "stream_bitrate", "stream_samplerate",
+	    "stream_channels", NULL } },
+	{ "intakes", "intake", "intake filename missing", { "name", "type",
+	    "filename", "shuffle", "stream_once", "rel_to_list", NULL } },
+	{ "decoders", "decoder", "program not set", { "name", "program",
+	    "file_ext", NULL } },
+	{ "encoders", "encoder", "format not set", { "name", "format",
+	    "program", "file_ext", NULL } }
+};
+static const size_t	num_blocks = sizeof(blocks) / sizeof(blocks[0]);
+
+static const struct {
+	const char	*element;
+	const char	*value;
+}			metadata[] = {
+	{ "program", "/meta" },
+	{ "format_str", "@t@" },
+	{ "refresh_interval", "0" },
+	{ "normalize_strings", "yes" },
+	{ "no_updates", "yes" }
+};
+static const size_t	num_metadata = sizeof(metadata) / sizeof(metadata[0]);
+
+static const char	full_xml[] =
+    "<ezstream>\n"
+    "\n"
+    "  <servers>\n"
+    "    <server>\n"
+    "      <name>a</name>\n"
+    "      <protocol>icy</protocol>\n"
+    "      <hostname>a.example.com</hostname>\n"
+    "      <port>8001</port>\n"
+    "      <user>user</user>\n"
+    "      <password>password</password>\n"
+    "      <tls>none</tls>\n"
+    "      <tls_cipher_suite>HIGH</tls_cipher_suite>\n"
+    "      <ca_dir>/ca_dir</ca_dir>\n"
+    "      <ca_file>/ca_file</ca_file>\n"
+    "      <client_cert>/client_cert</client_cert>\n"
+    "      <reconnect_attempts>7</reconnect_attempts>\n"
+    "    </server>\n"
+    "    <server>\n"
+    "      <protocol>http</protocol>\n"
+    "      <hostname>b.example.com</hostname>\n"
+    "      <password>password</password>\n"
+    "    </server>\n"
+    "  </servers>\n"
+    "\n"
+    "  <streams>\n"
+    "    <stream>\n"
+    "      <name>a</name>\n"
+    "      <mountpoint>/a</mountpoint>\n"
+    "      <intake>a</intake>\n"
+    "      <server>a</server>\n"
+    "      <public>yes</public>\n"
+    "      <format>MP3</format>\n"
+    "      <encoder>a</encoder>\n"
+    "      <stream_name>name</stream_name>\n"
+    "      <stream_url>url</stream_url>\n"
+    "      <stream_genre>genre</stream_genre>\n"
+    "      <stream_description>description</stream_description>\n"
+    "      <stream_quality>quality</stream_quality>\n"
+    "      <stream_bitrate>bitrate</stream_bitrate>\n"
+    "      <stream_samplerate>samplerate</stream_samplerate>\n"
+    "      <stream_channels>channels</stream_channels>\n"
+    "    </stream>\n"
+    "    <stream>\n"
+    "      <format>Ogg</format>\n"
+    "    </stream>\n"
+    "  </streams>\n"
+    "\n"
+    "  <intakes>\n"
+    "    <intake>\n"
+    "      <name>a</name>\n"
+    "      <type>playlist</type>\n"
+    "      <filename>a.m3u</filename>\n"
+    "      <shuffle>yes</shuffle>\n"
+    "    </intake>\n"
+    "    <intake>\n"
+    "      <name>b</name>\n"
+    "      <type>stdin</type>\n"
+    "      <stream_once>yes</stream_once>\n"
+    "    </intake>\n"
+    "    <intake>\n"
+    "      <filename>c.txt</filename>\n"
+    "      <rel_to_list>yes</rel_to_list>\n"
+    "    </intake>\n"
+    "  </intakes>\n"
+    "\n"
+    "  <decoders>\n"
+    "    <decoder>\n"
+    "      <name>a</name>\n"
+    "      <program>decode @T@</program>\n"
+    "      <file_ext>.a</file_ext>\n"
+    "      <file_ext>.b</file_ext>\n"
+    "    </decoder>\n"
+    "    <decoder>\n"
+    "      <program>decode @T@</program>\n"
+    "      <file_ext>.c</file_ext>\n"
+    "    </decoder>\n"
+    "  </decoders>\n"
+    "\n"
+    "  <encoders>\n"
+    "    <encoder>\n"
+    "      <name>a</name>\n"
+    "      <format>MP3</format>\n"
+    "      <program>encode @T@</program>\n"
+    "      <file_ext>.d</file_ext>\n"
+    "    </encoder>\n"
+    "    <encoder>\n"
+    "      <format>Ogg</format>\n"
+    "      <program>encode</program>\n"
+    "    </encoder>\n"
+    "  </encoders>\n"
+    "\n"
+    "  <metadata>\n"
+    "    <program>/meta</program>\n"
+    "    <format_str>@a@: @t@</format_str>\n"
+    "    <refresh_interval>5</refresh_interval>\n"
+    "    <normalize_strings>yes</normalize_strings>\n"
+    "  </metadata>\n"
+    "</ezstream>\n";
 
 static void
 capture_unknown_(int priority, const char *fmt, va_list ap)
@@ -53,30 +204,77 @@ capture_unknown_(int priority, const char *fmt, va_list ap)
 	    sizeof(unknown_msgs[0]), "%s", msg);
 }
 
-static int
-reload_printed_(void)
+static FILE *
+create_test_xml_(void)
 {
-	const char	*testfile = BUILDDIR "/check_cfgfile_xml.xml";
-	FILE		*fp;
-	int		 fd;
-	int		 ret;
+	FILE	*fp;
+	int	 fd;
 
-	fd = open(testfile, O_CREAT|O_EXCL|O_WRONLY, S_IRUSR|S_IWUSR);
+	fd = open(TEST_XML, O_CREAT|O_EXCL|O_RDWR, S_IRUSR|S_IWUSR);
 	assert(0 <= fd);
-	fp = fdopen(fd, "w");
+	fp = fdopen(fd, "w+");
 	if (NULL == fp) {
-		unlink(testfile);
+		unlink(TEST_XML);
 		close(fd);
 	}
 	ck_assert_ptr_ne(fp, NULL);
-	cfgfile_xml_print(fp);
-	ck_assert_int_eq(fclose(fp), 0);
 
-	ck_assert_int_eq(cfg_set_program_config_file(testfile, NULL), 0);
+	return (fp);
+}
+
+static int
+reload_test_xml_(FILE *fp)
+{
+	int	ret;
+
+	ck_assert_int_eq(fclose(fp), 0);
+	ck_assert_int_eq(cfg_set_program_config_file(TEST_XML, NULL), 0);
 	ret = cfg_file_reload();
-	ck_assert_int_eq(unlink(testfile), 0);
+	ck_assert_int_eq(unlink(TEST_XML), 0);
 
 	return (ret);
+}
+
+static int
+reload_printed_(void)
+{
+	FILE	*fp = create_test_xml_();
+
+	cfgfile_xml_print(fp);
+
+	return (reload_test_xml_(fp));
+}
+
+static int
+reload_text_(const char *text)
+{
+	FILE	*fp = create_test_xml_();
+
+	ck_assert_int_ge(fputs(text, fp), 0);
+
+	return (reload_test_xml_(fp));
+}
+
+static void
+expect_printed_(const char *text)
+{
+	char	 printed[BUFSIZ], expected[BUFSIZ];
+	FILE	*fp = create_test_xml_();
+	size_t	 len;
+
+	ck_assert_int_eq(unlink(TEST_XML), 0);
+	cfgfile_xml_print(fp);
+	rewind(fp);
+	while (NULL != fgets(printed, (int)sizeof(printed), fp)) {
+		ck_assert_str_ne(text, "");
+		len = strcspn(text, "\n");
+		(void)snprintf(expected, sizeof(expected), "%.*s\n", (int)len,
+		    text);
+		ck_assert_str_eq(printed, expected);
+		text += len + 1;
+	}
+	ck_assert_str_eq(text, "");
+	ck_assert_int_eq(fclose(fp), 0);
 }
 
 static void
@@ -200,6 +398,152 @@ START_TEST(test_unknown_elements)
 }
 END_TEST
 
+START_TEST(test_full)
+{
+	cfg_server_t	s;
+	cfg_stream_t	st;
+	cfg_intake_t	in;
+
+	hooks_capture_log();
+	ck_assert_int_eq(reload_text_(full_xml), 0);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	expect_printed_(full_xml);
+
+	s = cfg_server_list_find(cfg_get_servers(), "a");
+	ck_assert_ptr_ne(s, NULL);
+	ck_assert_int_eq(cfg_server_get_protocol(s), CFG_PROTO_ICY);
+	ck_assert_uint_eq(cfg_server_get_port(s), 8001);
+	ck_assert_int_eq(cfg_server_get_tls(s), CFG_TLS_NONE);
+	ck_assert_uint_eq(cfg_server_get_reconnect_attempts(s), 7);
+	st = cfg_stream_list_find(cfg_get_streams(), "a");
+	ck_assert_ptr_ne(st, NULL);
+	ck_assert_int_eq(cfg_stream_get_public(st), 1);
+	ck_assert_int_eq(cfg_stream_get_format(st), CFG_STREAM_MP3);
+	in = cfg_intake_list_find(cfg_get_intakes(), "a");
+	ck_assert_ptr_ne(in, NULL);
+	ck_assert_int_eq(cfg_intake_get_type(in), CFG_INTAKE_PLAYLIST);
+	ck_assert_int_eq(cfg_intake_get_shuffle(in), 1);
+	ck_assert_int_eq(cfg_intake_get_stream_once(in), 0);
+	ck_assert_int_eq(cfg_intake_get_rel_to_list(in), 0);
+	in = cfg_intake_list_find(cfg_get_intakes(), "b");
+	ck_assert_ptr_ne(in, NULL);
+	ck_assert_int_eq(cfg_intake_get_stream_once(in), 1);
+	ck_assert_int_eq(cfg_get_metadata_refresh_interval(), 5);
+	ck_assert_int_eq(cfg_get_metadata_normalize_strings(), 1);
+	ck_assert_int_eq(cfg_get_metadata_no_updates(), 0);
+}
+END_TEST
+
+START_TEST(test_defaults)
+{
+	char	text[BUFSIZ];
+	size_t	i;
+
+	hooks_capture_log();
+	ck_assert_int_eq(reload_text_(DEFAULTS_XML "</ezstream>\n"), 0);
+	expect_printed_(DEFAULTS_XML "</ezstream>\n");
+
+	for (i = 0; i < num_metadata; i++) {
+		(void)snprintf(text, sizeof(text), DEFAULTS_XML "\n"
+		    "  <metadata>\n"
+		    "    <%s>%s</%s>\n"
+		    "  </metadata>\n"
+		    "</ezstream>\n", metadata[i].element, metadata[i].value,
+		    metadata[i].element);
+		ck_assert_int_eq(reload_text_(text), 0);
+		expect_printed_(text);
+	}
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+}
+END_TEST
+
+START_TEST(test_empty_elements)
+{
+	char		 text[BUFSIZ], expected[BUFSIZ];
+	const char	*element;
+	size_t		 i, j;
+
+	hooks_capture_log();
+	for (i = 0; i < num_blocks; i++) {
+		for (j = 0; blocks[i].elements[j]; j++) {
+			element = blocks[i].elements[j];
+			(void)snprintf(text, sizeof(text), "<ezstream>\n"
+			    "<%s><%s>\n"
+			    "<%s><![CDATA[]]></%s>\n"
+			    "</%s></%s>\n"
+			    "</ezstream>\n", blocks[i].section,
+			    blocks[i].block, element, element,
+			    blocks[i].block, blocks[i].section);
+			ck_assert_int_eq(reload_text_(text), -1);
+			(void)snprintf(expected, sizeof(expected),
+			    TEST_XML "[3]: %s (default): %s: empty",
+			    blocks[i].block, element);
+			ck_assert_str_eq(hooks_logged(), expected);
+			ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+		}
+	}
+	for (i = 0; i < num_metadata; i++) {
+		element = metadata[i].element;
+		(void)snprintf(text, sizeof(text), "<ezstream>\n"
+		    "<metadata>\n"
+		    "<%s><![CDATA[]]></%s>\n"
+		    "</metadata>\n"
+		    "</ezstream>\n", element, element);
+		ck_assert_int_eq(reload_text_(text), -1);
+		(void)snprintf(expected, sizeof(expected),
+		    TEST_XML "[3]: metadata: %s: empty", element);
+		ck_assert_str_eq(hooks_logged(), expected);
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	}
+}
+END_TEST
+
+START_TEST(test_incomplete_blocks)
+{
+	char		 text[BUFSIZ], expected[BUFSIZ];
+	size_t		 i;
+
+	hooks_capture_log();
+	for (i = 0; i < num_blocks; i++) {
+		(void)snprintf(text, sizeof(text), "<ezstream>\n"
+		    "<%s>\n"
+		    "<%s></%s>\n"
+		    "</%s>\n"
+		    "</ezstream>\n", blocks[i].section, blocks[i].block,
+		    blocks[i].block, blocks[i].section);
+		ck_assert_int_eq(reload_text_(text), -1);
+		(void)snprintf(expected, sizeof(expected),
+		    TEST_XML "[3]: %s (default): %s", blocks[i].block,
+		    blocks[i].incomplete);
+		ck_assert_str_eq(hooks_logged(), expected);
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	}
+}
+END_TEST
+
+START_TEST(test_parse)
+{
+	ck_assert_int_eq(cfgfile_xml_parse(EXAMPLESDIR "/ezstream-minimal.xml"),
+	    0);
+	ck_assert_int_eq(cfgfile_xml_parse(SRCDIR "/config-nonexistent.xml"),
+	    -1);
+}
+END_TEST
+
+START_TEST(test_wrong_documents)
+{
+	hooks_capture_log();
+	ck_assert_int_eq(reload_text_("<ezstream>\n"), -1);
+	ck_assert_str_eq(hooks_logged(), TEST_XML ": not well-formed XML");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+
+	ck_assert_int_eq(reload_text_("<icecast></icecast>\n"), -1);
+	ck_assert_str_eq(hooks_logged(),
+	    TEST_XML ": ezstream configuration not recognized");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+}
+END_TEST
+
 START_TEST(test_print_special_characters)
 {
 	const struct {
@@ -316,6 +660,12 @@ cfgfile_xml_suite(void)
 	tcase_add_checked_fixture(tc_xmlcfg, setup_checked, teardown_checked);
 	tcase_add_test(tc_xmlcfg, test_reload);
 	tcase_add_test(tc_xmlcfg, test_unknown_elements);
+	tcase_add_test(tc_xmlcfg, test_full);
+	tcase_add_test(tc_xmlcfg, test_defaults);
+	tcase_add_test(tc_xmlcfg, test_empty_elements);
+	tcase_add_test(tc_xmlcfg, test_incomplete_blocks);
+	tcase_add_test(tc_xmlcfg, test_parse);
+	tcase_add_test(tc_xmlcfg, test_wrong_documents);
 	tcase_add_test(tc_xmlcfg, test_print_special_characters);
 	suite_add_tcase(s, tc_xmlcfg);
 

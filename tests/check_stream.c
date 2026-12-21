@@ -1,3 +1,6 @@
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
 #include <syslog.h>
 
 #include <check.h>
@@ -11,13 +14,25 @@
 
 #include "hooks.h"
 
+#define NONEXISTENT	BUILDDIR "/check_stream-nonexistent"
+#define LOG_PREFIX	"stream: test-stream: "
+
 static int	count_set_metadata_(shout_t *, shout_metadata_t *);
 static int	open_success_(shout_t *);
 static int	open_fail_(shout_t *);
+static int	open_record_(shout_t *);
+static int	open_unsupported_(shout_t *);
+static shout_t *
+		configure_(void);
+static int	shout_has_tls_(void);
+static void	expect_logged_(int, const char *);
+static void	expect_logged_prefix_(int, const char *);
 
 Suite * stream_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
+void	setup_configure(void);
+void	teardown_configure(void);
 void	setup_metadata(void);
 void	teardown_metadata(void);
 
@@ -30,6 +45,10 @@ static stream_t 		md_stream;
 static mdata_t			md;
 static int			connection_kept;
 static unsigned int		open_attempts;
+static stream_t 		conf_stream;
+static cfg_server_t		conf_server;
+static cfg_stream_t		conf_stream_cfg;
+static shout_t			*conf_shout;
 
 static int
 count_set_metadata_(shout_t *shout, shout_metadata_t *shout_md)
@@ -52,6 +71,70 @@ open_fail_(shout_t *shout)
 {
 	(void)shout;
 	return (SHOUTERR_NOCONNECT);
+}
+
+static int
+open_record_(shout_t *shout)
+{
+	conf_shout = shout;
+	return (SHOUTERR_SUCCESS);
+}
+
+static int
+open_unsupported_(shout_t *shout)
+{
+	return (shout_set_protocol(shout, UINT_MAX));
+}
+
+static shout_t *
+configure_(void)
+{
+	conf_shout = NULL;
+	ck_assert_int_eq(stream_configure(conf_stream), 0);
+	ck_assert_int_eq(stream_connect(conf_stream), 0);
+	ck_assert_ptr_ne(conf_shout, NULL);
+
+	return (conf_shout);
+}
+
+static int
+shout_has_tls_(void)
+{
+#ifdef SHOUT_TLS_AUTO
+	shout_t *shout = shout_new();
+	int	 ret;
+
+	ck_assert_ptr_ne(shout, NULL);
+	ret = SHOUT_TLS_DISABLED != shout_get_tls(shout);
+	shout_free(shout);
+
+	return (ret);
+#else
+	return (0);
+#endif /* SHOUT_TLS_AUTO */
+}
+
+static void
+expect_logged_(int priority, const char *text)
+{
+	char	expected[BUFSIZ];
+
+	(void)snprintf(expected, sizeof(expected), LOG_PREFIX "%s", text);
+	ck_assert_str_eq(hooks_logged(), expected);
+	ck_assert_int_eq(hooks_logged_priority(), priority);
+}
+
+static void
+expect_logged_prefix_(int priority, const char *text)
+{
+	char	expected[BUFSIZ], logged[BUFSIZ];
+
+	(void)snprintf(expected, sizeof(expected), LOG_PREFIX "%s", text);
+	ck_assert_ptr_ne(hooks_logged(), NULL);
+	(void)snprintf(logged, sizeof(logged), "%.*s", (int)strlen(expected),
+	    hooks_logged());
+	ck_assert_str_eq(logged, expected);
+	ck_assert_int_eq(hooks_logged_priority(), priority);
 }
 
 static int
@@ -236,6 +319,279 @@ START_TEST(test_stream_server_missing)
 }
 END_TEST
 
+START_TEST(test_configure_server)
+{
+	shout_t	*shout = configure_();
+
+	ck_assert_str_eq(shout_get_host(shout), "a.example.com");
+	ck_assert_uint_eq(shout_get_port(shout), 8000);
+	ck_assert_str_eq(shout_get_user(shout), "source");
+	ck_assert_str_eq(shout_get_password(shout), "password");
+
+	ck_assert_int_eq(cfg_server_set_port(conf_server, cfg_get_servers(),
+	    "8001", NULL), 0);
+	ck_assert_int_eq(cfg_server_set_user(conf_server, cfg_get_servers(),
+	    "user", NULL), 0);
+	shout = configure_();
+	ck_assert_uint_eq(shout_get_port(shout), 8001);
+	ck_assert_str_eq(shout_get_user(shout), "user");
+}
+END_TEST
+
+START_TEST(test_configure_protocol)
+{
+	const struct {
+		const char	*name;
+		unsigned int	 protocol;
+	}		 protocols[] = {
+		{ "icy", SHOUT_PROTOCOL_ICY },
+#ifdef SHOUT_PROTOCOL_ROARAUDIO
+		{ "roaraudio", SHOUT_PROTOCOL_ROARAUDIO },
+#endif
+		{ "http", SHOUT_PROTOCOL_HTTP },
+		{ "https", SHOUT_PROTOCOL_HTTP }
+	};
+	size_t		 i;
+
+	for (i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+		ck_assert_int_eq(cfg_server_set_protocol(conf_server,
+		    cfg_get_servers(), protocols[i].name, NULL), 0);
+		if (CFG_TLS_REQUIRED == cfg_server_get_tls(conf_server) &&
+		    !shout_has_tls_())
+			continue;
+		ck_assert_uint_eq(shout_get_protocol(configure_()),
+		    protocols[i].protocol);
+	}
+}
+END_TEST
+
+#ifdef SHOUT_TLS_AUTO
+START_TEST(test_configure_tls)
+{
+	const struct {
+		const char	*protocol;
+		const char	*tls;
+		int		 mode;
+	}		 modes[] = {
+		{ "http", "none", SHOUT_TLS_DISABLED },
+		{ "http", "may", SHOUT_TLS_AUTO },
+		{ "http", "required", SHOUT_TLS_AUTO_NO_PLAIN },
+		{ "https", "none", SHOUT_TLS_RFC2818 }
+	};
+	size_t		 i;
+
+	if (!shout_has_tls_())
+		return;
+	for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+		ck_assert_int_eq(cfg_server_set_protocol(conf_server,
+		    cfg_get_servers(), modes[i].protocol, NULL), 0);
+		ck_assert_int_eq(cfg_server_set_tls(conf_server,
+		    cfg_get_servers(), modes[i].tls, NULL), 0);
+		ck_assert_int_eq(shout_get_tls(configure_()), modes[i].mode);
+	}
+}
+END_TEST
+
+START_TEST(test_configure_tls_files)
+{
+	const struct {
+		int		 (*set)(cfg_server_t, cfg_server_list_t,
+				    const char *, const char **);
+		const char	*(*get)(shout_t *);
+		const char	*path;
+		const char	*error;
+	}		 files[] = {
+		{ cfg_server_set_ca_dir, shout_get_ca_directory, BUILDDIR,
+		    "ca_dir: " NONEXISTENT ": not accessible" },
+		{ cfg_server_set_ca_file, shout_get_ca_file,
+		    SRCDIR "/playlist.txt",
+		    "ca_file: " NONEXISTENT ": not readable" },
+		{ cfg_server_set_client_cert, shout_get_client_certificate,
+		    SRCDIR "/playlist-bad.txt",
+		    "client_cert: " NONEXISTENT ": not readable" }
+	};
+	size_t		 i;
+
+	if (!shout_has_tls_())
+		return;
+	for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		ck_assert_int_eq(files[i].set(conf_server, cfg_get_servers(),
+		    NONEXISTENT, NULL), 0);
+		ck_assert_int_eq(stream_configure(conf_stream), -1);
+		expect_logged_(LOG_ERR, files[i].error);
+
+		ck_assert_int_eq(files[i].set(conf_server, cfg_get_servers(),
+		    files[i].path, NULL), 0);
+		ck_assert_str_eq(files[i].get(configure_()), files[i].path);
+	}
+
+	ck_assert_int_eq(cfg_server_set_tls_cipher_suite(conf_server,
+	    cfg_get_servers(), "HIGH", NULL), 0);
+	ck_assert_str_eq(shout_get_allowed_ciphers(configure_()), "HIGH");
+}
+END_TEST
+#endif /* SHOUT_TLS_AUTO */
+
+START_TEST(test_configure_format)
+{
+	const struct {
+		const char	*name;
+		unsigned int	 format;
+		unsigned int	 usage;
+	}		 formats[] = {
+		{ CFG_SFMT_MP3, SHOUT_FORMAT_MP3, SHOUT_USAGE_AUDIO },
+		{ CFG_SFMT_WEBM, SHOUT_FORMAT_WEBM,
+		    SHOUT_USAGE_AUDIO|SHOUT_USAGE_VISUAL },
+#ifdef SHOUT_FORMAT_MATROSKA
+		{ CFG_SFMT_MATROSKA, SHOUT_FORMAT_MATROSKA,
+		    SHOUT_USAGE_AUDIO|SHOUT_USAGE_VISUAL },
+#endif
+		{ CFG_SFMT_OGG, SHOUT_FORMAT_OGG, SHOUT_USAGE_UNKNOWN }
+	};
+	unsigned int	 format, usage;
+	const char	*codecs;
+	size_t		 i;
+
+	for (i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+		ck_assert_int_eq(cfg_stream_set_format(conf_stream_cfg,
+		    cfg_get_streams(), formats[i].name, NULL), 0);
+		ck_assert_int_eq(shout_get_content_format(configure_(),
+		    &format, &usage, &codecs), SHOUTERR_SUCCESS);
+		ck_assert_uint_eq(format, formats[i].format);
+		ck_assert_uint_eq(usage, formats[i].usage);
+	}
+}
+END_TEST
+
+START_TEST(test_configure_stream)
+{
+	const struct {
+		int		 (*set)(cfg_stream_t, cfg_stream_list_t,
+				    const char *, const char **);
+		const char	*(*get)(shout_t *, const char *);
+		const char	*key;
+	}		 settings[] = {
+		{ cfg_stream_set_stream_name, shout_get_meta,
+		    SHOUT_META_NAME },
+		{ cfg_stream_set_stream_url, shout_get_meta,
+		    SHOUT_META_URL },
+		{ cfg_stream_set_stream_genre, shout_get_meta,
+		    SHOUT_META_GENRE },
+		{ cfg_stream_set_stream_description, shout_get_meta,
+		    SHOUT_META_DESCRIPTION },
+		{ cfg_stream_set_stream_quality, shout_get_audio_info,
+		    SHOUT_AI_QUALITY },
+		{ cfg_stream_set_stream_bitrate, shout_get_audio_info,
+		    SHOUT_AI_BITRATE },
+		{ cfg_stream_set_stream_samplerate, shout_get_audio_info,
+		    SHOUT_AI_SAMPLERATE },
+		{ cfg_stream_set_stream_channels, shout_get_audio_info,
+		    SHOUT_AI_CHANNELS }
+	};
+	const size_t	 num_settings = sizeof(settings) / sizeof(settings[0]);
+	shout_t 	*shout = configure_();
+	size_t		 i;
+
+	ck_assert_str_eq(shout_get_mount(shout), "/mount");
+	ck_assert_uint_eq(shout_get_public(shout), 0);
+
+	ck_assert_int_eq(cfg_stream_set_public(conf_stream_cfg,
+	    cfg_get_streams(), "yes", NULL), 0);
+	for (i = 0; i < num_settings; i++)
+		ck_assert_int_eq(settings[i].set(conf_stream_cfg,
+		    cfg_get_streams(), settings[i].key, NULL), 0);
+	shout = configure_();
+	ck_assert_uint_eq(shout_get_public(shout), 1);
+	for (i = 0; i < num_settings; i++)
+		ck_assert_str_eq(settings[i].get(shout, settings[i].key),
+		    settings[i].key);
+}
+END_TEST
+
+START_TEST(test_configure_line_breaks)
+{
+	const struct {
+		int		 (*set)(cfg_stream_t, cfg_stream_list_t,
+				    const char *, const char **);
+		const char	*error;
+	}		 settings[] = {
+		{ cfg_stream_set_stream_name, "name: " },
+		{ cfg_stream_set_stream_url, "url: " },
+		{ cfg_stream_set_stream_genre, "genre: " },
+		{ cfg_stream_set_stream_description, "description: " }
+	};
+	size_t		 i;
+
+	for (i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
+		ck_assert_int_eq(settings[i].set(conf_stream_cfg,
+		    cfg_get_streams(), "line\nbreak", NULL), 0);
+		ck_assert_int_eq(stream_configure(conf_stream), -1);
+		expect_logged_prefix_(LOG_ERR, settings[i].error);
+		ck_assert_int_eq(settings[i].set(conf_stream_cfg,
+		    cfg_get_streams(), "valid", NULL), 0);
+	}
+	ck_assert_int_eq(stream_configure(conf_stream), 0);
+}
+END_TEST
+
+START_TEST(test_configure_incomplete)
+{
+	ck_assert_int_eq(cfg_stream_set_intake(conf_stream_cfg,
+	    cfg_get_streams(), "other", NULL), 0);
+	ck_assert_int_eq(stream_configure(conf_stream), -1);
+	expect_logged_(LOG_ERR, "referencing unconfigured intake (other)");
+
+	ck_assert_int_eq(cfg_stream_set_name(conf_stream_cfg,
+	    cfg_get_streams(), "other", NULL), 0);
+	ck_assert_int_eq(stream_configure(conf_stream), -1);
+	expect_logged_(LOG_ERR, "no configuration");
+}
+END_TEST
+
+START_TEST(test_connect_error)
+{
+	char	 expected[BUFSIZ];
+
+	stream_libshout.shout_open = open_unsupported_;
+	ck_assert_int_eq(stream_configure(conf_stream), 0);
+	ck_assert_int_eq(stream_connect(conf_stream), -1);
+	(void)snprintf(expected, sizeof(expected),
+	    "connect: [a.example.com]:8000: error %d: ",
+	    SHOUTERR_UNSUPPORTED);
+	expect_logged_prefix_(LOG_WARNING, expected);
+}
+END_TEST
+
+START_TEST(test_disconnect)
+{
+	log_set_verbosity(3);
+	stream_libshout.shout_close = close_kept_;
+
+	connection_kept = 1;
+	stream_disconnect(conf_stream);
+	ck_assert_int_eq(connection_kept, 0);
+	expect_logged_(LOG_DEBUG, "disconnecting: 0");
+
+	stream_disconnect(conf_stream);
+	expect_logged_(LOG_DEBUG, "not connected");
+}
+END_TEST
+
+START_TEST(test_send_error)
+{
+	char	 expected[BUFSIZ];
+
+	ck_assert_int_eq(stream_configure(conf_stream), 0);
+	stream_libshout.shout_close = close_kept_;
+	connection_kept = 1;
+	ck_assert_int_eq(stream_send(conf_stream, "data", 4), -1);
+	ck_assert_int_eq(connection_kept, 0);
+	(void)snprintf(expected, sizeof(expected),
+	    "send: a.example.com: error %d: ", SHOUTERR_UNCONNECTED);
+	expect_logged_prefix_(LOG_WARNING, expected);
+}
+END_TEST
+
 START_TEST(test_stream_encoder_format)
 {
 	stream_t		 s;
@@ -247,6 +603,7 @@ START_TEST(test_stream_encoder_format)
 	cfg_stream_list_t	 streams = cfg_get_streams();
 	cfg_encoder_list_t	 encoders = cfg_get_encoders();
 
+	hooks_capture_log();
 	s = stream_create("test-stream");
 	srv_cfg = stream_get_cfg_server(s);
 	str_cfg = stream_get_cfg_stream(s);
@@ -259,14 +616,18 @@ START_TEST(test_stream_encoder_format)
 	ck_assert_int_eq(stream_configure(s), 0);
 
 	ck_assert_int_eq(cfg_stream_set_encoder(str_cfg, streams, "test-encoder", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_eq(stream_configure(s), -1);
+	expect_logged_(LOG_ERR,
+	    "referencing unconfigured encoder (test-encoder)");
 	ck_assert_int_eq(cfg_intake_set_type(int_cfg, cfg_get_intakes(), "stdin", NULL), 0);
 	ck_assert_int_eq(stream_configure(s), 0);
 	ck_assert_int_eq(cfg_intake_set_type(int_cfg, cfg_get_intakes(), "autodetect", NULL), 0);
 
 	enc = cfg_encoder_list_get(encoders, "test-encoder");
 	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "mp3", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_eq(stream_configure(s), -1);
+	expect_logged_(LOG_ERR, "encoder (test-encoder): format MP3 does not "
+	    "match stream format Ogg");
 
 	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "ogg", NULL), 0);
 	ck_assert_int_eq(stream_configure(s), 0);
@@ -283,18 +644,22 @@ START_TEST(test_stream_metadata_unchanged)
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 	ck_assert_str_eq(m_str, "test artist - test title - test album");
+	ck_assert_str_eq(hooks_logged(), "stream metadata: "
+	    "artist=\"test artist\" title=\"test title\"");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
 	xfree(m_str);
 	m_str = NULL;
 
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 	ck_assert_ptr_eq(m_str, NULL);
+	expect_logged_(LOG_DEBUG, "metadata unchanged");
 }
 END_TEST
 
 START_TEST(test_stream_metadata_unparsed)
 {
-	ck_assert_int_ne(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), -1);
 	ck_assert_uint_eq(set_metadata_calls, 0);
 }
 END_TEST
@@ -312,38 +677,50 @@ START_TEST(test_stream_metadata_changed)
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 2);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	ck_assert_int_eq(mdata_run_program(md,
+	    SRCDIR "/test-meta07-other-artist.sh", NULL), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 3);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 4);
+	ck_assert_str_eq(hooks_logged(), "stream metadata: song: test title");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
+
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
+	ck_assert_uint_eq(set_metadata_calls, 5);
 
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
-	ck_assert_uint_eq(set_metadata_calls, 5);
+	ck_assert_uint_eq(set_metadata_calls, 6);
 	ck_assert_str_eq(m_str, "test16-nometa");
 	xfree(m_str);
 
 	ck_assert_int_eq(cfg_set_metadata_format_str("@t@ by @a@", NULL), 0);
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
-	ck_assert_uint_eq(set_metadata_calls, 6);
+	ck_assert_uint_eq(set_metadata_calls, 7);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
-	ck_assert_uint_eq(set_metadata_calls, 6);
+	ck_assert_uint_eq(set_metadata_calls, 7);
 }
 END_TEST
 
 START_TEST(test_stream_metadata_failed)
 {
 	char	*m_str = NULL;
+	char	 expected[BUFSIZ];
 
 	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
 	set_metadata_ret = SHOUTERR_SOCKET;
-	ck_assert_int_ne(stream_set_metadata(md_stream, md, &m_str), 0);
+	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), -1);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 	ck_assert_ptr_eq(m_str, NULL);
+	(void)snprintf(expected, sizeof(expected),
+	    "shout_set_metadata: error %d", SHOUTERR_SOCKET);
+	ck_assert_str_eq(hooks_logged(), expected);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
 
 	set_metadata_ret = SHOUTERR_SUCCESS;
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
@@ -420,6 +797,7 @@ stream_suite(void)
 {
 	Suite	*s;
 	TCase	*tc_stream;
+	TCase	*tc_configure;
 	TCase	*tc_metadata;
 
 	s = suite_create("Stream");
@@ -431,6 +809,24 @@ stream_suite(void)
 	tcase_add_test(tc_stream, test_stream_server_missing);
 	tcase_add_test(tc_stream, test_stream_encoder_format);
 	suite_add_tcase(s, tc_stream);
+
+	tc_configure = tcase_create("Configure");
+	tcase_add_checked_fixture(tc_configure, setup_configure,
+	    teardown_configure);
+	tcase_add_test(tc_configure, test_configure_server);
+	tcase_add_test(tc_configure, test_configure_protocol);
+#ifdef SHOUT_TLS_AUTO
+	tcase_add_test(tc_configure, test_configure_tls);
+	tcase_add_test(tc_configure, test_configure_tls_files);
+#endif /* SHOUT_TLS_AUTO */
+	tcase_add_test(tc_configure, test_configure_format);
+	tcase_add_test(tc_configure, test_configure_stream);
+	tcase_add_test(tc_configure, test_configure_line_breaks);
+	tcase_add_test(tc_configure, test_configure_incomplete);
+	tcase_add_test(tc_configure, test_connect_error);
+	tcase_add_test(tc_configure, test_disconnect);
+	tcase_add_test(tc_configure, test_send_error);
+	suite_add_tcase(s, tc_configure);
 
 	tc_metadata = tcase_create("Metadata");
 	tcase_add_checked_fixture(tc_metadata, setup_metadata, teardown_metadata);
@@ -460,9 +856,43 @@ setup_checked(void)
 void
 teardown_checked(void)
 {
+	log_set_verbosity(0);
 	hooks_restore();
 	stream_exit();
 	cfg_exit();
+}
+
+void
+setup_configure(void)
+{
+	cfg_intake_t	intake;
+
+	setup_checked();
+	hooks_capture_log();
+	saved_libshout = stream_libshout;
+	stream_libshout.shout_open = open_record_;
+	conf_stream = stream_create("test-stream");
+	conf_server = stream_get_cfg_server(conf_stream);
+	conf_stream_cfg = stream_get_cfg_stream(conf_stream);
+	intake = stream_get_cfg_intake(conf_stream);
+	ck_assert_int_eq(cfg_server_set_hostname(conf_server,
+	    cfg_get_servers(), "a.example.com", NULL), 0);
+	ck_assert_int_eq(cfg_server_set_password(conf_server,
+	    cfg_get_servers(), "password", NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_mountpoint(conf_stream_cfg,
+	    cfg_get_streams(), "/mount", NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_format(conf_stream_cfg,
+	    cfg_get_streams(), CFG_SFMT_OGG, NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(intake, cfg_get_intakes(),
+	    "intake", NULL), 0);
+}
+
+void
+teardown_configure(void)
+{
+	stream_destroy(&conf_stream);
+	stream_libshout = saved_libshout;
+	teardown_checked();
 }
 
 void
@@ -470,6 +900,8 @@ setup_metadata(void)
 {
 	setup_checked();
 	hooks_trust_environment();
+	hooks_capture_log();
+	log_set_verbosity(3);
 	saved_libshout = stream_libshout;
 	stream_libshout.shout_set_metadata = count_set_metadata_;
 	set_metadata_calls = 0;
