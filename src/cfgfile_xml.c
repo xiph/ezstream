@@ -30,21 +30,25 @@
 
 #define CFGFILE_XML_NAME	"ezstream"
 
-static void	cfgfile_xml_unknown_element_(xmlDocPtr, xmlNodePtr);
+static void	cfgfile_xml_unknown_element_(const char *, xmlDocPtr,
+		    xmlNodePtr);
 static xmlChar *
 		cfgfile_xml_block_name_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_check_unnamed_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_server_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_servers_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_stream_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_streams_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_intake_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_intakes_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_metadata_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_decoder_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_decoders_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_encoder_(xmlDocPtr, xmlNodePtr);
-static int	cfgfile_xml_parse_encoders_(xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_check_unnamed_(const char *, xmlNodePtr);
+static int	cfgfile_xml_parse_server_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_servers_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_stream_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_streams_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_intake_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_intakes_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_metadata_(const char *, xmlDocPtr,
+		    xmlNodePtr);
+static int	cfgfile_xml_parse_decoder_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_decoders_(const char *, xmlDocPtr,
+		    xmlNodePtr);
+static int	cfgfile_xml_parse_encoder_(const char *, xmlDocPtr, xmlNodePtr);
+static int	cfgfile_xml_parse_encoders_(const char *, xmlDocPtr,
+		    xmlNodePtr);
 static void	cfgfile_xml_print_text_(FILE *, int, const char *,
 		    const char *);
 static void	cfgfile_xml_print_name_(FILE *, const char *, unsigned int);
@@ -59,7 +63,7 @@ static void	cfgfile_xml_print_encoder_(cfg_encoder_t, void *);
 #define STD_CHAR(s)	(const char *)(s)
 
 static void
-cfgfile_xml_unknown_element_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_unknown_element_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	const char	*parent = STD_CHAR(cur->parent->name);
 
@@ -68,7 +72,7 @@ cfgfile_xml_unknown_element_(xmlDocPtr doc, xmlNodePtr cur)
 	if (xmlDocGetRootElement(doc) == cur->parent)
 		parent = "document root";
 
-	log_warning("%s[%ld]: unknown element in %s: %s", doc->name,
+	log_warning("%s[%ld]: unknown element in %s: %s", file,
 	    xmlGetLineNo(cur), parent, STD_CHAR(cur->name));
 }
 
@@ -87,7 +91,7 @@ cfgfile_xml_block_name_(xmlDocPtr doc, xmlNodePtr block)
 }
 
 static int
-cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
+cfgfile_xml_check_unnamed_(const char *file, xmlNodePtr block)
 {
 	xmlNodePtr	section = block->parent->parent->xmlChildrenNode;
 	xmlNodePtr	other;
@@ -101,7 +105,7 @@ cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
 			    0 != xmlStrcasecmp(other->name, block->name))
 				continue;
 			log_error("%s[%ld]: %s (%s): ambiguous: name missing with multiple %s blocks",
-			    doc->name, xmlGetLineNo(block),
+			    file, xmlGetLineNo(block),
 			    STD_CHAR(block->name), CFG_DEFAULT,
 			    STD_CHAR(block->name));
 			return (-1);
@@ -114,11 +118,11 @@ cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
 #define XML_BLOCK_GET(b, l, find, get)	do {				\
 	xmlChar *name = cfgfile_xml_block_name_(doc, cur);		\
 									\
-	if (!name && 0 > cfgfile_xml_check_unnamed_(doc, cur))		\
+	if (!name && 0 > cfgfile_xml_check_unnamed_(file, cur))		\
 		return (-1);						\
 	if (name && (find)((l), STD_CHAR(name))) {			\
 		log_error("%s[%ld]: %s (%s): name: already exists",	\
-		    doc->name, xmlGetLineNo(cur), STD_CHAR(cur->name),	\
+		    file, xmlGetLineNo(cur), STD_CHAR(cur->name),	\
 		    STD_CHAR(name));					\
 		xmlFree(name);						\
 		return (-1);						\
@@ -138,7 +142,7 @@ cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
 		val = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1); \
 		if (0 > (f)((c), (l), STD_CHAR(val), &err_str)) {	\
 			log_error("%s[%ld]: server (%s): %s: %s",	\
-			    doc->name, xmlGetLineNo(cur),		\
+			    file, xmlGetLineNo(cur),			\
 			    cfg_server_get_name((c)), (e), err_str);	\
 			error = 1;					\
 		}							\
@@ -149,7 +153,7 @@ cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
 } while (0)
 
 static int
-cfgfile_xml_parse_server_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_server_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_server_list_t	 sl;
 	cfg_server_t		 s;
@@ -175,11 +179,11 @@ cfgfile_xml_parse_server_(xmlDocPtr doc, xmlNodePtr cur)
 		XML_SERVER_SET(s, sl, cfg_server_set_ca_file,            "ca_file");
 		XML_SERVER_SET(s, sl, cfg_server_set_client_cert,        "client_cert");
 		if (!known)
-			cfgfile_xml_unknown_element_(doc, cur);
+			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
 	if (0 > cfg_server_validate(s, &errstr)) {
-		log_error("%s[%ld]: server (%s): %s", doc->name, line_no,
+		log_error("%s[%ld]: server (%s): %s", file, line_no,
 		    cfg_server_get_name(s), errstr);
 		return (-1);
 	}
@@ -188,12 +192,12 @@ cfgfile_xml_parse_server_(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-cfgfile_xml_parse_servers_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_servers_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 != xmlStrcasecmp(cur->name, XML_CHAR("server")))
-			cfgfile_xml_unknown_element_(doc, cur);
-		else if (0 > cfgfile_xml_parse_server_(doc, cur))
+			cfgfile_xml_unknown_element_(file, doc, cur);
+		else if (0 > cfgfile_xml_parse_server_(file, doc, cur))
 			return (-1);
 	}
 
@@ -210,7 +214,7 @@ cfgfile_xml_parse_servers_(xmlDocPtr doc, xmlNodePtr cur)
 		val = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1); \
 		if (0 > (f)((c), (l), STD_CHAR(val), &err_str)) {	\
 			log_error("%s[%ld]: stream (%s): %s: %s",	\
-			    doc->name, xmlGetLineNo(cur),		\
+			    file, xmlGetLineNo(cur),			\
 			    cfg_stream_get_name((c)), (e), err_str);	\
 			error = 1;					\
 		}							\
@@ -221,7 +225,7 @@ cfgfile_xml_parse_servers_(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-cfgfile_xml_parse_stream_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_stream_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_stream_list_t	 sl;
 	cfg_stream_t		 s;
@@ -250,11 +254,11 @@ cfgfile_xml_parse_stream_(xmlDocPtr doc, xmlNodePtr cur)
 		XML_STREAM_SET(s, sl, cfg_stream_set_stream_samplerate,  "stream_samplerate");
 		XML_STREAM_SET(s, sl, cfg_stream_set_stream_channels,    "stream_channels");
 		if (!known)
-			cfgfile_xml_unknown_element_(doc, cur);
+			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
 	if (0 > cfg_stream_validate(s, &errstr)) {
-		log_error("%s[%ld]: stream (%s): %s", doc->name, line_no,
+		log_error("%s[%ld]: stream (%s): %s", file, line_no,
 		    cfg_stream_get_name(s), errstr);
 		return (-1);
 	}
@@ -263,12 +267,12 @@ cfgfile_xml_parse_stream_(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-cfgfile_xml_parse_streams_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_streams_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 != xmlStrcasecmp(cur->name, XML_CHAR("stream")))
-			cfgfile_xml_unknown_element_(doc, cur);
-		else if (0 > cfgfile_xml_parse_stream_(doc, cur))
+			cfgfile_xml_unknown_element_(file, doc, cur);
+		else if (0 > cfgfile_xml_parse_stream_(file, doc, cur))
 			return (-1);
 	}
 
@@ -285,7 +289,7 @@ cfgfile_xml_parse_streams_(xmlDocPtr doc, xmlNodePtr cur)
 		val = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1); \
 		if (0 > (f)((c), (l), STD_CHAR(val), &err_str)) {	\
 			log_error("%s[%ld]: intake (%s): %s: %s",	\
-			    doc->name, xmlGetLineNo(cur),		\
+			    file, xmlGetLineNo(cur),			\
 			    cfg_intake_get_name((c)), (e), err_str);	\
 			error = 1;					\
 		}							\
@@ -296,7 +300,7 @@ cfgfile_xml_parse_streams_(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-cfgfile_xml_parse_intake_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_intake_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_intake_list_t	 il;
 	cfg_intake_t		 i;
@@ -316,11 +320,11 @@ cfgfile_xml_parse_intake_(xmlDocPtr doc, xmlNodePtr cur)
 		XML_INPUT_SET(i, il, cfg_intake_set_stream_once, "stream_once");
 		XML_INPUT_SET(i, il, cfg_intake_set_rel_to_list, "rel_to_list");
 		if (!known)
-			cfgfile_xml_unknown_element_(doc, cur);
+			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
 	if (0 > cfg_intake_validate(i, &errstr)) {
-		log_error("%s[%ld]: intake (%s): %s", doc->name, line_no,
+		log_error("%s[%ld]: intake (%s): %s", file, line_no,
 		    cfg_intake_get_name(i), errstr);
 		return (-1);
 	}
@@ -329,12 +333,12 @@ cfgfile_xml_parse_intake_(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-cfgfile_xml_parse_intakes_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_intakes_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 != xmlStrcasecmp(cur->name, XML_CHAR("intake")))
-			cfgfile_xml_unknown_element_(doc, cur);
-		else if (0 > cfgfile_xml_parse_intake_(doc, cur))
+			cfgfile_xml_unknown_element_(file, doc, cur);
+		else if (0 > cfgfile_xml_parse_intake_(file, doc, cur))
 			return (-1);
 	}
 
@@ -349,7 +353,7 @@ cfgfile_xml_parse_intakes_(xmlDocPtr doc, xmlNodePtr cur)
 		known = 1;						\
 		val = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1); \
 		if (0 > (f)(STD_CHAR(val), &err_str)) {			\
-			log_error("%s[%ld]: %s: %s: %s", doc->name,	\
+			log_error("%s[%ld]: %s: %s: %s", file,		\
 			    xmlGetLineNo(cur), (s), (e), err_str);	\
 			error = 1;					\
 		}							\
@@ -358,7 +362,7 @@ cfgfile_xml_parse_intakes_(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-cfgfile_xml_parse_metadata_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_metadata_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	int	error = 0;
 	int	known;
@@ -373,7 +377,7 @@ cfgfile_xml_parse_metadata_(xmlDocPtr doc, xmlNodePtr cur)
 								       "normalize_strings");
 		XML_STRCONFIG("metadata", cfg_set_metadata_no_updates, "no_updates");
 		if (!known)
-			cfgfile_xml_unknown_element_(doc, cur);
+			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
 	if (error)
@@ -392,7 +396,7 @@ cfgfile_xml_parse_metadata_(xmlDocPtr doc, xmlNodePtr cur)
 		val = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1); \
 		if (0 > (f)((c), (l), STD_CHAR(val), &err_str)) {	\
 			log_error("%s[%ld]: decoder (%s): %s: %s",	\
-			    doc->name, xmlGetLineNo(cur),		\
+			    file, xmlGetLineNo(cur),			\
 			    cfg_decoder_get_name((c)), (e), err_str);	\
 			error = 1;					\
 		}							\
@@ -403,7 +407,7 @@ cfgfile_xml_parse_metadata_(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-cfgfile_xml_parse_decoder_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_decoder_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_decoder_list_t	 dl;
 	cfg_decoder_t		 d;
@@ -420,11 +424,11 @@ cfgfile_xml_parse_decoder_(xmlDocPtr doc, xmlNodePtr cur)
 		XML_DECODER_SET(d, dl, cfg_decoder_set_program, "program");
 		XML_DECODER_SET(d, dl, cfg_decoder_add_match,   "file_ext");
 		if (!known)
-			cfgfile_xml_unknown_element_(doc, cur);
+			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
 	if (0 > cfg_decoder_validate(d, &errstr)) {
-		log_error("%s[%ld]: decoder (%s): %s", doc->name, line_no,
+		log_error("%s[%ld]: decoder (%s): %s", file, line_no,
 		    cfg_decoder_get_name(d), errstr);
 		return (-1);
 	}
@@ -433,12 +437,12 @@ cfgfile_xml_parse_decoder_(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-cfgfile_xml_parse_decoders_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_decoders_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 != xmlStrcasecmp(cur->name, XML_CHAR("decoder")))
-			cfgfile_xml_unknown_element_(doc, cur);
-		else if (0 > cfgfile_xml_parse_decoder_(doc, cur))
+			cfgfile_xml_unknown_element_(file, doc, cur);
+		else if (0 > cfgfile_xml_parse_decoder_(file, doc, cur))
 			return (-1);
 	}
 
@@ -455,7 +459,7 @@ cfgfile_xml_parse_decoders_(xmlDocPtr doc, xmlNodePtr cur)
 		val = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1); \
 		if (0 > (f)((c), (l), STD_CHAR(val), &err_str)) {	\
 			log_error("%s[%ld]: encoder (%s): %s: %s",	\
-			    doc->name, xmlGetLineNo(cur),		\
+			    file, xmlGetLineNo(cur),			\
 			    cfg_encoder_get_name((c)), (e), err_str);	\
 			error = 1;					\
 		}							\
@@ -466,7 +470,7 @@ cfgfile_xml_parse_decoders_(xmlDocPtr doc, xmlNodePtr cur)
 } while (0)
 
 static int
-cfgfile_xml_parse_encoder_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_encoder_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	cfg_encoder_list_t	 el;
 	cfg_encoder_t		 e;
@@ -484,11 +488,11 @@ cfgfile_xml_parse_encoder_(xmlDocPtr doc, xmlNodePtr cur)
 		XML_ENCODER_SET(e, el, cfg_encoder_set_program,    "program");
 		XML_ENCODER_SET(e, el, cfg_encoder_add_match,      "file_ext");
 		if (!known)
-			cfgfile_xml_unknown_element_(doc, cur);
+			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
 	if (0 > cfg_encoder_validate(e, &errstr)) {
-		log_error("%s[%ld]: encoder (%s): %s", doc->name, line_no,
+		log_error("%s[%ld]: encoder (%s): %s", file, line_no,
 		    cfg_encoder_get_name(e), errstr);
 		return (-1);
 	}
@@ -497,12 +501,12 @@ cfgfile_xml_parse_encoder_(xmlDocPtr doc, xmlNodePtr cur)
 }
 
 static int
-cfgfile_xml_parse_encoders_(xmlDocPtr doc, xmlNodePtr cur)
+cfgfile_xml_parse_encoders_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 {
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 != xmlStrcasecmp(cur->name, XML_CHAR("encoder")))
-			cfgfile_xml_unknown_element_(doc, cur);
-		else if (0 > cfgfile_xml_parse_encoder_(doc, cur))
+			cfgfile_xml_unknown_element_(file, doc, cur);
+		else if (0 > cfgfile_xml_parse_encoder_(file, doc, cur))
 			return (-1);
 	}
 
@@ -577,68 +581,66 @@ cfgfile_xml_parse_encoders_(xmlDocPtr doc, xmlNodePtr cur)
  *         ...
  */
 int
-cfgfile_xml_parse(const char *config_file)
+cfgfile_xml_parse(const char *file)
 {
 	xmlDocPtr	doc = NULL;
 	xmlNodePtr	cur = NULL;
 	int		error = 0;
 	char		*path;
 
-	path = cfg_file_check(config_file);
+	path = cfg_file_check(file);
 	if (NULL == path)
 		goto error;
 
 	doc = xmlParseFile(path);
 	xfree(path);
 	if (!doc) {
-		log_error("%s: not well-formed XML", config_file);
+		log_error("%s: not well-formed XML", file);
 		goto error;
 	}
-	if (!doc->name)
-		doc->name = (char *)xmlStrdup(XML_CHAR(config_file));
 	cur = xmlDocGetRootElement(doc);
 	if (!cur) {
-		log_error("%s: empty document", config_file);
+		log_error("%s: empty document", file);
 		goto error;
 	}
 	if (0 != xmlStrcasecmp(cur->name, XML_CHAR(CFGFILE_XML_NAME))) {
-		log_error("%s: %s configuration not recognized", config_file,
+		log_error("%s: %s configuration not recognized", file,
 		    CFGFILE_XML_NAME);
 		goto error;
 	}
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("servers"))) {
-			if (0 > cfgfile_xml_parse_servers_(doc, cur))
+			if (0 > cfgfile_xml_parse_servers_(file, doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("streams"))) {
-			if (0 > cfgfile_xml_parse_streams_(doc, cur))
+			if (0 > cfgfile_xml_parse_streams_(file, doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("intakes"))) {
-			if (0 > cfgfile_xml_parse_intakes_(doc, cur))
+			if (0 > cfgfile_xml_parse_intakes_(file, doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("metadata"))) {
-			if (0 > cfgfile_xml_parse_metadata_(doc, cur))
+			if (0 > cfgfile_xml_parse_metadata_(file, doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("decoders"))) {
-			if (0 > cfgfile_xml_parse_decoders_(doc, cur))
+			if (0 > cfgfile_xml_parse_decoders_(file, doc, cur))
 				error = 1;
 			continue;
 		}
 		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("encoders"))) {
-			if (0 > cfgfile_xml_parse_encoders_(doc, cur))
+			if (0 > cfgfile_xml_parse_encoders_(file, doc, cur))
 				error = 1;
 			continue;
 		}
-		cfgfile_xml_unknown_element_(doc, cur);
+		cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 	if (error)
 		goto error;
