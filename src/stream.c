@@ -233,6 +233,10 @@ stream_cfg_tls_(struct stream *s, cfg_server_t cfg_server)
 static int
 stream_cfg_stream_(struct stream *s, cfg_stream_t cfg_stream)
 {
+	if (!cfg_stream_get_mountpoint(cfg_stream)) {
+		log_error("stream: %s: mountpoint missing", s->name);
+		return (-1);
+	}
 	if (SHOUTERR_SUCCESS !=
 	    shout_set_mount(s->shout, cfg_stream_get_mountpoint(cfg_stream))) {
 		log_error("stream: %s: mountpoint: %s",

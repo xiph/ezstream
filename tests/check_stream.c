@@ -177,6 +177,38 @@ START_TEST(test_stream)
 }
 END_TEST
 
+START_TEST(test_stream_mountpoint_missing)
+{
+	stream_t	s;
+	cfg_server_t	srv_cfg;
+	cfg_stream_t	str_cfg;
+
+	hooks_capture_log();
+	s = stream_create("test-stream");
+	srv_cfg = stream_get_cfg_server(s);
+	str_cfg = stream_get_cfg_stream(s);
+	ck_assert_int_eq(cfg_server_set_hostname(srv_cfg, cfg_get_servers(),
+	    "localhost", NULL), 0);
+	ck_assert_int_eq(cfg_server_set_password(srv_cfg, cfg_get_servers(),
+	    "test", NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_format(str_cfg, cfg_get_streams(),
+	    "ogg", NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(stream_get_cfg_intake(s),
+	    cfg_get_intakes(), "stream_test", NULL), 0);
+
+	ck_assert_int_eq(stream_configure(s), -1);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_str_eq(hooks_logged(),
+	    "stream: test-stream: mountpoint missing");
+
+	ck_assert_int_eq(cfg_stream_set_mountpoint(str_cfg, cfg_get_streams(),
+	    "/test.ogg", NULL), 0);
+	ck_assert_int_eq(stream_configure(s), 0);
+
+	stream_destroy(&s);
+}
+END_TEST
+
 START_TEST(test_stream_server_missing)
 {
 	stream_t		 s;
@@ -395,6 +427,7 @@ stream_suite(void)
 	tc_stream = tcase_create("Stream");
 	tcase_add_checked_fixture(tc_stream, setup_checked, teardown_checked);
 	tcase_add_test(tc_stream, test_stream);
+	tcase_add_test(tc_stream, test_stream_mountpoint_missing);
 	tcase_add_test(tc_stream, test_stream_server_missing);
 	tcase_add_test(tc_stream, test_stream_encoder_format);
 	suite_add_tcase(s, tc_stream);
