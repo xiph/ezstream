@@ -597,8 +597,8 @@ main(int argc, char *argv[])
 
 	ret = 1;
 	if (0 > cfg_init() ||
+	    0 > log_init(util_get_progname(argv[0])) ||
 	    0 > cmdline_parse(argc, argv, &ret) ||
-	    0 > log_init(cfg_get_program_name()) ||
 	    0 > playlist_init() ||
 	    0 > cfg_file_reload() ||
 	    0 > stream_init())
