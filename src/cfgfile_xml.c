@@ -42,6 +42,8 @@ static int	cfgfile_xml_parse_decoder_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_decoders_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_encoder_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_encoders_(xmlDocPtr, xmlNodePtr);
+static void	cfgfile_xml_print_text_(FILE *, int, const char *,
+		    const char *);
 static void	cfgfile_xml_print_server_(cfg_server_t, void *);
 static void	cfgfile_xml_print_stream_(cfg_stream_t, void *);
 static void	cfgfile_xml_print_intake_(cfg_intake_t, void *);
@@ -593,42 +595,67 @@ error:
 }
 
 static void
+cfgfile_xml_print_text_(FILE *fp, int indent, const char *name,
+    const char *text)
+{
+	fprintf(fp, "%*s<%s>", indent, "", name);
+	for (; *text; text++) {
+		switch (*text) {
+		case '&':
+			fputs("&amp;", fp);
+			break;
+		case '<':
+			fputs("&lt;", fp);
+			break;
+		case '>':
+			fputs("&gt;", fp);
+			break;
+		case '\r':
+			fputs("&#13;", fp);
+			break;
+		default:
+			fputc(*text, fp);
+			break;
+		}
+	}
+	fprintf(fp, "</%s>\n", name);
+}
+
+static void
 cfgfile_xml_print_server_(cfg_server_t s, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
 	fprintf(fp, "    <server>\n");
 	if (0 != strcasecmp(cfg_server_get_name(s), CFG_DEFAULT))
-		fprintf(fp, "      <name>%s</name>\n",
-		    cfg_server_get_name(s));
+		cfgfile_xml_print_text_(fp, 6, "name", cfg_server_get_name(s));
 	fprintf(fp, "      <protocol>%s</protocol>\n",
 	    cfg_server_get_protocol_str(s));
 	if (cfg_server_get_hostname(s))
-		fprintf(fp, "      <hostname>%s</hostname>\n",
+		cfgfile_xml_print_text_(fp, 6, "hostname",
 		    cfg_server_get_hostname(s));
 	if (cfg_server_get_port(s) != CFG_SERVER_DEFAULT_PORT)
 		fprintf(fp, "      <port>%u</port>\n",
 		    cfg_server_get_port(s));
 	if (0 != strcasecmp(cfg_server_get_user(s), CFG_SERVER_DEFAULT_USER))
-		fprintf(fp, "      <user>%s</user>\n",
-		    cfg_server_get_user(s));
+		cfgfile_xml_print_text_(fp, 6, "user", cfg_server_get_user(s));
 	if (cfg_server_get_password(s))
-		fprintf(fp, "      <password>%s</password>\n",
+		cfgfile_xml_print_text_(fp, 6, "password",
 		    cfg_server_get_password(s));
 	if (cfg_server_get_tls(s) != CFG_TLS_MAY)
 		fprintf(fp, "      <tls>%s</tls>\n",
 		    cfg_server_get_tls_str(s));
 	if (cfg_server_get_tls_cipher_suite(s))
-		fprintf(fp, "      <tls_cipher_suite>%s</tls_cipher_suite>\n",
+		cfgfile_xml_print_text_(fp, 6, "tls_cipher_suite",
 		    cfg_server_get_tls_cipher_suite(s));
 	if (cfg_server_get_ca_dir(s))
-		fprintf(fp, "      <ca_dir>%s</ca_dir>\n",
+		cfgfile_xml_print_text_(fp, 6, "ca_dir",
 		    cfg_server_get_ca_dir(s));
 	if (cfg_server_get_ca_file(s))
-		fprintf(fp, "      <ca_file>%s</ca_file>\n",
+		cfgfile_xml_print_text_(fp, 6, "ca_file",
 		    cfg_server_get_ca_file(s));
 	if (cfg_server_get_client_cert(s))
-		fprintf(fp, "      <client_cert>%s</client_cert>\n",
+		cfgfile_xml_print_text_(fp, 6, "client_cert",
 		    cfg_server_get_client_cert(s));
 	if (cfg_server_get_reconnect_attempts(s))
 		fprintf(fp, "      <reconnect_attempts>%u</reconnect_attempts>\n",
@@ -643,47 +670,46 @@ cfgfile_xml_print_stream_(cfg_stream_t s, void *arg)
 
 	fprintf(fp, "    <stream>\n");
 	if (0 != strcasecmp(cfg_stream_get_name(s), CFG_DEFAULT))
-		fprintf(fp, "      <name>%s</name>\n",
-		    cfg_stream_get_name(s));
+		cfgfile_xml_print_text_(fp, 6, "name", cfg_stream_get_name(s));
 	if (cfg_stream_get_mountpoint(s))
-		fprintf(fp, "      <mountpoint>%s</mountpoint>\n",
+		cfgfile_xml_print_text_(fp, 6, "mountpoint",
 		    cfg_stream_get_mountpoint(s));
 	if (cfg_stream_get_intake(s))
-		fprintf(fp, "      <intake>%s</intake>\n",
+		cfgfile_xml_print_text_(fp, 6, "intake",
 		    cfg_stream_get_intake(s));
 	if (cfg_stream_get_server(s))
-		fprintf(fp, "      <server>%s</server>\n",
+		cfgfile_xml_print_text_(fp, 6, "server",
 		    cfg_stream_get_server(s));
 	if (cfg_stream_get_public(s))
 		fprintf(fp, "      <public>yes</public>\n");
 	fprintf(fp, "      <format>%s</format>\n",
 	    cfg_stream_get_format_str(s));
 	if (cfg_stream_get_encoder(s))
-		fprintf(fp, "      <encoder>%s</encoder>\n",
+		cfgfile_xml_print_text_(fp, 6, "encoder",
 		    cfg_stream_get_encoder(s));
 	if (cfg_stream_get_stream_name(s))
-		fprintf(fp, "      <stream_name>%s</stream_name>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_name",
 		    cfg_stream_get_stream_name(s));
 	if (cfg_stream_get_stream_url(s))
-		fprintf(fp, "      <stream_url>%s</stream_url>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_url",
 		    cfg_stream_get_stream_url(s));
 	if (cfg_stream_get_stream_genre(s))
-		fprintf(fp, "      <stream_genre>%s</stream_genre>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_genre",
 		    cfg_stream_get_stream_genre(s));
 	if (cfg_stream_get_stream_description(s))
-		fprintf(fp, "      <stream_description>%s</stream_description>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_description",
 		    cfg_stream_get_stream_description(s));
 	if (cfg_stream_get_stream_quality(s))
-		fprintf(fp, "      <stream_quality>%s</stream_quality>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_quality",
 		    cfg_stream_get_stream_quality(s));
 	if (cfg_stream_get_stream_bitrate(s))
-		fprintf(fp, "      <stream_bitrate>%s</stream_bitrate>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_bitrate",
 		    cfg_stream_get_stream_bitrate(s));
 	if (cfg_stream_get_stream_samplerate(s))
-		fprintf(fp, "      <stream_samplerate>%s</stream_samplerate>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_samplerate",
 		    cfg_stream_get_stream_samplerate(s));
 	if (cfg_stream_get_stream_channels(s))
-		fprintf(fp, "      <stream_channels>%s</stream_channels>\n",
+		cfgfile_xml_print_text_(fp, 6, "stream_channels",
 		    cfg_stream_get_stream_channels(s));
 	fprintf(fp, "    </stream>\n");
 }
@@ -695,13 +721,12 @@ cfgfile_xml_print_intake_(cfg_intake_t i, void *arg)
 
 	fprintf(fp, "    <intake>\n");
 	if (0 != strcasecmp(cfg_intake_get_name(i), CFG_DEFAULT))
-		fprintf(fp, "      <name>%s</name>\n",
-		    cfg_intake_get_name(i));
+		cfgfile_xml_print_text_(fp, 6, "name", cfg_intake_get_name(i));
 	if (cfg_intake_get_type(i))
 		fprintf(fp, "      <type>%s</type>\n",
 		    cfg_intake_get_type_str(i));
 	if (cfg_intake_get_filename(i))
-		fprintf(fp, "      <filename>%s</filename>\n",
+		cfgfile_xml_print_text_(fp, 6, "filename",
 		    cfg_intake_get_filename(i));
 	if (cfg_intake_get_shuffle(i))
 		fprintf(fp, "      <shuffle>yes</shuffle>\n");
@@ -717,7 +742,7 @@ cfgfile_xml_print_file_ext_(const char *ext, void *arg)
 {
 	FILE	*fp = (FILE *)arg;
 
-	fprintf(fp, "      <file_ext>%s</file_ext>\n", ext);
+	cfgfile_xml_print_text_(fp, 6, "file_ext", ext);
 }
 
 static void
@@ -727,10 +752,9 @@ cfgfile_xml_print_decoder_(cfg_decoder_t d, void *arg)
 
 	fprintf(fp, "    <decoder>\n");
 	if (0 != strcasecmp(cfg_decoder_get_name(d), CFG_DEFAULT))
-		fprintf(fp, "      <name>%s</name>\n",
-		    cfg_decoder_get_name(d));
+		cfgfile_xml_print_text_(fp, 6, "name", cfg_decoder_get_name(d));
 	if (cfg_decoder_get_program(d))
-		fprintf(fp, "      <program>%s</program>\n",
+		cfgfile_xml_print_text_(fp, 6, "program",
 		    cfg_decoder_get_program(d));
 	cfg_decoder_ext_foreach(d, cfgfile_xml_print_file_ext_, fp);
 	fprintf(fp, "    </decoder>\n");
@@ -743,12 +767,11 @@ cfgfile_xml_print_encoder_(cfg_encoder_t e, void *arg)
 
 	fprintf(fp, "    <encoder>\n");
 	if (0 != strcasecmp(cfg_encoder_get_name(e), CFG_DEFAULT))
-		fprintf(fp, "      <name>%s</name>\n",
-		    cfg_encoder_get_name(e));
+		cfgfile_xml_print_text_(fp, 6, "name", cfg_encoder_get_name(e));
 	fprintf(fp, "      <format>%s</format>\n",
 	    cfg_stream_fmt2str(cfg_encoder_get_format(e)));
 	if (cfg_encoder_get_program(e))
-		fprintf(fp, "      <program>%s</program>\n",
+		cfgfile_xml_print_text_(fp, 6, "program",
 		    cfg_encoder_get_program(e));
 	cfg_encoder_ext_foreach(e, cfgfile_xml_print_file_ext_, fp);
 	fprintf(fp, "    </encoder>\n");
@@ -795,10 +818,10 @@ cfgfile_xml_print(FILE *fp)
 		fprintf(fp, "\n");
 		fprintf(fp, "  <metadata>\n");
 		if (cfg_get_metadata_program())
-			fprintf(fp, "    <program>%s</program>\n",
+			cfgfile_xml_print_text_(fp, 4, "program",
 			    cfg_get_metadata_program());
 		if (cfg_get_metadata_format_str())
-			fprintf(fp, "    <format_str>%s</format_str>\n",
+			cfgfile_xml_print_text_(fp, 4, "format_str",
 			    cfg_get_metadata_format_str());
 		if (0 <= cfg_get_metadata_refresh_interval())
 			fprintf(fp, "    <refresh_interval>%d</refresh_interval>\n",
