@@ -581,8 +581,6 @@ main(int argc, char *argv[])
 {
 	int		 ret, cont, stdinMode;
 	const char	*errstr;
-	extern char	*optarg;
-	extern int	 optind;
 	struct sigaction act;
 	unsigned int	 i;
 	cfg_server_t	 cfg_server;
