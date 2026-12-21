@@ -893,6 +893,49 @@ scenarios:
         entries: ["MP3/-/mp3dec"]
         expect: "no decoder for the entry, and a warning"
 
+  - id: cfgmigrate-encoder
+    title: ezstream-cfgmigrate picks the encoder ezstream 0.x used
+    refs: ["found 2026-12-21"]
+    status: expected
+    run: "ezstream-cfgmigrate -0 on a 0.x file with the given stream <format>
+      and <encdec> entries, written as format/match/decode/encode (-: no such
+      element), and reencoding enabled; then {ezstream} with the result"
+    notes: "ezstream 0.x used the first entry whose <format> is the stream's;
+      without an encoder there, it passed the decoder's output through, which
+      isn't migrated"
+    variants:
+      - id: vorbis-before-theora
+        format: THEORA
+        entries: ["VORBIS/.ogg/d1/e1", "THEORA/.avi/d2/e2"]
+        expect: "the stream uses e2; both encoders are kept"
+      - id: same-format
+        format: VORBIS
+        entries: ["VORBIS/.ogg/d1/e1", "VORBIS/.oga/d2/e2", "VORBIS/.x/d3/e3"]
+        expect: "the stream uses e1; all three encoders are kept"
+      - id: same-encoder
+        format: THEORA
+        entries: ["VORBIS/.ogg/d1/e1", "THEORA/.avi/d2/e1"]
+        expect: "the stream uses the only encoder, e1"
+      - id: pass-through
+        format: THEORA
+        entries: ["VORBIS/.ogg/d1/e1", "THEORA/.avi/d2/-", "THEORA/.x/d3/e3"]
+        expect: "the stream has no encoder; a warning says so"
+      - id: unusable-formats
+        format: VORBIS
+        entries: ["VORBIS/.ogg/d1/e1", "-/.x/d2/e2", "<empty>/.y/d3/e3",
+          "FLAC/.z/d4/e4"]
+        expect: "the stream uses e1, the only encoder; warnings for the others"
+      - id: reencoding-disabled
+        format: VORBIS
+        entries: ["VORBIS/.ogg/d1/e1"]
+        run: "with <enable>0</enable>"
+        expect: "the stream has no encoder; e1 is kept; no warning"
+      - id: stream-format-missing
+        format: "-"
+        entries: ["VORBIS/.ogg/d1/e1"]
+        expect: {exit: 1, stdout: "", log_contains: ["configuration invalid:
+          format missing or unsupported"]}
+
   - id: ezstream-file-sh
     title: ezstream-file.sh passes file names and paths through intact
     refs: [3194335]

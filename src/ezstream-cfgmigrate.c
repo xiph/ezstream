@@ -47,6 +47,10 @@ static void	usage_(void);
 static void	usage_help_(void);
 static int	cmdline_parse_(int, char *[], int *);
 static int	url_parse_(const char *, char **, char **, char **);
+static const char *
+		format_name_(const char *);
+static cfg_encoder_t
+		get_encoder_(cfg_encoder_list_t, const char *, const char *);
 static cfg_decoder_t
 		get_decoder_(cfg_decoder_list_t, const char *, const char *);
 static int	parse_ezconfig0_(EZCONFIG *);
@@ -164,6 +168,41 @@ url_parse_(const char *url, char **hostname, char **port,
 	}								\
 } while (0)
 
+static const char *
+format_name_(const char *format)
+{
+	if (0 == strcasecmp(format, "vorbis") ||
+	    0 == strcasecmp(format, "theora"))
+		return ("Ogg");
+
+	return (format);
+}
+
+static cfg_encoder_t
+get_encoder_(cfg_encoder_list_t enc_list, const char *format,
+    const char *program)
+{
+	cfg_encoder_t	 enc;
+	const char	*base = CFG_DEFAULT;
+	char		*name;
+	size_t		 size;
+	unsigned int	 n;
+
+	if (format && format[0])
+		base = format_name_(format);
+
+	size = strlen(base) + sizeof("-4294967295");
+	name = xmalloc(size);
+	(void)strlcpy(name, base, size);
+	for (n = 2; NULL != (enc = cfg_encoder_list_find(enc_list, name)) &&
+	    0 != strcmp(cfg_encoder_get_program(enc), program); n++)
+		(void)snprintf(name, size, "%s-%u", base, n);
+	enc = cfg_encoder_list_get(enc_list, name);
+	xfree(name);
+
+	return (enc);
+}
+
 static cfg_decoder_t
 get_decoder_(cfg_decoder_list_t dec_list, const char *format,
     const char *program)
@@ -204,6 +243,8 @@ parse_ezconfig0_(EZCONFIG *ez)
 	cfg_server_t		 srv = cfg_server_list_get(srv_list, CFG_DEFAULT);
 	cfg_stream_list_t	 str_list = cfg_get_streams();
 	cfg_stream_t		 str = cfg_stream_list_get(str_list, CFG_DEFAULT);
+	cfg_encoder_t		 str_enc = NULL;
+	int			 str_enc_known = 0;
 	cfg_intake_list_t	 in_list = cfg_get_intakes();
 	cfg_intake_t		 in = cfg_intake_list_get(in_list, CFG_DEFAULT);
 	cfg_encoder_list_t	 enc_list = cfg_get_encoders();
@@ -314,56 +355,34 @@ parse_ezconfig0_(EZCONFIG *ez)
 		    "<svrinfoquality>", ez->serverQuality);
 	ENTITY_SET(str, str_list, cfg_stream_set_public,
 	    "<svrinfopublic>", ez->serverPublic ? "yes" : "no");
-	if (ez->reencode) {
-		if (0 == strcasecmp(ez->format, "vorbis") ||
-		    0 == strcasecmp(ez->format, "theora"))
-			ENTITY_SET(str, str_list, cfg_stream_set_encoder,
-			    "<reencode>", "Ogg");
-		else
-			ENTITY_SET(str, str_list, cfg_stream_set_encoder,
-			    "<reencode>", ez->format);
-	}
 
 	for (i = 0; i < MAX_FORMAT_ENCDEC; i++) {
 		FORMAT_ENCDEC	*ed = ez->encoderDecoders[i];
+		cfg_encoder_t	 enc = NULL;
 
 		if (!ed)
 			continue;
 
 		if (ed->encoder) {
-			cfg_encoder_t	 enc = cfg_encoder_list_get(enc_list,
-			    CFG_DEFAULT);
-
+			enc = get_encoder_(enc_list, ed->format, ed->encoder);
 			ENTITY_SET(enc, enc_list, cfg_encoder_set_program,
 			    "<encode>", ed->encoder);
-			if (ed->format) {
-				if (0 == strcasecmp(ed->format, "vorbis") ||
-				    0 == strcasecmp(ed->format, "theora")) {
-					ENTITY_SET(enc, enc_list,
-					    cfg_encoder_set_name,
-					    "<format> (encoder)",
-					    "Ogg");
-					ENTITY_SET(enc, enc_list,
-					    cfg_encoder_set_format_str,
-					    "<format> (encoder)",
-					    "Ogg");
-				} else {
-					ENTITY_SET(enc, enc_list,
-					    cfg_encoder_set_name,
-					    "<format> (encoder)",
-					    ed->format);
-					ENTITY_SET(enc, enc_list,
-					    cfg_encoder_set_format_str,
-					    "<format> (encoder)",
-					    ed->format);
-				}
-			}
+			if (ed->format)
+				ENTITY_SET(enc, enc_list,
+				    cfg_encoder_set_format_str,
+				    "<format> (encoder)",
+				    format_name_(ed->format));
 			if (0 > cfg_encoder_validate(enc, &err_str)) {
 				log_warning("%s: %s: %s", v0_cfgfile,
 				    "<encdec> (encoder)", err_str);
 				cfg_encoder_list_remove(enc_list, &enc);
 				warnings++;
 			}
+		}
+		if (!str_enc_known && ez->format && ed->format &&
+		    0 == strcmp(ez->format, ed->format)) {
+			str_enc = enc;
+			str_enc_known = 1;
 		}
 		if (ed->decoder) {
 			cfg_decoder_t	dec;
@@ -398,12 +417,13 @@ parse_ezconfig0_(EZCONFIG *ez)
 	if (warnings)
 		log_warning("%s: %u warnings", v0_cfgfile, warnings);
 
-	if (cfg_stream_get_encoder(str) &&
-	    NULL == cfg_encoder_list_find(enc_list,
-		cfg_stream_get_encoder(str))) {
-		log_warning("%s: %s encoder not found; disabling reencoding",
-		    v0_cfgfile, cfg_stream_get_encoder(str));
-		cfg_stream_set_encoder(str, NULL, NULL, NULL);
+	if (ez->reencode && ez->format) {
+		if (str_enc)
+			ENTITY_SET(str, str_list, cfg_stream_set_encoder,
+			    "<reencode>", cfg_encoder_get_name(str_enc));
+		else
+			log_warning("%s: %s encoder not found; disabling reencoding",
+			    v0_cfgfile, ez->format);
 	}
 
 	if (0 > cfg_server_validate(srv, &err_str) ||
