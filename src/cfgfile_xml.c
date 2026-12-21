@@ -31,6 +31,8 @@
 #define CFGFILE_XML_NAME	"ezstream"
 
 static void	cfgfile_xml_unknown_element_(xmlDocPtr, xmlNodePtr);
+static xmlChar *
+		cfgfile_xml_block_name_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_server_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_servers_(xmlDocPtr, xmlNodePtr);
 static int	cfgfile_xml_parse_stream_(xmlDocPtr, xmlNodePtr);
@@ -68,6 +70,30 @@ cfgfile_xml_unknown_element_(xmlDocPtr doc, xmlNodePtr cur)
 	    xmlGetLineNo(cur), parent, STD_CHAR(cur->name));
 }
 
+static xmlChar *
+cfgfile_xml_block_name_(xmlDocPtr doc, xmlNodePtr block)
+{
+	xmlNodePtr	cur;
+
+	for (cur = block->xmlChildrenNode; cur; cur = cur->next) {
+		if (0 == xmlStrcasecmp(cur->name, XML_CHAR("name")))
+			return (xmlNodeListGetString(doc,
+			    cur->xmlChildrenNode, 1));
+	}
+
+	return (NULL);
+}
+
+#define XML_BLOCK_GET(b, l, find, get)	do {				\
+	xmlChar *name = cfgfile_xml_block_name_(doc, cur);		\
+									\
+	if (name && name[0] && !(find)((l), STD_CHAR(name)))		\
+		(b) = (get)((l), STD_CHAR(name));			\
+	else								\
+		(b) = (get)((l), CFG_DEFAULT);				\
+	xmlFree(name);							\
+} while (0)
+
 #define XML_SERVER_SET(c, l, f, e)	do {				\
 	if (0 == xmlStrcasecmp(cur->name, XML_CHAR((e)))) {		\
 		xmlChar 	*val;					\
@@ -98,7 +124,7 @@ cfgfile_xml_parse_server_(xmlDocPtr doc, xmlNodePtr cur)
 	int			 known;
 
 	sl = cfg_get_servers();
-	s = cfg_server_list_get(sl, CFG_DEFAULT);
+	XML_BLOCK_GET(s, sl, cfg_server_list_find, cfg_server_list_get);
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		known = 0;
@@ -170,7 +196,7 @@ cfgfile_xml_parse_stream_(xmlDocPtr doc, xmlNodePtr cur)
 	int			 known;
 
 	sl = cfg_get_streams();
-	s = cfg_stream_list_get(sl, CFG_DEFAULT);
+	XML_BLOCK_GET(s, sl, cfg_stream_list_find, cfg_stream_list_get);
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		known = 0;
@@ -245,7 +271,7 @@ cfgfile_xml_parse_intake_(xmlDocPtr doc, xmlNodePtr cur)
 	int			 known;
 
 	il = cfg_get_intakes();
-	i = cfg_intake_list_get(il, CFG_DEFAULT);
+	XML_BLOCK_GET(i, il, cfg_intake_list_find, cfg_intake_list_get);
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		known = 0;
@@ -352,7 +378,7 @@ cfgfile_xml_parse_decoder_(xmlDocPtr doc, xmlNodePtr cur)
 	int			 known;
 
 	dl = cfg_get_decoders();
-	d = cfg_decoder_list_get(dl, CFG_DEFAULT);
+	XML_BLOCK_GET(d, dl, cfg_decoder_list_find, cfg_decoder_list_get);
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		known = 0;
@@ -415,7 +441,7 @@ cfgfile_xml_parse_encoder_(xmlDocPtr doc, xmlNodePtr cur)
 	int			 known;
 
 	el = cfg_get_encoders();
-	e = cfg_encoder_list_get(el, CFG_DEFAULT);
+	XML_BLOCK_GET(e, el, cfg_encoder_list_find, cfg_encoder_list_get);
 
 	for (cur = cur->xmlChildrenNode; cur; cur = cur->next) {
 		known = 0;

@@ -57,23 +57,30 @@ static const struct {
 	const char	*section;
 	const char	*block;
 	const char	*incomplete;
+	const char	*complete;
 	const char	*elements[16];
 } blocks[] = {
-	{ "servers", "server", "hostname missing", { "name", "protocol",
-	    "hostname", "port", "user", "password", "reconnect_attempts",
-	    "tls", "tls_cipher_suite", "ca_dir", "ca_file", "client_cert",
-	    NULL } },
-	{ "streams", "stream", "format missing or unsupported", { "name",
-	    "mountpoint", "intake", "server", "public", "format", "encoder",
-	    "stream_name", "stream_url", "stream_genre", "stream_description",
-	    "stream_quality", "stream_bitrate", "stream_samplerate",
-	    "stream_channels", NULL } },
-	{ "intakes", "intake", "intake filename missing", { "name", "type",
-	    "filename", "shuffle", "stream_once", "rel_to_list", NULL } },
-	{ "decoders", "decoder", "program not set", { "name", "program",
-	    "file_ext", NULL } },
-	{ "encoders", "encoder", "format not set", { "name", "format",
-	    "program", "file_ext", NULL } }
+	{ "servers", "server", "hostname missing",
+	    "<hostname>h</hostname><password>p</password>",
+	    { "name", "protocol", "hostname", "port", "user", "password",
+	    "reconnect_attempts", "tls", "tls_cipher_suite", "ca_dir",
+	    "ca_file", "client_cert", NULL } },
+	{ "streams", "stream", "format missing or unsupported",
+	    "<format>Ogg</format>",
+	    { "name", "mountpoint", "intake", "server", "public", "format",
+	    "encoder", "stream_name", "stream_url", "stream_genre",
+	    "stream_description", "stream_quality", "stream_bitrate",
+	    "stream_samplerate", "stream_channels", NULL } },
+	{ "intakes", "intake", "intake filename missing",
+	    "<filename>f</filename>",
+	    { "name", "type", "filename", "shuffle", "stream_once",
+	    "rel_to_list", NULL } },
+	{ "decoders", "decoder", "program not set",
+	    "<program>@T@</program><file_ext>.x</file_ext>",
+	    { "name", "program", "file_ext", NULL } },
+	{ "encoders", "encoder", "format not set",
+	    "<format>Ogg</format><program>p</program>",
+	    { "name", "format", "program", "file_ext", NULL } }
 };
 static const size_t	num_blocks = sizeof(blocks) / sizeof(blocks[0]);
 
@@ -457,6 +464,130 @@ START_TEST(test_defaults)
 }
 END_TEST
 
+START_TEST(test_unnamed_first)
+{
+	ck_assert_int_eq(reload_text_("<ezstream>\n"
+	    "<servers>\n"
+	    "<server><hostname>a.example.com</hostname><port>8001</port>"
+	    "<password>a</password></server>\n"
+	    "<server><hostname>b.example.com</hostname>"
+	    "<password>b</password><name>b</name></server>\n"
+	    "</servers>\n"
+	    "<streams>\n"
+	    "<stream><mountpoint>/a</mountpoint><format>Ogg</format>"
+	    "</stream>\n"
+	    "<stream><format>MP3</format><name>b</name></stream>\n"
+	    "</streams>\n"
+	    "<intakes>\n"
+	    "<intake><filename>a</filename><shuffle>yes</shuffle></intake>\n"
+	    "<intake><filename>b</filename><name>b</name></intake>\n"
+	    "</intakes>\n"
+	    "<decoders>\n"
+	    "<decoder><program>a @T@</program><file_ext>.a</file_ext>"
+	    "</decoder>\n"
+	    "<decoder><program>b @T@</program><file_ext>.b</file_ext>"
+	    "<name>b</name></decoder>\n"
+	    "</decoders>\n"
+	    "<encoders>\n"
+	    "<encoder><format>Ogg</format><program>a @T@</program>"
+	    "<file_ext>.a</file_ext></encoder>\n"
+	    "<encoder><format>MP3</format><program>b</program>"
+	    "<name>b</name></encoder>\n"
+	    "</encoders>\n"
+	    "</ezstream>\n"), 0);
+	expect_printed_("<ezstream>\n"
+	    "\n"
+	    "  <servers>\n"
+	    "    <server>\n"
+	    "      <protocol>http</protocol>\n"
+	    "      <hostname>a.example.com</hostname>\n"
+	    "      <port>8001</port>\n"
+	    "      <password>a</password>\n"
+	    "    </server>\n"
+	    "    <server>\n"
+	    "      <name>b</name>\n"
+	    "      <protocol>http</protocol>\n"
+	    "      <hostname>b.example.com</hostname>\n"
+	    "      <password>b</password>\n"
+	    "    </server>\n"
+	    "  </servers>\n"
+	    "\n"
+	    "  <streams>\n"
+	    "    <stream>\n"
+	    "      <mountpoint>/a</mountpoint>\n"
+	    "      <format>Ogg</format>\n"
+	    "    </stream>\n"
+	    "    <stream>\n"
+	    "      <name>b</name>\n"
+	    "      <format>MP3</format>\n"
+	    "    </stream>\n"
+	    "  </streams>\n"
+	    "\n"
+	    "  <intakes>\n"
+	    "    <intake>\n"
+	    "      <filename>a</filename>\n"
+	    "      <shuffle>yes</shuffle>\n"
+	    "    </intake>\n"
+	    "    <intake>\n"
+	    "      <name>b</name>\n"
+	    "      <filename>b</filename>\n"
+	    "    </intake>\n"
+	    "  </intakes>\n"
+	    "\n"
+	    "  <decoders>\n"
+	    "    <decoder>\n"
+	    "      <program>a @T@</program>\n"
+	    "      <file_ext>.a</file_ext>\n"
+	    "    </decoder>\n"
+	    "    <decoder>\n"
+	    "      <name>b</name>\n"
+	    "      <program>b @T@</program>\n"
+	    "      <file_ext>.b</file_ext>\n"
+	    "    </decoder>\n"
+	    "  </decoders>\n"
+	    "\n"
+	    "  <encoders>\n"
+	    "    <encoder>\n"
+	    "      <format>Ogg</format>\n"
+	    "      <program>a @T@</program>\n"
+	    "      <file_ext>.a</file_ext>\n"
+	    "    </encoder>\n"
+	    "    <encoder>\n"
+	    "      <name>b</name>\n"
+	    "      <format>MP3</format>\n"
+	    "      <program>b</program>\n"
+	    "    </encoder>\n"
+	    "  </encoders>\n"
+	    "</ezstream>\n");
+}
+END_TEST
+
+START_TEST(test_duplicate_names)
+{
+	char		 text[BUFSIZ], expected[BUFSIZ];
+	size_t		 i;
+
+	hooks_capture_log();
+	for (i = 0; i < num_blocks; i++) {
+		(void)snprintf(text, sizeof(text), "<ezstream>\n"
+		    "<%s>\n"
+		    "<%s><name>a</name>%s</%s>\n"
+		    "<%s><name>A</name>%s</%s>\n"
+		    "</%s>\n"
+		    "</ezstream>\n", blocks[i].section,
+		    blocks[i].block, blocks[i].complete, blocks[i].block,
+		    blocks[i].block, blocks[i].complete, blocks[i].block,
+		    blocks[i].section);
+		ck_assert_int_eq(reload_text_(text), -1);
+		(void)snprintf(expected, sizeof(expected),
+		    TEST_XML "[4]: %s (default): name: already exists",
+		    blocks[i].block);
+		ck_assert_str_eq(hooks_logged(), expected);
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	}
+}
+END_TEST
+
 START_TEST(test_empty_elements)
 {
 	char		 text[BUFSIZ], expected[BUFSIZ];
@@ -662,6 +793,8 @@ cfgfile_xml_suite(void)
 	tcase_add_test(tc_xmlcfg, test_unknown_elements);
 	tcase_add_test(tc_xmlcfg, test_full);
 	tcase_add_test(tc_xmlcfg, test_defaults);
+	tcase_add_test(tc_xmlcfg, test_unnamed_first);
+	tcase_add_test(tc_xmlcfg, test_duplicate_names);
 	tcase_add_test(tc_xmlcfg, test_empty_elements);
 	tcase_add_test(tc_xmlcfg, test_incomplete_blocks);
 	tcase_add_test(tc_xmlcfg, test_parse);
