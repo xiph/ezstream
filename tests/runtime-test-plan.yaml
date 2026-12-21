@@ -1143,6 +1143,19 @@ scenarios:
         run: {command: "{ezstream} -q -c {dir}/ezstream.xml (no -v)", signals: [{at_s: 2, signal: TERM}]}
         expect: {exit: 0, stdout: ""}
 
+  - id: option-shuffle-file
+    title: -s prints a shuffled file, or says why it can't
+    refs: ["found 2026-12-21"]
+    status: expected
+    variants:
+      - id: readable-file
+        files: {list.m3u: "one\ntwo\nthree\n"}
+        run: "{ezstream} -s {dir}/list.m3u"
+        expect: {exit: 0, stdout: "each entry once, in any order", stderr: ""}
+      - id: missing-file
+        run: "{ezstream} -s {dir}/none.m3u"
+        expect: {exit: 1, stdout: "", log_contains: ["{dir}/none.m3u: No such file or directory"]}
+
   - id: option-rtstatus
     title: -r prints the stream status on stdout
     refs: ["coverage, 2026-12-11"]
