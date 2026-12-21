@@ -49,10 +49,6 @@ static int	cmdline_parse_(int, char *[], int *);
 static int	url_parse_(const char *, char **, char **, char **);
 static const char *
 		format_name_(const char *);
-static cfg_encoder_t
-		get_encoder_(cfg_encoder_list_t, const char *, const char *);
-static cfg_decoder_t
-		get_decoder_(cfg_decoder_list_t, const char *, const char *);
 static int	parse_ezconfig0_(EZCONFIG *);
 
 static void
@@ -168,6 +164,24 @@ url_parse_(const char *url, char **hostname, char **port,
 	}								\
 } while (0)
 
+#define ENTITY_GET(e, el, find, get, get_program, format, program) do {	\
+	const char	*base = CFG_DEFAULT;				\
+	char		*name;						\
+	size_t		 size;						\
+	unsigned int	 n;						\
+									\
+	if ((format) && (format)[0])					\
+		base = format_name_((format));				\
+	size = strlen(base) + sizeof("-4294967295");			\
+	name = xmalloc(size);						\
+	(void)strlcpy(name, base, size);				\
+	for (n = 2; NULL != ((e) = (find)((el), name)) &&		\
+	    0 != strcmp((get_program)((e)), (program)); n++)		\
+		(void)snprintf(name, size, "%s-%u", base, n);		\
+	(e) = (get)((el), name);					\
+	xfree(name);							\
+} while (0)
+
 static const char *
 format_name_(const char *format)
 {
@@ -176,61 +190,6 @@ format_name_(const char *format)
 		return ("Ogg");
 
 	return (format);
-}
-
-static cfg_encoder_t
-get_encoder_(cfg_encoder_list_t enc_list, const char *format,
-    const char *program)
-{
-	cfg_encoder_t	 enc;
-	const char	*base = CFG_DEFAULT;
-	char		*name;
-	size_t		 size;
-	unsigned int	 n;
-
-	if (format && format[0])
-		base = format_name_(format);
-
-	size = strlen(base) + sizeof("-4294967295");
-	name = xmalloc(size);
-	(void)strlcpy(name, base, size);
-	for (n = 2; NULL != (enc = cfg_encoder_list_find(enc_list, name)) &&
-	    0 != strcmp(cfg_encoder_get_program(enc), program); n++)
-		(void)snprintf(name, size, "%s-%u", base, n);
-	enc = cfg_encoder_list_get(enc_list, name);
-	xfree(name);
-
-	return (enc);
-}
-
-static cfg_decoder_t
-get_decoder_(cfg_decoder_list_t dec_list, const char *format,
-    const char *program)
-{
-	cfg_decoder_t	 dec;
-	const char	*base;
-	char		*name;
-	size_t		 size;
-	unsigned int	 n;
-
-	if (!format || !format[0])
-		base = CFG_DEFAULT;
-	else if (0 == strcasecmp(format, "vorbis") ||
-	    0 == strcasecmp(format, "theora"))
-		base = "Ogg";
-	else
-		base = format;
-
-	size = strlen(base) + sizeof("-4294967295");
-	name = xmalloc(size);
-	(void)strlcpy(name, base, size);
-	for (n = 2; NULL != (dec = cfg_decoder_list_find(dec_list, name)) &&
-	    0 != strcmp(cfg_decoder_get_program(dec), program); n++)
-		(void)snprintf(name, size, "%s-%u", base, n);
-	dec = cfg_decoder_list_get(dec_list, name);
-	xfree(name);
-
-	return (dec);
 }
 
 static int
@@ -274,15 +233,9 @@ parse_ezconfig0_(EZCONFIG *ez)
 	if (ez->password)
 		ENTITY_SET(srv, srv_list, cfg_server_set_password,
 		    "<sourcepassword>", ez->password);
-	if (ez->format) {
-		if (0 == strcasecmp(ez->format, "vorbis") ||
-		    0 == strcasecmp(ez->format, "theora"))
-			ENTITY_SET(str, str_list, cfg_stream_set_format,
-			    "<format>", "Ogg");
-		else
-			ENTITY_SET(str, str_list, cfg_stream_set_format,
-			    "<format>", ez->format);
-	}
+	if (ez->format)
+		ENTITY_SET(str, str_list, cfg_stream_set_format,
+		    "<format>", format_name_(ez->format));
 	if (ez->fileName) {
 		if (0 == strcasecmp(ez->fileName, "stdin"))
 			ENTITY_SET(in, in_list, cfg_intake_set_type,
@@ -364,7 +317,9 @@ parse_ezconfig0_(EZCONFIG *ez)
 			continue;
 
 		if (ed->encoder) {
-			enc = get_encoder_(enc_list, ed->format, ed->encoder);
+			ENTITY_GET(enc, enc_list, cfg_encoder_list_find,
+			    cfg_encoder_list_get, cfg_encoder_get_program,
+			    ed->format, ed->encoder);
 			ENTITY_SET(enc, enc_list, cfg_encoder_set_program,
 			    "<encode>", ed->encoder);
 			if (ed->format)
@@ -398,7 +353,9 @@ parse_ezconfig0_(EZCONFIG *ez)
 				continue;
 			}
 
-			dec = get_decoder_(dec_list, ed->format, ed->decoder);
+			ENTITY_GET(dec, dec_list, cfg_decoder_list_find,
+			    cfg_decoder_list_get, cfg_decoder_get_program,
+			    ed->format, ed->decoder);
 			ENTITY_SET(dec, dec_list, cfg_decoder_set_program,
 			    "<decode>", ed->decoder);
 			if (ed->match)
