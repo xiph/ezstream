@@ -299,7 +299,7 @@ START_TEST(test_playlist_file_long_entry)
 	size_t		 len;
 
 	hooks_capture_log();
-	for (len = PATH_MAX - 3; len <= PATH_MAX - 2; len++) {
+	for (len = PATH_MAX - 3; len <= PATH_MAX - 1; len++) {
 		p = read_long_entry_(len);
 		ck_assert_ptr_eq(hooks_logged(), NULL);
 		ck_assert_uint_eq(playlist_get_num_items(p), 2);
@@ -507,6 +507,39 @@ START_TEST(test_playlist_program_output)
 }
 END_TEST
 
+START_TEST(test_playlist_program_long_output)
+{
+	const char	*path = BUILDDIR "/check_playlist-long.sh";
+	playlist_t	 p;
+	const char	*entry;
+	char		 body[64];
+	size_t		 len;
+
+	hooks_capture_log();
+	for (len = PATH_MAX - 2; len <= PATH_MAX; len++) {
+		(void)snprintf(body, sizeof(body), "printf '%%0%dd\\n' 0\n",
+		    (int)len);
+		write_program_(path, body);
+		p = playlist_program(path);
+		ck_assert_ptr_ne(p, NULL);
+		entry = playlist_get_next(p);
+		if (PATH_MAX == len) {
+			ck_assert_ptr_eq(entry, NULL);
+			ck_assert_str_eq(hooks_logged(), BUILDDIR
+			    "/check_playlist-long.sh: output too long");
+			ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+		} else {
+			ck_assert_ptr_eq(hooks_logged(), NULL);
+			ck_assert_ptr_ne(entry, NULL);
+			ck_assert_uint_eq(strlen(entry), len);
+			ck_assert_uint_eq(strspn(entry, "0"), len);
+		}
+		playlist_free(&p);
+	}
+	ck_assert_int_eq(unlink(path), 0);
+}
+END_TEST
+
 START_TEST(test_playlist_program_popen_errors)
 {
 	const struct util_libc	 libc = util_libc;
@@ -639,6 +672,7 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program_recheck);
 	tcase_add_test(tc_playlist, test_playlist_program_failure);
 	tcase_add_test(tc_playlist, test_playlist_program_output);
+	tcase_add_test(tc_playlist, test_playlist_program_long_output);
 	tcase_add_test(tc_playlist, test_playlist_program_popen_errors);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	tcase_add_test(tc_playlist, test_playlist_entry_path);

@@ -152,7 +152,7 @@ playlist_run_program_(struct playlist *pl)
 	if (0 > util_pclose(filep, pl->filename))
 		return (NULL);
 
-	if (strlen(buf) == sizeof(buf) - 1) {
+	if (strlen(buf) == sizeof(buf) - 1 && buf[sizeof(buf) - 2] != '\n') {
 		log_error("%s: output too long", pl->filename);
 		return (NULL);
 	}
@@ -185,7 +185,7 @@ playlist_read(const char *filename)
 	struct playlist *pl;
 	unsigned long	 line;
 	FILE		*filep;
-	char		 buf[PATH_MAX];
+	char		 buf[PATH_MAX + 1];
 
 	if (filename != NULL) {
 		pl = playlist_create_(filename);

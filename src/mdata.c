@@ -245,7 +245,7 @@ mdata_run_(const char *program, enum mdata_request md_req)
 	if (0 > util_pclose(fp, program))
 		return (NULL);
 
-	if (strlen(buf) == sizeof(buf) - 1)
+	if (strlen(buf) == sizeof(buf) - 1 && buf[sizeof(buf) - 2] != '\n')
 		log_warning("metadata output truncated: %s%s", program, arg);
 
 	buf[strcspn(buf, "\n")] = '\0';

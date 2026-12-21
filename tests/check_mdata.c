@@ -328,6 +328,29 @@ START_TEST(test_mdata_run_program_output)
 }
 END_TEST
 
+START_TEST(test_mdata_run_program_long_output)
+{
+	const char	*path = BUILDDIR "/check_mdata-long.sh";
+	const char	*songinfo;
+	char		 body[64];
+	size_t		 len;
+
+	hooks_capture_log();
+	for (len = BUFSIZ - 3; len <= BUFSIZ - 2; len++) {
+		(void)snprintf(body, sizeof(body), "printf '%%0%dd\\n' 0\n",
+		    (int)len);
+		write_program_(path, body);
+		ck_assert_int_eq(mdata_run_program(md, path, NULL), 0);
+		ck_assert_ptr_eq(hooks_logged(), NULL);
+		songinfo = mdata_get_songinfo(md);
+		ck_assert_ptr_ne(songinfo, NULL);
+		ck_assert_uint_eq(strlen(songinfo), len);
+		ck_assert_uint_eq(strspn(songinfo, "0"), len);
+	}
+	ck_assert_int_eq(unlink(path), 0);
+}
+END_TEST
+
 START_TEST(test_mdata_run_program_partial_failure)
 {
 	const char	*args[] = { "artist", "album", "title", "" };
@@ -600,6 +623,7 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_parse_file_invalid);
 	tcase_add_test(tc_mdata, test_mdata_run_program);
 	tcase_add_test(tc_mdata, test_mdata_run_program_output);
+	tcase_add_test(tc_mdata, test_mdata_run_program_long_output);
 	tcase_add_test(tc_mdata, test_mdata_run_program_partial_failure);
 	tcase_add_test(tc_mdata, test_mdata_run_program_space);
 	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);
