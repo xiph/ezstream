@@ -116,10 +116,15 @@ cfgfile_xml_check_unnamed_(xmlDocPtr doc, xmlNodePtr block)
 									\
 	if (!name && 0 > cfgfile_xml_check_unnamed_(doc, cur))		\
 		return (-1);						\
-	if (name && name[0] && !(find)((l), STD_CHAR(name)))		\
-		(b) = (get)((l), STD_CHAR(name));			\
-	else								\
-		(b) = (get)((l), CFG_DEFAULT);				\
+	if (name && (find)((l), STD_CHAR(name))) {			\
+		log_error("%s[%ld]: %s (%s): name: already exists",	\
+		    doc->name, xmlGetLineNo(cur), STD_CHAR(cur->name),	\
+		    STD_CHAR(name));					\
+		xmlFree(name);						\
+		return (-1);						\
+	}								\
+	(b) = (get)((l), name && name[0] ?				\
+	    STD_CHAR(name) : CFG_DEFAULT);				\
 	xmlFree(name);							\
 } while (0)
 

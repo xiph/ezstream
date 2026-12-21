@@ -690,26 +690,37 @@ END_TEST
 
 START_TEST(test_duplicate_names)
 {
+	const struct {
+		const char	*first;
+		const char	*second;
+	}		 names[] = {
+		{ "a", "A" },
+		{ "default", "Default" }
+	};
 	char		 text[BUFSIZ], expected[BUFSIZ];
-	size_t		 i;
+	size_t		 i, j;
 
 	hooks_capture_log();
 	for (i = 0; i < num_blocks; i++) {
-		(void)snprintf(text, sizeof(text), "<ezstream>\n"
-		    "<%s>\n"
-		    "<%s><name>a</name>%s</%s>\n"
-		    "<%s><name>A</name>%s</%s>\n"
-		    "</%s>\n"
-		    "</ezstream>\n", blocks[i].section,
-		    blocks[i].block, blocks[i].complete, blocks[i].block,
-		    blocks[i].block, blocks[i].complete, blocks[i].block,
-		    blocks[i].section);
-		ck_assert_int_eq(reload_text_(text), -1);
-		(void)snprintf(expected, sizeof(expected),
-		    TEST_XML "[4]: %s (default): name: already exists",
-		    blocks[i].block);
-		ck_assert_str_eq(hooks_logged(), expected);
-		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+		for (j = 0; j < sizeof(names) / sizeof(names[0]); j++) {
+			(void)snprintf(text, sizeof(text), "<ezstream>\n"
+			    "<%s>\n"
+			    "<%s><name>%s</name>%s</%s>\n"
+			    "<%s><name>%s</name>%s</%s>\n"
+			    "</%s>\n"
+			    "</ezstream>\n", blocks[i].section,
+			    blocks[i].block, names[j].first,
+			    blocks[i].complete, blocks[i].block,
+			    blocks[i].block, names[j].second,
+			    blocks[i].complete, blocks[i].block,
+			    blocks[i].section);
+			ck_assert_int_eq(reload_text_(text), -1);
+			(void)snprintf(expected, sizeof(expected),
+			    TEST_XML "[4]: %s (%s): name: already exists",
+			    blocks[i].block, names[j].second);
+			ck_assert_str_eq(hooks_logged(), expected);
+			ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+		}
 	}
 }
 END_TEST

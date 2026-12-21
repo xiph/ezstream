@@ -2,7 +2,8 @@ Changes in x.x, released on YYYY-MM-DD:
 
  * Reject ambiguous configurations: metadata format strings and en-/decoder
    settings with overlapping placeholders, and blocks without a <name />
-   if there are multiple blocks of the same kind (e.g. <server />)
+   or with a duplicate one if there are multiple blocks of the same kind
+   (e.g. <server />)
  * Unbreak automatic reconnecting to a server with libshout 2.4.2+.
  * Ezstream no longer interprets playlist entries named "stdin" as anything
    but a file.
