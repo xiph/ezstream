@@ -697,7 +697,6 @@ void
 teardown_checked(void)
 {
 	hooks_restore();
-	playlist_exit();
 }
 
 int

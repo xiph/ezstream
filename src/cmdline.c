@@ -169,7 +169,6 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 			playlist_free(&pl);
 			*ret_p = 0;
 		}
-		playlist_exit();
 		return (-1);
 	}
 

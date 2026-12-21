@@ -570,7 +570,6 @@ ez_shutdown(int exitval)
 		stream_destroy(&main_stream);
 
 	stream_exit();
-	playlist_exit();
 	log_exit();
 	cfg_exit();
 

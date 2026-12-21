@@ -177,8 +177,6 @@ playlist_init(void)
 	return (0);
 }
 
-void playlist_exit(void) {}
-
 struct playlist *
 playlist_read(const char *filename)
 {

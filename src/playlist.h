@@ -26,11 +26,6 @@ typedef struct playlist *	playlist_t;
 int		playlist_init(void);
 
 /*
- * Clean up for clean shutdowns. No-op at the moment.
- */
-void		playlist_exit(void);
-
-/*
  * Read a playlist file (in .M3U format), and return a new playlist handler
  * on success, or NULL on failure.
  */
