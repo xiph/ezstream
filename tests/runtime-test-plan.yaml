@@ -863,6 +863,36 @@ scenarios:
           symlink named ezstream--cfgmigrate"
         expect: {exit: 0, log_contains: ["streaming: A"]}
 
+  - id: cfgmigrate-decoders
+    title: ezstream-cfgmigrate keeps the decoder of every file extension
+    refs: ["found 2026-12-21"]
+    status: expected
+    run: "ezstream-cfgmigrate -0 on a 0.x file with <format>VORBIS</format> and
+      the listed <encdec> entries, written as format/match/decode (-: no such
+      element), after VORBIS/.ogg/oggdec with an encoder; then {ezstream} with
+      the result"
+    notes: "ezstream 0.x used the first entry whose <match> is the file's
+      extension; <format> only selected the encoder and was optional"
+    variants:
+      - id: format-missing
+        entries: ["-/.mp3/mp3dec", "FLAC/.flac/flac"]
+        expect: "every extension keeps its decoder; the file loads"
+      - id: formats-missing
+        entries: ["-/.mp3/mp3dec", "<empty>/.aac/aacdec"]
+        expect: "every extension keeps its decoder; the file loads"
+      - id: same-format
+        entries: ["VORBIS/.oga/otherdec", "THEORA/.avi/avidec"]
+        expect: "every extension keeps its decoder; the file loads"
+      - id: same-decoder
+        entries: ["MP3/.a/d1", "MP3/.b/d2", "MP3/.c/d1", "MP3/.d/d2"]
+        expect: "two MP3 decoders, d1 for .a and .c, d2 for .b and .d"
+      - id: same-extension
+        entries: ["MP3/.mp3/first", "MPEG/.mp3/second"]
+        expect: ".mp3 uses 'first'; a warning names the ignored entry"
+      - id: match-missing
+        entries: ["MP3/-/mp3dec"]
+        expect: "no decoder for the entry, and a warning"
+
   - id: ezstream-file-sh
     title: ezstream-file.sh passes file names and paths through intact
     refs: [3194335]
