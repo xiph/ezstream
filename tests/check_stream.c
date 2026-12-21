@@ -1,3 +1,5 @@
+#include <syslog.h>
+
 #include <check.h>
 
 #include "cfg.h"
@@ -170,6 +172,33 @@ START_TEST(test_stream)
 	m_str = NULL;
 
 	mdata_destroy(&m);
+
+	stream_destroy(&s);
+}
+END_TEST
+
+START_TEST(test_stream_server_missing)
+{
+	stream_t		 s;
+	cfg_stream_t		 str_cfg;
+	cfg_stream_list_t	 streams = cfg_get_streams();
+
+	hooks_capture_log();
+	s = stream_create("test-stream");
+	str_cfg = cfg_stream_list_get(streams, "test-stream");
+
+	ck_assert_int_eq(stream_configure(s), -1);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_str_eq(hooks_logged(),
+	    "stream: test-stream: referencing unconfigured server (default)");
+
+	ck_assert_int_eq(cfg_stream_set_server(str_cfg, streams, "other", NULL),
+	    0);
+	ck_assert_int_eq(stream_configure(s), -1);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_str_eq(hooks_logged(),
+	    "stream: test-stream: referencing unconfigured server (other)");
+	ck_assert_uint_eq(cfg_server_list_nentries(cfg_get_servers()), 0);
 
 	stream_destroy(&s);
 }
@@ -366,6 +395,7 @@ stream_suite(void)
 	tc_stream = tcase_create("Stream");
 	tcase_add_checked_fixture(tc_stream, setup_checked, teardown_checked);
 	tcase_add_test(tc_stream, test_stream);
+	tcase_add_test(tc_stream, test_stream_server_missing);
 	tcase_add_test(tc_stream, test_stream_encoder_format);
 	suite_add_tcase(s, tc_stream);
 
@@ -397,6 +427,7 @@ setup_checked(void)
 void
 teardown_checked(void)
 {
+	hooks_restore();
 	stream_exit();
 	cfg_exit();
 }
@@ -420,7 +451,6 @@ teardown_metadata(void)
 	mdata_destroy(&md);
 	stream_destroy(&md_stream);
 	stream_libshout = saved_libshout;
-	hooks_restore();
 	teardown_checked();
 }
 

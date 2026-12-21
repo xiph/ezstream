@@ -538,8 +538,8 @@ stream_configure(struct stream *s)
 		server = CFG_DEFAULT;
 	cfg_server = cfg_server_list_find(servers, server);
 	if (!cfg_server) {
-		log_error("stream: %s: no configuration: %s",
-		    s->name, cfg_stream_get_server(cfg_stream));
+		log_error("stream: %s: referencing unconfigured server (%s)",
+		    s->name, server);
 		return (-1);
 	}
 
