@@ -1,10 +1,11 @@
 # ezstream runtime and integration test plan
 #
-# These scenarios run the built ezstream binary (and ezstream-file.sh) against
-# a fake Icecast server and check what the server receives, what ezstream logs
-# and how it exits.  They cover what the unit tests (make check) cannot reach,
-# mainly src/ezstream.c.  No harness is shipped; any harness, script or agent
-# that implements the "environment" section can execute the scenarios.
+# These scenarios run the built ezstream binary (and ezstream-cfgmigrate and
+# ezstream-file.sh) against a fake Icecast server and check what the server
+# receives, what ezstream logs and how it exits. They cover what the unit tests
+# (make check) cannot reach, # mainly src/ezstream.c. No harness is shipped;
+# any harness, script or agent # that implements the "environment" section can
+# execute the scenarios.
 #
 # Format: plain YAML (mappings, lists, block strings; no anchors or tags).
 #
@@ -22,7 +23,7 @@
 #   will-change  current behaviour that an accepted change will replace
 #
 # Scenarios that differ only in configuration form are "variants" of one
-# scenario.  Each variant inherits everything not listed in it.
+# scenario. Each variant inherits everything not listed in it.
 
 schema_version: 1
 
@@ -837,6 +838,29 @@ scenarios:
             used, as documented"
 
   # ---------------------------------------------------------------- tools
+
+  - id: cfgmigrate-names-with-hyphens
+    title: ezstream-cfgmigrate writes a usable file whatever the names involved
+    refs: ["found 2026-12-21"]
+    status: expected
+    config_raw: |
+      <ezstream>
+        <url>http://127.0.0.1:{port}/test.ogg</url>
+        <sourcepassword>hackme</sourcepassword>
+        <format>VORBIS</format>
+        <filename>{media:A.ogg}</filename>
+        <stream_once>1</stream_once>
+      </ezstream>
+    variants:
+      - id: configuration-file
+        run: "ezstream-cfgmigrate -0 {dir}/radio--old.xml > {dir}/ezstream.xml,
+          then {ezstream}"
+        expect: {exit: 0, log_contains: ["streaming: A"], notes: "'--' isn't
+          allowed in an XML comment"}
+      - id: program
+        run: "the same with old.xml, ezstream-cfgmigrate started through a
+          symlink named ezstream--cfgmigrate"
+        expect: {exit: 0, log_contains: ["streaming: A"]}
 
   - id: ezstream-file-sh
     title: ezstream-file.sh passes file names and paths through intact
