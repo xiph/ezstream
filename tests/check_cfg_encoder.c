@@ -57,6 +57,8 @@ START_TEST(test_encoder_set_name)
 {
 	TEST_XSTRDUP_T(cfg_encoder_t, cfg_encoder_list_get, encoders,
 	    cfg_encoder_set_name, cfg_encoder_get_name);
+	TEST_UNIQUE_NAME_T(cfg_encoder_t, cfg_encoder_list_get, encoders,
+	    cfg_encoder_set_name, cfg_encoder_get_name);
 }
 END_TEST
 
@@ -73,17 +75,17 @@ START_TEST(test_encoder_set_format_str)
 	const char	*errstr;
 
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_set_format_str(enc, encoders, NULL,
-	    NULL), 0);
-	ck_assert_int_ne(cfg_encoder_set_format_str(enc, encoders, NULL,
-	    &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, NULL,
+	    NULL), -1);
+	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, NULL,
+	    &errstr), -1);
 	ck_assert_str_eq(errstr, "empty");
-	ck_assert_int_ne(cfg_encoder_set_format_str(enc, encoders, "", NULL),
-	    0);
+	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "", NULL),
+	    -1);
 
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_set_format_str(enc, encoders, "test",
-	    &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "test",
+	    &errstr), -1);
 	ck_assert_str_eq(errstr, "unsupported stream format");
 
 	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders,
@@ -105,17 +107,17 @@ START_TEST(test_encoder_validate)
 	const char	*errstr;
 
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_set_name(enc2, encoders,
-	    "test_encoder_validate", &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_set_name(enc2, encoders,
+	    "test_encoder_validate", &errstr), -1);
 	ck_assert_str_eq(errstr, "already exists");
 
-	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, NULL), -1);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr, "format not set");
 
 	ck_assert_int_eq(cfg_encoder_set_format(enc, CFG_STREAM_OGG), 0);
 
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr, "program not set");
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders, "test", NULL),
@@ -125,22 +127,22 @@ START_TEST(test_encoder_validate)
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    PLACEHOLDER_TRACK, NULL), 0);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "prohibited placeholder " PLACEHOLDER_TRACK);
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    PLACEHOLDER_STRING, NULL), 0);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    "@a@n@", NULL), 0);
-	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, NULL), -1);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr, "overlapping placeholders");
 
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
@@ -154,9 +156,9 @@ START_TEST(test_encoder_validate)
 	    0);
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders, "test", NULL),
 	    0);
-	ck_assert_int_ne(cfg_encoder_validate(enc, NULL), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, NULL), -1);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "missing placeholder " PLACEHOLDER_TRACK);
 
@@ -167,7 +169,7 @@ START_TEST(test_encoder_validate)
 	ck_assert_int_eq(cfg_encoder_set_program(enc, encoders,
 	    PLACEHOLDER_TRACK PLACEHOLDER_STRING, NULL), 0);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_validate(enc, &errstr), 0);
+	ck_assert_int_eq(cfg_encoder_validate(enc, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
@@ -184,11 +186,11 @@ START_TEST(test_encoder_add_match)
 	int		 count = 0;
 
 	errstr = NULL;
-	ck_assert_int_ne(cfg_encoder_add_match(enc, encoders, NULL, NULL), 0);
-	ck_assert_int_ne(cfg_encoder_add_match(enc, encoders, NULL, &errstr),
-	    0);
+	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, NULL, NULL), -1);
+	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, NULL, &errstr),
+	    -1);
 	ck_assert_str_eq(errstr, "empty");
-	ck_assert_int_ne(cfg_encoder_add_match(enc, encoders, "", NULL), 0);
+	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, "", NULL), -1);
 	ck_assert_int_eq(cfg_encoder_reads_files(enc), 0);
 
 	ck_assert_int_eq(cfg_encoder_add_match(enc, encoders, ".TeSt", NULL),

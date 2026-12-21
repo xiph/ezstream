@@ -54,6 +54,22 @@
 	ck_assert_str_eq(getter(obj2), "check_cfg");			\
 } while (0)
 
+#define TEST_UNIQUE_NAME_T(type, objget, list, setter, getter) do {	\
+	type		a = objget(list, "name_a");			\
+	type		b = objget(list, "name_b");			\
+	const char	*errstr;					\
+									\
+	errstr = NULL;							\
+	ck_assert_int_eq(setter(b, list, "NAME_A", NULL), -1);		\
+	ck_assert_int_eq(setter(b, list, "NAME_A", &errstr), -1);	\
+	ck_assert_str_eq(errstr, "already exists");			\
+	ck_assert_str_eq(getter(a), "name_a");				\
+	ck_assert_str_eq(getter(b), "name_b");				\
+									\
+	ck_assert_int_eq(setter(b, list, "NAME_B", NULL), 0);		\
+	ck_assert_str_eq(getter(b), "NAME_B");				\
+} while (0)
+
 #define TEST_XSTRDUP_T_NULL(type, objget, list, setter, getter) do {	\
 	type		obj2 = objget(list, #setter);			\
 									\

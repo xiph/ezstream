@@ -43,6 +43,15 @@ START_TEST(test_server_list_get)
 }
 END_TEST
 
+START_TEST(test_server_name)
+{
+	TEST_XSTRDUP_T(cfg_server_t, cfg_server_list_get, servers,
+	    cfg_server_set_name, cfg_server_get_name);
+	TEST_UNIQUE_NAME_T(cfg_server_t, cfg_server_list_get, servers,
+	    cfg_server_set_name, cfg_server_get_name);
+}
+END_TEST
+
 START_TEST(test_server_protocol)
 {
 	cfg_server_t	 srv = cfg_server_list_get(servers, "test_server_protocol");
@@ -200,13 +209,13 @@ START_TEST(test_server_validate)
 	cfg_server_t	 srv = cfg_server_list_get(servers, "test_server_validate");
 	const char	*errstr = NULL;
 
-	ck_assert_int_ne(cfg_server_validate(srv, NULL), 0);
-	ck_assert_int_ne(cfg_server_validate(srv, &errstr), 0);
+	ck_assert_int_eq(cfg_server_validate(srv, NULL), -1);
+	ck_assert_int_eq(cfg_server_validate(srv, &errstr), -1);
 	ck_assert_str_eq(errstr, "hostname missing");
 	ck_assert_int_eq(cfg_server_set_hostname(srv, servers, "localhost",
 	    NULL), 0);
 
-	ck_assert_int_ne(cfg_server_validate(srv, &errstr), 0);
+	ck_assert_int_eq(cfg_server_validate(srv, &errstr), -1);
 	ck_assert_str_eq(errstr, "password missing");
 	ck_assert_int_eq(cfg_server_set_password(srv, servers, "secret", NULL),
 	    0);
@@ -226,6 +235,7 @@ cfg_suite(void)
 	tc_server = tcase_create("Server");
 	tcase_add_checked_fixture(tc_server, setup_checked, teardown_checked);
 	tcase_add_test(tc_server, test_server_list_get);
+	tcase_add_test(tc_server, test_server_name);
 	tcase_add_test(tc_server, test_server_protocol);
 	tcase_add_test(tc_server, test_server_hostname);
 	tcase_add_test(tc_server, test_server_port);

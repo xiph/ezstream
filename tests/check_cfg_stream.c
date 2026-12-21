@@ -43,6 +43,15 @@ START_TEST(test_stream_list_get)
 }
 END_TEST
 
+START_TEST(test_stream_name)
+{
+	TEST_XSTRDUP_T(cfg_stream_t, cfg_stream_list_get, streams,
+	    cfg_stream_set_name, cfg_stream_get_name);
+	TEST_UNIQUE_NAME_T(cfg_stream_t, cfg_stream_list_get, streams,
+	    cfg_stream_set_name, cfg_stream_get_name);
+}
+END_TEST
+
 START_TEST(test_stream_str2fmt)
 {
 	enum cfg_stream_format	fmt;
@@ -200,8 +209,8 @@ START_TEST(test_stream_validate)
 	cfg_stream_t	 str = cfg_stream_list_get(streams, "test_stream_validate");
 	const char	*errstr = NULL;
 
-	ck_assert_int_ne(cfg_stream_validate(str, NULL), 0);
-	ck_assert_int_ne(cfg_stream_validate(str, &errstr), 0);
+	ck_assert_int_eq(cfg_stream_validate(str, NULL), -1);
+	ck_assert_int_eq(cfg_stream_validate(str, &errstr), -1);
 	ck_assert_ptr_ne(errstr, NULL);
 	ck_assert_str_eq(errstr, "format missing or unsupported");
 	ck_assert_int_eq(cfg_stream_set_format(str, streams, CFG_SFMT_OGG,
@@ -222,6 +231,7 @@ cfg_suite(void)
 	tc_stream = tcase_create("Stream");
 	tcase_add_checked_fixture(tc_stream, setup_checked, teardown_checked);
 	tcase_add_test(tc_stream, test_stream_list_get);
+	tcase_add_test(tc_stream, test_stream_name);
 	tcase_add_test(tc_stream, test_stream_str2fmt);
 	tcase_add_test(tc_stream, test_stream_fmt2str);
 	tcase_add_test(tc_stream, test_stream_mountpoint);

@@ -10,6 +10,7 @@ void	hooks_capture_log(void);
 const char *
 	hooks_logged(void);
 int	hooks_logged_priority(void);
+int	hooks_next_fd(void);
 
 FILE *	hooks_popen_fail(const char *, const char *);
 FILE *	hooks_popen_unreadable(const char *, const char *);

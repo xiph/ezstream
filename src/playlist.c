@@ -209,7 +209,8 @@ playlist_read(const char *filename)
 	while (fgets(buf, (int)sizeof(buf), filep) != NULL) {
 		line++;
 
-		if (strlen(buf) == sizeof(buf) - 1) {
+		if (strlen(buf) == sizeof(buf) - 1 &&
+		    buf[sizeof(buf) - 2] != '\n') {
 			char skip_buf[2];
 
 			log_error("%s[%lu]: file or path name too long",

@@ -47,6 +47,8 @@ START_TEST(test_intake_set_name)
 {
 	TEST_XSTRDUP_T(cfg_intake_t, cfg_intake_list_get, intakes,
 	    cfg_intake_set_name, cfg_intake_get_name);
+	TEST_UNIQUE_NAME_T(cfg_intake_t, cfg_intake_list_get, intakes,
+	    cfg_intake_set_name, cfg_intake_get_name);
 }
 END_TEST
 
@@ -117,8 +119,8 @@ START_TEST(test_intake_validate)
 	cfg_intake_t	 in = cfg_intake_list_get(intakes, "test_intake_validate");
 	const char	*errstr;
 
-	ck_assert_int_ne(cfg_intake_validate(in, NULL), 0);
-	ck_assert_int_ne(cfg_intake_validate(in, &errstr), 0);
+	ck_assert_int_eq(cfg_intake_validate(in, NULL), -1);
+	ck_assert_int_eq(cfg_intake_validate(in, &errstr), -1);
 	ck_assert_str_eq(errstr, "intake filename missing");
 
 	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "stdin", NULL), 0);
@@ -127,8 +129,8 @@ START_TEST(test_intake_validate)
 
 	ck_assert_int_eq(cfg_intake_set_type(in, intakes, "autodetect", NULL),
 	    0);
-	ck_assert_int_ne(cfg_intake_validate(in, NULL), 0);
-	ck_assert_int_ne(cfg_intake_validate(in, &errstr), 0);
+	ck_assert_int_eq(cfg_intake_validate(in, NULL), -1);
+	ck_assert_int_eq(cfg_intake_validate(in, &errstr), -1);
 	ck_assert_str_eq(errstr, "intake filename missing");
 	ck_assert_int_eq(cfg_intake_set_filename(in, intakes,
 	    SRCDIR "/playlist.txt", NULL), 0);

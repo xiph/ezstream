@@ -5,6 +5,7 @@
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <syslog.h>
 #include <unistd.h>
 
 #include "cfg_private.h"
@@ -19,6 +20,18 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static void	create_file_(const char *);
+
+START_TEST(test_init_exit)
+{
+	ck_assert_int_eq(cfg_set_metadata_program("program", NULL), 0);
+	cfg_exit();
+	ck_assert_ptr_eq(cfg_get_metadata_program(), NULL);
+
+	ck_assert_int_eq(cfg_set_metadata_program("program", NULL), 0);
+	ck_assert_int_eq(cfg_init(), 0);
+	ck_assert_ptr_eq(cfg_get_metadata_program(), NULL);
+}
+END_TEST
 
 START_TEST(test_check)
 {
@@ -56,17 +69,37 @@ create_file_(const char *path)
 START_TEST(test_file_check_modes)
 {
 	const char	*path = BUILDDIR "/check_cfg-file.xml";
-	const mode_t	 accepted[] = { 0600, 0640, 0644 };
+	const struct {
+		mode_t		 mode;
+		const char	*logged;
+		int		 priority;
+	} accepted[] = {
+		{ 0600, NULL, 0 },
+		{ 0640, BUILDDIR "/check_cfg-file.xml: group readable",
+		    LOG_NOTICE },
+		{ 0644, BUILDDIR "/check_cfg-file.xml: world readable",
+		    LOG_WARNING }
+	};
 	char		*resolved;
 	size_t		 i;
 
+	hooks_capture_log();
+	log_set_verbosity(1);
 	create_file_(path);
 	for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
-		ck_assert_int_eq(chmod(path, accepted[i]), 0);
+		ck_assert_int_eq(chmod(path, accepted[i].mode), 0);
 		resolved = cfg_file_check(path);
 		ck_assert_ptr_ne(resolved, NULL);
 		xfree(resolved);
+		if (NULL == accepted[i].logged) {
+			ck_assert_ptr_eq(hooks_logged(), NULL);
+			continue;
+		}
+		ck_assert_str_eq(hooks_logged(), accepted[i].logged);
+		ck_assert_int_eq(hooks_logged_priority(),
+		    accepted[i].priority);
 	}
+	log_set_verbosity(0);
 	ck_assert_int_eq(chmod(path, 0666), 0);
 	ck_assert_ptr_eq(cfg_file_check(path), NULL);
 	ck_assert_int_eq(unlink(path), 0);
@@ -129,14 +162,18 @@ END_TEST
 START_TEST(test_program_quiet_stderr)
 {
 	ck_assert_int_eq(cfg_set_program_quiet_stderr(-1, NULL), 0);
-	ck_assert_int_ne(cfg_get_program_quiet_stderr(), 0);
+	ck_assert_int_eq(cfg_get_program_quiet_stderr(), 1);
+	ck_assert_int_eq(cfg_set_program_quiet_stderr(0, NULL), 0);
+	ck_assert_int_eq(cfg_get_program_quiet_stderr(), 0);
 }
 END_TEST
 
 START_TEST(test_program_rtstatus_output)
 {
 	ck_assert_int_eq(cfg_set_program_rtstatus_output(-1, NULL), 0);
-	ck_assert_int_ne(cfg_get_program_rtstatus_output(), 0);
+	ck_assert_int_eq(cfg_get_program_rtstatus_output(), 1);
+	ck_assert_int_eq(cfg_set_program_rtstatus_output(0, NULL), 0);
+	ck_assert_int_eq(cfg_get_program_rtstatus_output(), 0);
 }
 END_TEST
 
@@ -228,6 +265,7 @@ cfg_suite(void)
 
 	tc_core = tcase_create("Core");
 	tcase_add_checked_fixture(tc_core, setup_checked, teardown_checked);
+	tcase_add_test(tc_core, test_init_exit);
 	tcase_add_test(tc_core, test_check);
 	tcase_add_test(tc_core, test_file_check);
 	tcase_add_test(tc_core, test_file_check_modes);

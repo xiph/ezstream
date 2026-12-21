@@ -1,6 +1,7 @@
 #include <sys/stat.h>
 
 #include <check.h>
+#include <fcntl.h>
 #include <langinfo.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -146,6 +147,18 @@ int
 hooks_logged_priority(void)
 {
 	return (hooks_logged_prio);
+}
+
+int
+hooks_next_fd(void)
+{
+	int	fd;
+
+	fd = open("/dev/null", O_RDONLY);
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(close(fd), 0);
+
+	return (fd);
 }
 
 FILE *

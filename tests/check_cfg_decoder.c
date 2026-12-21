@@ -57,6 +57,8 @@ START_TEST(test_decoder_set_name)
 {
 	TEST_XSTRDUP_T(cfg_decoder_t, cfg_decoder_list_get, decoders,
 	    cfg_decoder_set_name, cfg_decoder_get_name);
+	TEST_UNIQUE_NAME_T(cfg_decoder_t, cfg_decoder_list_get, decoders,
+	    cfg_decoder_set_name, cfg_decoder_get_name);
 }
 END_TEST
 
@@ -74,11 +76,11 @@ START_TEST(test_decoder_add_match)
 	const char	*errstr;
 
 	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_add_match(dec, decoders, NULL, NULL), 0);
-	ck_assert_int_ne(cfg_decoder_add_match(dec, decoders, NULL, &errstr),
-	    0);
+	ck_assert_int_eq(cfg_decoder_add_match(dec, decoders, NULL, NULL), -1);
+	ck_assert_int_eq(cfg_decoder_add_match(dec, decoders, NULL, &errstr),
+	    -1);
 	ck_assert_str_eq(errstr, "empty");
-	ck_assert_int_ne(cfg_decoder_add_match(dec, decoders, "", NULL), 0);
+	ck_assert_int_eq(cfg_decoder_add_match(dec, decoders, "", NULL), -1);
 
 	ck_assert_int_eq(cfg_decoder_add_match(dec, decoders, ".test", NULL),
 	    0);
@@ -99,13 +101,13 @@ START_TEST(test_decoder_validate)
 	const char	*errstr;
 
 	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, NULL), 0);
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
 	ck_assert_str_eq(errstr, "program not set");
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),
 	    0);
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
 	ck_assert_str_eq(errstr, "no file extensions registered");
 
 	ck_assert_int_eq(cfg_decoder_add_match(dec, decoders, ".test", NULL),
@@ -114,21 +116,21 @@ START_TEST(test_decoder_validate)
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    PLACEHOLDER_STRING, NULL), 0);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "sed 's@a@b@' @T@", NULL), 0);
-	ck_assert_int_ne(cfg_decoder_validate(dec, NULL), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), -1);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
 	ck_assert_str_eq(errstr, "overlapping placeholders");
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "@T@ @a@s@", NULL), 0);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
 	ck_assert_str_eq(errstr, "overlapping placeholders");
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
@@ -142,7 +144,7 @@ START_TEST(test_decoder_validate)
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "test", NULL), 0);
 	errstr = NULL;
-	ck_assert_int_ne(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "missing placeholder " PLACEHOLDER_TRACK);
 
