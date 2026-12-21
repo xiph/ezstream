@@ -1,7 +1,13 @@
-#include <check.h>
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <syslog.h>
+
+#include <check.h>
 
 #include "log.h"
+
+#include "hooks.h"
 
 Suite * log_suite(void);
 void	setup_checked(void);
@@ -43,6 +49,54 @@ START_TEST(test_log)
 }
 END_TEST
 
+START_TEST(test_log_messages)
+{
+	const struct {
+		int		 (*log)(const char *, ...);
+		enum log_levels	 level;
+		int		 priority;
+		unsigned int	 verbosity;
+	}		 levels[] = {
+		{ log_alert, ALERT, LOG_ALERT, 0 },
+		{ log_error, ERROR, LOG_ERR, 0 },
+		{ log_warning, WARNING, LOG_WARNING, 0 },
+		{ log_notice, NOTICE, LOG_NOTICE, 1 },
+		{ log_info, INFO, LOG_INFO, 2 },
+		{ log_debug, DEBUG, LOG_DEBUG, 3 }
+	};
+	char		 expected[BUFSIZ];
+	size_t		 i;
+
+	for (i = 0; i < sizeof(levels) / sizeof(levels[0]); i++) {
+		hooks_capture_log();
+		if (0 < levels[i].verbosity) {
+			log_set_verbosity(levels[i].verbosity - 1);
+			ck_assert_int_eq(levels[i].log("%s", "quiet"), 0);
+			ck_assert_int_eq(log_syserr(levels[i].level, EINVAL,
+			    "quiet"), 0);
+		}
+		log_set_verbosity(levels[i].verbosity);
+		ck_assert_int_eq(log_syserr(levels[i].level, 0, "none"), 0);
+		ck_assert_ptr_eq(hooks_logged(), NULL);
+
+		ck_assert_int_eq(levels[i].log("%s %d", "test", 1), 1);
+		ck_assert_str_eq(hooks_logged(), "test 1");
+		ck_assert_int_eq(hooks_logged_priority(), levels[i].priority);
+
+		ck_assert_int_eq(log_syserr(levels[i].level, EINVAL, "test"),
+		    1);
+		(void)snprintf(expected, sizeof(expected), "test: %s",
+		    strerror(EINVAL));
+		ck_assert_str_eq(hooks_logged(), expected);
+		ck_assert_int_eq(hooks_logged_priority(), levels[i].priority);
+
+		ck_assert_int_eq(log_syserr(levels[i].level, EINVAL, NULL), 1);
+		ck_assert_str_eq(hooks_logged(), strerror(EINVAL));
+		hooks_restore();
+	}
+}
+END_TEST
+
 Suite *
 log_suite(void)
 {
@@ -54,6 +108,7 @@ log_suite(void)
 	tc_log = tcase_create("Log");
 	tcase_add_checked_fixture(tc_log, setup_checked, teardown_checked);
 	tcase_add_test(tc_log, test_log);
+	tcase_add_test(tc_log, test_log_messages);
 	suite_add_tcase(s, tc_log);
 
 	return (s);
@@ -69,6 +124,8 @@ setup_checked(void)
 void
 teardown_checked(void)
 {
+	log_set_verbosity(0);
+	hooks_restore();
 	log_exit();
 }
 

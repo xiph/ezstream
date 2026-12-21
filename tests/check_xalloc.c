@@ -1,8 +1,12 @@
+#include <stdint.h>
+
 #include <check.h>
 
 #include "xalloc.h"
 
 Suite * xalloc_suite(void);
+
+static volatile size_t	too_large = SIZE_MAX;
 
 START_TEST(test_malloc)
 {
@@ -69,6 +73,24 @@ START_TEST(test_strdup)
 }
 END_TEST
 
+START_TEST(test_malloc_error)
+{
+	xfree(xmalloc(too_large));
+}
+END_TEST
+
+START_TEST(test_calloc_error)
+{
+	xfree(xcalloc(too_large, 2UL));
+}
+END_TEST
+
+START_TEST(test_reallocarray_error)
+{
+	xfree(xreallocarray(NULL, too_large, 2UL));
+}
+END_TEST
+
 Suite *
 xalloc_suite(void)
 {
@@ -96,6 +118,15 @@ main(void)
 
 	s = xalloc_suite();
 	sr = srunner_create(s);
+	if (CK_NOFORK != srunner_fork_status(sr)) {
+		TCase	*tc_exit;
+
+		tc_exit = tcase_create("XallocExit");
+		tcase_add_exit_test(tc_exit, test_malloc_error, 1);
+		tcase_add_exit_test(tc_exit, test_calloc_error, 1);
+		tcase_add_exit_test(tc_exit, test_reallocarray_error, 1);
+		suite_add_tcase(s, tc_exit);
+	}
 
 	srunner_run_all(sr, CK_NORMAL);
 	num_failed = srunner_ntests_failed(sr);

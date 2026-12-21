@@ -55,8 +55,9 @@ check_cmdline_SOURCES = check_cmdline.c
 check_cmdline_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_cmdline_LDADD = $(check_cmdline_DEPENDENCIES) @CHECK_LIBS@
 
-check_log_SOURCES = check_log.c
-check_log_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_log_SOURCES = check_log.c hooks.c hooks.h
+check_log_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_log_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_log_LDADD	 = $(check_log_DEPENDENCIES) @CHECK_LIBS@
 
 check_mdata_SOURCES = check_mdata.c hooks.c hooks.h

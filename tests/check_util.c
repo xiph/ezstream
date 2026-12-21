@@ -5,6 +5,7 @@
 #include <sys/types.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 
 #include <check.h>
@@ -35,17 +37,23 @@ static int	fail_ftruncate_(int, off_t);
 static int	fail_fprintf_(FILE *, const char *, ...);
 static int	fail_fflush_(FILE *);
 static int	fail_atexit_(void (*)(void));
+static int	record_atexit_(void (*)(void));
 static int	fail_stat_(const char *, struct stat *);
 static int	fail_pclose_(FILE *);
 static int	fail_open_(const char *, int, ...);
 static int	foreign_owner_stat_(const char *, struct stat *);
 static void	check_pid_file_error_(const char *, int);
+static void	expect_error_(const char *);
+static int	read_pid_file_(const char *, long *);
+static int	pid_file_lifetime_(const char *);
 static void	write_program_(const char *);
 static void	save_std_fds_(int *);
 static void	restore_std_fds_(const int *);
 static void	close_std_fds_(void);
 static enum std_fd_kind
 		std_fd_kind_(int);
+
+static void	(*pid_file_cleanup)(void);
 
 static int
 fail_ftruncate_(int fd, off_t length)
@@ -79,6 +87,13 @@ fail_atexit_(void (*function)(void))
 	(void)function;
 	errno = ENOMEM;
 	return (-1);
+}
+
+static int
+record_atexit_(void (*function)(void))
+{
+	pid_file_cleanup = function;
+	return (0);
 }
 
 static int
@@ -186,9 +201,65 @@ static void
 check_pid_file_error_(const char *path, int error)
 {
 	errno = 0;
-	ck_assert_int_ne(util_write_pid_file(path), 0);
+	ck_assert_int_eq(util_write_pid_file(path), -1);
 	ck_assert_int_eq(errno, error);
 	ck_assert_int_ne(access(path, F_OK), 0);
+}
+
+static void
+expect_error_(const char *reason)
+{
+	const char	*logged = hooks_logged();
+
+	ck_assert_ptr_ne(logged, NULL);
+	ck_assert_uint_ge(strlen(logged), strlen(reason));
+	ck_assert_str_eq(logged + strlen(logged) - strlen(reason), reason);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+}
+
+static int
+read_pid_file_(const char *path, long *pid)
+{
+	FILE	*fp;
+	char	 end;
+	int	 ret;
+
+	if (NULL == (fp = fopen(path, "r")))
+		return (-1);
+	ret = 2 == fscanf(fp, "%ld%c", pid, &end) && '\n' == end &&
+	    EOF == fgetc(fp) ? 0 : -1;
+	(void)fclose(fp);
+
+	return (ret);
+}
+
+static int
+pid_file_lifetime_(const char *path)
+{
+	pid_t	other;
+	long	pid;
+	int	status;
+
+	util_libc.atexit = record_atexit_;
+	if (0 != util_write_pid_file(path) || NULL == pid_file_cleanup)
+		return (1);
+	if (0 > read_pid_file_(path, &pid) || (long)getpid() != pid)
+		return (2);
+
+	if (0 == (other = fork())) {
+		pid_file_cleanup();
+		_exit(0);
+	}
+	if (0 > other || other != waitpid(other, &status, 0) || 0 != status)
+		return (3);
+	if (0 != access(path, F_OK))
+		return (4);
+
+	pid_file_cleanup();
+	if (0 == access(path, F_OK))
+		return (5);
+
+	return (0);
 }
 
 START_TEST(test_util_get_progname)
@@ -268,17 +339,35 @@ START_TEST(test_util_open_std_fds_error)
 }
 END_TEST
 
+START_TEST(test_util_pid_file_lifetime)
+{
+	const char	*path = BUILDDIR "/check_util-pid_file_lifetime.pid";
+	pid_t		 owner;
+	int		 status;
+
+	if (0 == (owner = fork()))
+		_exit(pid_file_lifetime_(path));
+	ck_assert_int_gt(owner, 0);
+	ck_assert_int_eq(waitpid(owner, &status, 0), owner);
+	(void)unlink(path);
+	ck_assert(WIFEXITED(status));
+	ck_assert_int_eq(WEXITSTATUS(status), 0);
+}
+END_TEST
+
 START_TEST(test_util_write_pid_file)
 {
 	FILE	*pidfile_2;
 
 	ck_assert_int_eq(util_write_pid_file(NULL), 0);
-	ck_assert_int_ne(util_write_pid_file("/nonexistent/path/check_util-write_pid_file.pid"), 0);
+	ck_assert_int_eq(util_write_pid_file("/nonexistent/path/check_util-write_pid_file.pid"), -1);
+	ck_assert_int_eq(errno, ENOENT);
 
 	pidfile_2 = fopen(BUILDDIR "/check_util-write_pid_file2.pid", "w");
 	ck_assert_ptr_ne(pidfile_2, NULL);
 	ck_assert_int_eq(flock(fileno(pidfile_2), LOCK_EX), 0);
-	ck_assert_int_ne(util_write_pid_file(BUILDDIR "/check_util-write_pid_file2.pid"), 0);
+	ck_assert_int_eq(util_write_pid_file(BUILDDIR "/check_util-write_pid_file2.pid"), -1);
+	ck_assert_int_eq(errno, EWOULDBLOCK);
 	ck_assert_int_eq(access(BUILDDIR "/check_util-write_pid_file2.pid", F_OK), 0);
 	ck_assert_int_eq(fseek(pidfile_2, 0L, SEEK_END), 0);
 	ck_assert_int_eq(ftell(pidfile_2), 0);
@@ -329,6 +418,8 @@ START_TEST(test_util_strrcmp)
 	ck_assert_int_eq(util_strrcasecmp("playlist.m3u", ".M3u"), 0);
 
 	ck_assert_int_eq(util_strrcmp("playlist.m3u", ".m3u"), 0);
+	ck_assert_int_eq(util_strrcmp(".m3u", ".m3u"), 0);
+	ck_assert_int_ne(util_strrcmp(".m3u", ".txt"), 0);
 	ck_assert_int_eq(util_strrcasecmp("playlist.m3u", ".m3u"), 0);
 
 	ck_assert_int_eq(util_strrcasecmp("\xc3\x9c\xc3\xbc.M3U", ".m3u"), 0);
@@ -350,6 +441,22 @@ START_TEST(test_util_utf8sanity)
 	str = util_utf82char(test_str);
 	ck_assert_str_eq(str, test_str);
 	xfree(str);
+}
+END_TEST
+
+START_TEST(test_util_charset_unknown)
+{
+	char	*str;
+
+	hooks_capture_log();
+	hooks_codeset("check_util-unknown");
+	str = util_char2utf8("test");
+	ck_assert_str_eq(str, "test");
+	xfree(str);
+	str = util_utf82char("test");
+	ck_assert_str_eq(str, "test");
+	xfree(str);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
 }
 END_TEST
 
@@ -464,6 +571,7 @@ START_TEST(test_util_expand_words)
 
 	expand_eq_("no placeholders", "Artist", "no placeholders");
 	expand_eq_("@a@", "Artist", "Artist");
+	expand_eq_("@a@", "1234", "1234");
 	expand_eq_("@a@ - @t@", "Artist", "Artist - Title");
 	expand_eq_("[@a@]", "Artist", "[Artist]");
 	expand_eq_("@a@@t@", "Artist", "ArtistTitle");
@@ -648,14 +756,18 @@ END_TEST
 
 START_TEST(test_util_trusted_program_rejects)
 {
+	hooks_capture_log();
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-nonexistent"),
 	    NULL);
+	expect_error_(strerror(ENOENT));
 	ck_assert_ptr_eq(util_trusted_program(SRCDIR "/playlist.txt"), NULL);
+	expect_error_("/playlist.txt: not an executable program");
 
 	write_program_(BUILDDIR "/check_util-program.sh");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_util-program.sh", 0777), 0);
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
 	    NULL);
+	expect_error_("/check_util-program.sh: world writeable");
 	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
 }
 END_TEST
@@ -664,6 +776,7 @@ START_TEST(test_util_trusted_program_directories)
 {
 	char	*resolved;
 
+	hooks_capture_log();
 	(void)unlink(BUILDDIR "/check_util-shared/program.sh");
 	(void)rmdir(BUILDDIR "/check_util-shared");
 	ck_assert_int_eq(mkdir(BUILDDIR "/check_util-shared", 0700), 0);
@@ -675,6 +788,7 @@ START_TEST(test_util_trusted_program_directories)
 	ck_assert_int_eq(chmod(BUILDDIR "/check_util-shared", 0777), 0);
 	ck_assert_ptr_eq(util_trusted_program(
 	    BUILDDIR "/check_util-shared/program.sh"), NULL);
+	expect_error_("/check_util-shared: world writeable");
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-link.sh"),
 	    NULL);
 
@@ -693,10 +807,13 @@ START_TEST(test_util_trusted_program_owner)
 {
 	const struct util_libc	 libc = util_libc;
 
+	hooks_capture_log();
 	write_program_(BUILDDIR "/check_util-program.sh");
 	util_libc.stat = foreign_owner_stat_;
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
 	    NULL);
+	expect_error_("/check_util-program.sh: "
+	    "not owned by root or the current user");
 	util_libc = libc;
 	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
 }
@@ -706,10 +823,12 @@ START_TEST(test_util_trusted_program_stat_error)
 {
 	const struct util_libc	 libc = util_libc;
 
+	hooks_capture_log();
 	write_program_(BUILDDIR "/check_util-program.sh");
 	util_libc.stat = fail_stat_;
 	ck_assert_ptr_eq(util_trusted_program(BUILDDIR "/check_util-program.sh"),
 	    NULL);
+	expect_error_(strerror(EIO));
 	util_libc = libc;
 	ck_assert_int_eq(unlink(BUILDDIR "/check_util-program.sh"), 0);
 }
@@ -719,17 +838,21 @@ START_TEST(test_util_pclose)
 {
 	FILE	*fp;
 
+	hooks_capture_log();
 	fp = popen("exit 0", "r");
 	ck_assert_ptr_ne(fp, NULL);
 	ck_assert_int_eq(util_pclose(fp, "exit 0"), 0);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
 
 	fp = popen("exit 3", "r");
 	ck_assert_ptr_ne(fp, NULL);
 	ck_assert_int_eq(util_pclose(fp, "exit 3"), -1);
+	expect_error_("exit 3: exited with error code 3");
 
 	fp = popen("kill -9 $$", "r");
 	ck_assert_ptr_ne(fp, NULL);
 	ck_assert_int_eq(util_pclose(fp, "kill -9 $$"), -1);
+	expect_error_("kill -9 $$: exited with signal 9");
 }
 END_TEST
 
@@ -738,10 +861,12 @@ START_TEST(test_util_pclose_error)
 	const struct util_libc	 libc = util_libc;
 	FILE			*fp;
 
+	hooks_capture_log();
 	fp = popen("exit 0", "r");
 	ck_assert_ptr_ne(fp, NULL);
 	util_libc.pclose = fail_pclose_;
 	ck_assert_int_eq(util_pclose(fp, "exit 0"), -1);
+	expect_error_(strerror(ECHILD));
 	util_libc = libc;
 }
 END_TEST
@@ -778,10 +903,12 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_open_std_fds_all_open);
 	tcase_add_test(tc_util, test_util_open_std_fds_closed);
 	tcase_add_test(tc_util, test_util_open_std_fds_error);
+	tcase_add_test(tc_util, test_util_pid_file_lifetime);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_write_pid_file);
 	tcase_add_test(tc_util, test_util_strrcmp);
 	tcase_add_test(tc_util, test_util_utf8sanity);
+	tcase_add_test(tc_util, test_util_charset_unknown);
 	tcase_add_test(tc_util, test_util_utf82char_chunk_boundary);
 	tcase_add_test(tc_util, test_util_charset_conversion);
 	tcase_add_test(tc_util, test_util_charset_conversion_long);
