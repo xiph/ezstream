@@ -65,7 +65,7 @@ START_TEST(test_mdata_parse_file)
 	ck_assert_str_eq(mdata_get_album(md), "test album");
 	ck_assert_str_eq(mdata_get_title(md), "test title");
 	mdata_set_normalize_strings(md, 0);
-	ck_assert_int_eq(mdata_refresh(md), 0);
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test02-whitespace.ogg"), 0);
 	ck_assert_str_eq(mdata_get_artist(md), "  test  artist  ");
 	ck_assert_str_eq(mdata_get_album(md), "  test  album  ");
 	ck_assert_str_eq(mdata_get_title(md), "  test  title  ");
@@ -251,7 +251,8 @@ START_TEST(test_mdata_run_program)
 	ck_assert_str_eq(mdata_get_title(md), "title");
 	ck_assert_str_eq(mdata_get_songinfo(md), "songinfo");
 	mdata_set_normalize_strings(md, 0);
-	ck_assert_int_eq(mdata_refresh(md), 0);
+	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
+	    SRCDIR "/test01-artist+album+title.ogg"), 0);
 	ck_assert_str_eq(mdata_get_filename(md),
 	    SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
@@ -281,10 +282,9 @@ START_TEST(test_mdata_run_program)
 	ck_assert_ptr_eq(mdata_get_title(md), NULL);
 	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
 
+	mdata_set_normalize_strings(md, 0);
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
 	    0);
-	mdata_set_normalize_strings(md, 0);
-	ck_assert_int_eq(mdata_refresh(md), 0);
 	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
 	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
 }

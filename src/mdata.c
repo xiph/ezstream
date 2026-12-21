@@ -37,7 +37,6 @@
 
 struct mdata {
 	char	*filename;
-	char	*program;
 	char	*name;
 	char	*artist;
 	char	*album;
@@ -69,7 +68,6 @@ mdata_clear_(struct mdata *md)
 
 	normalize_strings = md->normalize_strings;
 	xfree(md->filename);
-	xfree(md->program);
 	xfree(md->name);
 	xfree(md->artist);
 	xfree(md->album);
@@ -365,7 +363,6 @@ mdata_run_program(struct mdata *md, const char *program, const char *filename)
 	xfree(resolved);
 
 	mdata_clear_(md);
-	md->program = xstrdup(program);
 	if (filename)
 		md->filename = xstrdup(filename);
 	md->name = xstrdup("[unknown]");
@@ -403,23 +400,6 @@ error:
 	xfree(songinfo);
 
 	return (-1);
-}
-
-int
-mdata_refresh(struct mdata *md)
-{
-	char	*program = md->program ? xstrdup(md->program) : NULL;
-	char	*filename = md->filename ? xstrdup(md->filename) : NULL;
-	int	 ret;
-
-	if (program)
-		ret = mdata_run_program(md, program, filename);
-	else
-		ret = mdata_parse_file(md, filename);
-	xfree(program);
-	xfree(filename);
-
-	return (ret);
 }
 
 const char *

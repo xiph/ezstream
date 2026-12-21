@@ -27,8 +27,6 @@ void	mdata_set_normalize_strings(mdata_t, int);
 int	mdata_parse_file(mdata_t, const char *);
 int	mdata_run_program(mdata_t, const char *, const char *);
 
-int	mdata_refresh(mdata_t);
-
 const char *
 	mdata_get_filename(mdata_t);
 const char *
