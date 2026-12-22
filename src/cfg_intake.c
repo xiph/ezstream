@@ -276,9 +276,10 @@ cfg_intake_get_type_str(struct cfg_intake *i)
 	case CFG_INTAKE_STDIN:
 		return ("stdin");
 	case CFG_INTAKE_AUTODETECT:
-	default:
-		return ("autodetect");
+		break;
 	}
+
+	return ("autodetect");
 }
 
 const char *

@@ -373,9 +373,10 @@ cfg_server_get_protocol_str(struct cfg_server *s)
 	case CFG_PROTO_ROARAUDIO:
 		return ("roaraudio");
 	case CFG_PROTO_HTTP:
-	default:
-		return ("http");
+		break;
 	}
+
+	return ("http");
 }
 
 const char *
@@ -421,9 +422,10 @@ cfg_server_get_tls_str(struct cfg_server *s)
 	case CFG_TLS_REQUIRED:
 		return ("required");
 	case CFG_TLS_MAY:
-	default:
-		return ("may");
+		break;
 	}
+
+	return ("may");
 }
 
 const char *
