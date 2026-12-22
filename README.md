@@ -23,7 +23,7 @@ See the `COPYING` file for details.
 Ezstream depends on:
 
  - [libshout](https://www.icecast.org/download/) version 2.4.3 or newer
- - [libxml](http://xmlsoft.org/) version 2.x
+ - [libxml](http://xmlsoft.org/) version 2.9.5 or newer
  - [TagLib](https://taglib.github.io/) for C version 1.x (1.4 or newer
    recommended)
 

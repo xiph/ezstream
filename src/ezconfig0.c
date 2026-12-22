@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cfgfile_xml.h"
 #include "ezconfig0.h"
 #include "log.h"
 #include "util.h"
@@ -99,10 +100,8 @@ parseConfig(const char *fileName)
 			 refresh_set;
 	unsigned int	 config_error;
 
-	if ((doc = xmlParseFile(fileName)) == NULL) {
-		log_error("%s: Parse error (not well-formed XML.)\n", fileName);
+	if ((doc = cfgfile_xml_read(fileName, fileName)) == NULL)
 		return (0);
-	}
 
 	cur = xmlDocGetRootElement(doc);
 

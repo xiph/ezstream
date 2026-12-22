@@ -897,6 +897,25 @@ scenarios:
         entries: ["MP3/-/mp3dec"]
         expect: "no decoder for the entry, and a warning"
 
+  - id: cfgmigrate-input
+    title: ezstream-cfgmigrate reads the named file and nothing else
+    refs: ["2026-12-22, xmlReadFd() instead of xmlParseFile()"]
+    status: expected
+    run: "ezstream-cfgmigrate -0 on the given file"
+    variants:
+      - id: doctype
+        file: "a valid 0.x file whose <filename> is an entity declared in its
+          DOCTYPE, once with a text and once with another file's content"
+        expect: "exit 1, 'DOCTYPE declaration not supported',
+          no configuration on standard output"
+      - id: missing-file
+        file: "doesn't exist"
+        expect: "exit 1, the system's error"
+      - id: named-like-stdin
+        file: "a valid 0.x file named '-', while standard input contains
+          another one"
+        expect: "the file is migrated, not standard input"
+
   - id: cfgmigrate-encoder
     title: ezstream-cfgmigrate picks the encoder ezstream 0.x used
     refs: ["found 2026-12-21"]

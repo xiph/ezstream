@@ -811,6 +811,72 @@ START_TEST(test_wrong_documents)
 }
 END_TEST
 
+START_TEST(test_read)
+{
+	const char	*start = "name.xml: ";
+	xmlDocPtr	 doc;
+	int		 fd, saved;
+
+	hooks_capture_log();
+	saved = dup(STDIN_FILENO);
+	(void)close(STDIN_FILENO);
+	doc = cfgfile_xml_read("name.xml", EXAMPLESDIR "/ezstream-full.xml");
+	if (0 <= saved) {
+		ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+		ck_assert_int_eq(close(saved), 0);
+	}
+	ck_assert_ptr_ne(doc, NULL);
+	xmlFreeDoc(doc);
+
+	fd = hooks_next_fd();
+	doc = cfgfile_xml_read("name.xml", EXAMPLESDIR "/ezstream-full.xml");
+	ck_assert_ptr_ne(doc, NULL);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	xmlFreeDoc(doc);
+
+	ck_assert_ptr_eq(cfgfile_xml_read("name.xml",
+	    SRCDIR "/config-nonexistent.xml"), NULL);
+	ck_assert_int_eq(strncmp(hooks_logged(), start, strlen(start)), 0);
+	ck_assert_str_ne(hooks_logged(), "name.xml: not well-formed XML");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+
+	ck_assert_ptr_eq(cfgfile_xml_read("name.xml",
+	    SRCDIR "/config-bad2.xml"), NULL);
+	ck_assert_str_eq(hooks_logged(), "name.xml: not well-formed XML");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_int_eq(hooks_next_fd(), fd);
+}
+END_TEST
+
+START_TEST(test_doctype)
+{
+	const char	*doctypes[] = {
+		"<!DOCTYPE ezstream>",
+		"<!DOCTYPE ezstream []>",
+		"<!DOCTYPE ezstream [<!ENTITY host \"localhost\">]>",
+		"<!DOCTYPE ezstream [<!ENTITY host SYSTEM \"" TEST_XML "\">]>",
+		"<!DOCTYPE ezstream SYSTEM \"" TEST_XML "\">",
+		"<!DOCTYPE ezstream [<!ENTITY % p SYSTEM \"" TEST_XML "\"> %p;]>"
+	};
+	char		 text[BUFSIZ];
+	size_t		 i;
+
+	hooks_capture_log();
+	for (i = 0; i < sizeof(doctypes) / sizeof(doctypes[0]); i++) {
+		(void)snprintf(text, sizeof(text), "%s\n<ezstream><servers>"
+		    "<server><hostname>%s</hostname><password>x</password>"
+		    "</server></servers></ezstream>\n", doctypes[i],
+		    i < 2 ? "localhost" : "&host;");
+		ck_assert_int_eq(reload_text_(text), -1);
+		ck_assert_str_eq(hooks_logged(), TEST_XML
+		    ": DOCTYPE declaration not supported");
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+		ck_assert_uint_eq(cfg_server_list_nentries(cfg_get_servers()),
+		    0);
+	}
+}
+END_TEST
+
 START_TEST(test_print_special_characters)
 {
 	const struct {
@@ -938,6 +1004,8 @@ cfgfile_xml_suite(void)
 	tcase_add_test(tc_xmlcfg, test_incomplete_blocks);
 	tcase_add_test(tc_xmlcfg, test_parse);
 	tcase_add_test(tc_xmlcfg, test_wrong_documents);
+	tcase_add_test(tc_xmlcfg, test_read);
+	tcase_add_test(tc_xmlcfg, test_doctype);
 	tcase_add_test(tc_xmlcfg, test_print_special_characters);
 	suite_add_tcase(s, tc_xmlcfg);
 

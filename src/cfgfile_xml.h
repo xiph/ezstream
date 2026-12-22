@@ -17,6 +17,10 @@
 #ifndef EZ_CFGFILE_XML_H
 #define EZ_CFGFILE_XML_H
 
+#include <libxml/tree.h>
+
+xmlDocPtr
+	cfgfile_xml_read(const char *, const char *);
 int	cfgfile_xml_parse(const char *);
 void	cfgfile_xml_print(FILE *);
 

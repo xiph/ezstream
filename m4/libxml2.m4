@@ -4,7 +4,7 @@ dnl # LIBXML2_CFLAGS, LIBXML2_CPPFLAGS, LIBXML2_LDFLAGS and LIBXML2_LIBS
 dnl # variables accordingly.
 
 
-dnl # Copyright (C) 2008 - 2015 Moritz Grimm <mgrimm@mrsserver.net>
+dnl # Copyright (C) 2008 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
 dnl #
 dnl # Permission to use, copy, modify, and distribute this software for any
 dnl # purpose with or without fee is hereby granted, provided that the above
@@ -173,7 +173,7 @@ AC_CHECK_HEADER([libxml/parser.h],
 		  #include <libxml/parser.h>
 		]],
 		[[
-		  xmlParseFile(NULL);
+		  xmlReadFd(-1, NULL, NULL, 0);
 		]])],
 		[
 		  AC_MSG_RESULT([yes])
@@ -192,7 +192,7 @@ AC_CHECK_HEADER([libxml/parser.h],
 				  #include <libxml/parser.h>
 				]],
 				[[
-				  xmlParseFile(NULL);
+				  xmlReadFd(-1, NULL, NULL, 0);
 				]])],
 				[
 				  AC_MSG_RESULT([yes])

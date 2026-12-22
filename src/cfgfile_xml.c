@@ -18,8 +18,11 @@
 # include "config.h"
 #endif /* HAVE_CONFIG_H */
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cfg.h"
 #include "cfgfile_xml.h"
@@ -513,6 +516,32 @@ cfgfile_xml_parse_encoders_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 	return (0);
 }
 
+xmlDocPtr
+cfgfile_xml_read(const char *file, const char *path)
+{
+	xmlDocPtr	doc;
+	int		fd;
+
+	if (0 > (fd = open(path, O_RDONLY))) {
+		log_error("%s: %s", file, strerror(errno));
+		return (NULL);
+	}
+	/* External content is only loaded with XML_PARSE_NOENT or _DTD*. */
+	doc = xmlReadFd(fd, path, NULL, XML_PARSE_NONET);
+	(void)close(fd);
+	if (!doc) {
+		log_error("%s: not well-formed XML", file);
+		return (NULL);
+	}
+	if (xmlGetIntSubset(doc)) {
+		log_error("%s: DOCTYPE declaration not supported", file);
+		xmlFreeDoc(doc);
+		return (NULL);
+	}
+
+	return (doc);
+}
+
 /*
  * XML configuration file structure:
  *
@@ -592,12 +621,10 @@ cfgfile_xml_parse(const char *file)
 	if (NULL == path)
 		goto error;
 
-	doc = xmlParseFile(path);
+	doc = cfgfile_xml_read(file, path);
 	xfree(path);
-	if (!doc) {
-		log_error("%s: not well-formed XML", file);
+	if (!doc)
 		goto error;
-	}
 	cur = xmlDocGetRootElement(doc);
 	if (!cur) {
 		log_error("%s: empty document", file);
