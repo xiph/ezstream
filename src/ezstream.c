@@ -597,10 +597,38 @@ main(int argc, char *argv[])
 	    0 > log_init(util_get_progname(argv[0])) ||
 	    0 > cmdline_parse(argc, argv, &ret) ||
 	    0 > playlist_init() ||
-	    0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())) ||
-	    0 > cfg_file_reload(cfg_fd) ||
-	    0 > stream_init())
+	    0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())))
 		return (ez_shutdown(ret));
+
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = sig_handler;
+#ifdef SA_RESTART
+	act.sa_flags = SA_RESTART;
+#endif
+	for (i = 0; i < sizeof(ezstream_signals) / sizeof(int); i++) {
+		if (sigaction(ezstream_signals[i], &act, NULL) == -1) {
+			log_syserr(ERROR, errno, "sigaction");
+			return (ez_shutdown(1));
+		}
+	}
+	/*
+	 * Ignore SIGPIPE, which has been seen to give a long-running ezstream
+	 * process trouble. EOF and/or EPIPE are also easier to handle.
+	 */
+	act.sa_handler = SIG_IGN;
+	if (sigaction(SIGPIPE, &act, NULL) == -1) {
+		log_syserr(ERROR, errno, "sigaction");
+		return (ez_shutdown(1));
+	}
+
+	if (0 > util_write_pid_file(cfg_get_program_pid_file())) {
+		log_syserr(ERROR, errno, cfg_get_program_pid_file());
+		return (ez_shutdown(1));
+	}
+
+	if (0 > cfg_file_reload(cfg_fd) ||
+	    0 > stream_init())
+		return (ez_shutdown(1));
 	(void)close(cfg_fd);
 
 	log_set_verbosity(cfg_get_program_verbosity());
@@ -618,35 +646,6 @@ main(int argc, char *argv[])
 	cfg_server = stream_get_cfg_server(main_stream);
 	cfg_stream = stream_get_cfg_stream(main_stream);
 	cfg_intake = stream_get_cfg_intake(main_stream);
-
-	memset(&act, 0, sizeof(act));
-	act.sa_handler = sig_handler;
-#ifdef SA_RESTART
-	act.sa_flags = SA_RESTART;
-#endif
-	for (i = 0; i < sizeof(ezstream_signals) / sizeof(int); i++) {
-		if (sigaction(ezstream_signals[i], &act, NULL) == -1) {
-			log_syserr(ERROR, errno, "sigaction");
-			stream_destroy(&main_stream);
-			return (ez_shutdown(1));
-		}
-	}
-	/*
-	 * Ignore SIGPIPE, which has been seen to give a long-running ezstream
-	 * process trouble. EOF and/or EPIPE are also easier to handle.
-	 */
-	act.sa_handler = SIG_IGN;
-	if (sigaction(SIGPIPE, &act, NULL) == -1) {
-		log_syserr(ERROR, errno, "sigaction");
-		stream_destroy(&main_stream);
-		return (ez_shutdown(1));
-	}
-
-	if (0 > util_write_pid_file(cfg_get_program_pid_file())) {
-		log_syserr(ERROR, errno, cfg_get_program_pid_file());
-		stream_destroy(&main_stream);
-		return (ez_shutdown(1));
-	}
 
 	if (0 > stream_connect(main_stream)) {
 		log_error("initial server connection failed");

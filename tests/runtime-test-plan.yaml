@@ -514,6 +514,20 @@ scenarios:
           holder; start with -p it, then SIGTERM"
         expect: "the file holds only the new PID while running and is
           removed after SIGTERM"
+      - id: malformed-config
+        setup: "as stale-pidfile, with a configuration that isn't well-formed"
+        expect: {exit: 1, log_contains: ["not well-formed XML"], notes: "the
+          pidfile is written before the configuration is read, and removed
+          again"}
+      - id: missing-config
+        setup: "as stale-pidfile, with a configuration that doesn't exist"
+        expect: {exit: 1, log_contains: ["No such file or directory"], notes:
+          "the pidfile keeps its leftover content"}
+      - id: second-instance-malformed-config
+        run: "as second-instance, with a configuration for B that isn't
+          well-formed"
+        expect: "B exits 1; the pidfile still holds A's PID; after SIGTERM to
+          A the pidfile is removed"
 
   # ------------------------------------------------------------- shutdown
 
@@ -605,6 +619,12 @@ scenarios:
           exit_after_s: "only once the lookup has failed"
           log_contains: ["initial server connection failed"]
           log_absent: ["INT or TERM signal received"]
+      - id: configuration-stalls
+        status: known-issue
+        setup: "mkfifo -m 0600 {dir}/fifo.xml; write only the start of the
+          configuration into it and keep it open"
+        run: {command: "{ezstream} -vv -c {dir}/fifo.xml"}
+        expect: {still_running_after_s: 3}
       - id: between-reconnects
         run: {server: "stops at 2 s; signal 0.5 s after the failed attempt #1"}
         expect: {log_absent: ["attempt #3"]}
