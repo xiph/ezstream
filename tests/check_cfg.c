@@ -1,10 +1,15 @@
+#include <sys/types.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include <check.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -39,19 +44,64 @@ START_TEST(test_check)
 }
 END_TEST
 
-START_TEST(test_file_check)
+START_TEST(test_file_open)
 {
-	char	*expected;
-	char	*resolved;
+	const char	*path = BUILDDIR "/check_cfg-file.xml";
+	struct stat	 expected, opened;
+	int		 fd, saved;
 
-	ck_assert_ptr_eq(cfg_file_check(""), NULL);
+	ck_assert_int_eq(cfg_file_open(""), -1);
 
-	expected = realpath(SRCDIR "/check_cfg.c", NULL);
-	ck_assert_ptr_ne(expected, NULL);
-	resolved = cfg_file_check(SRCDIR "/check_cfg.c");
-	ck_assert_str_eq(resolved, expected);
-	xfree(resolved);
-	free(expected);
+	hooks_capture_log();
+	create_file_(path);
+	ck_assert_int_eq(chmod(path, 0600), 0);
+	ck_assert_int_eq(stat(path, &expected), 0);
+	fd = cfg_file_open(path);
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(fcntl(fd, F_GETFL) & O_ACCMODE, O_RDONLY);
+	ck_assert_int_eq(fstat(fd, &opened), 0);
+	ck_assert(expected.st_dev == opened.st_dev);
+	ck_assert(expected.st_ino == opened.st_ino);
+	ck_assert_int_eq(close(fd), 0);
+
+	saved = dup(STDIN_FILENO);
+	(void)close(STDIN_FILENO);
+	fd = cfg_file_open(path);
+	if (0 <= saved) {
+		ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+		ck_assert_int_eq(close(saved), 0);
+	}
+	ck_assert_int_eq(fd, STDIN_FILENO);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	ck_assert_int_eq(unlink(path), 0);
+}
+END_TEST
+
+START_TEST(test_file_open_fails)
+{
+	const char	*path = BUILDDIR "/check_cfg-file.xml";
+	char		 expected[BUFSIZ];
+	struct rlimit	 limit, full;
+	int		 fd, result;
+
+	create_file_(path);
+	ck_assert_int_eq(chmod(path, 0600), 0);
+	hooks_capture_log();
+	fd = hooks_next_fd();
+	ck_assert_int_eq(getrlimit(RLIMIT_NOFILE, &limit), 0);
+	full = limit;
+	full.rlim_cur = (rlim_t)fd;
+	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &full), 0);
+	result = cfg_file_open(path);
+	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &limit), 0);
+
+	ck_assert_int_eq(result, -1);
+	(void)snprintf(expected, sizeof(expected), "%s: %s", path,
+	    strerror(EMFILE));
+	ck_assert_str_eq(hooks_logged(), expected);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_int_eq(hooks_next_fd(), fd);
+	ck_assert_int_eq(unlink(path), 0);
 }
 END_TEST
 
@@ -66,7 +116,7 @@ create_file_(const char *path)
 	ck_assert_int_eq(fclose(fp), 0);
 }
 
-START_TEST(test_file_check_modes)
+START_TEST(test_file_open_modes)
 {
 	const char	*path = BUILDDIR "/check_cfg-file.xml";
 	const struct {
@@ -80,17 +130,17 @@ START_TEST(test_file_check_modes)
 		{ 0644, BUILDDIR "/check_cfg-file.xml: world readable",
 		    LOG_WARNING }
 	};
-	char		*resolved;
 	size_t		 i;
+	int		 fd;
 
 	hooks_capture_log();
 	log_set_verbosity(1);
 	create_file_(path);
 	for (i = 0; i < sizeof(accepted) / sizeof(accepted[0]); i++) {
 		ck_assert_int_eq(chmod(path, accepted[i].mode), 0);
-		resolved = cfg_file_check(path);
-		ck_assert_ptr_ne(resolved, NULL);
-		xfree(resolved);
+		fd = cfg_file_open(path);
+		ck_assert_int_ge(fd, 0);
+		ck_assert_int_eq(close(fd), 0);
 		if (NULL == accepted[i].logged) {
 			ck_assert_ptr_eq(hooks_logged(), NULL);
 			continue;
@@ -101,12 +151,12 @@ START_TEST(test_file_check_modes)
 	}
 	log_set_verbosity(0);
 	ck_assert_int_eq(chmod(path, 0666), 0);
-	ck_assert_ptr_eq(cfg_file_check(path), NULL);
+	ck_assert_int_eq(cfg_file_open(path), -1);
 	ck_assert_int_eq(unlink(path), 0);
 }
 END_TEST
 
-START_TEST(test_file_check_world_writeable_dir)
+START_TEST(test_file_open_world_writeable_dir)
 {
 	(void)unlink(BUILDDIR "/check_cfg-shared/cfg.xml");
 	(void)rmdir(BUILDDIR "/check_cfg-shared");
@@ -115,8 +165,8 @@ START_TEST(test_file_check_world_writeable_dir)
 	ck_assert_int_eq(chmod(BUILDDIR "/check_cfg-shared/cfg.xml", 0600), 0);
 	ck_assert_int_eq(chmod(BUILDDIR "/check_cfg-shared", 0777), 0);
 
-	ck_assert_ptr_eq(cfg_file_check(BUILDDIR "/check_cfg-shared/cfg.xml"),
-	    NULL);
+	ck_assert_int_eq(cfg_file_open(BUILDDIR "/check_cfg-shared/cfg.xml"),
+	    -1);
 
 	ck_assert_int_eq(unlink(BUILDDIR "/check_cfg-shared/cfg.xml"), 0);
 	ck_assert_int_eq(rmdir(BUILDDIR "/check_cfg-shared"), 0);
@@ -267,9 +317,10 @@ cfg_suite(void)
 	tcase_add_checked_fixture(tc_core, setup_checked, teardown_checked);
 	tcase_add_test(tc_core, test_init_exit);
 	tcase_add_test(tc_core, test_check);
-	tcase_add_test(tc_core, test_file_check);
-	tcase_add_test(tc_core, test_file_check_modes);
-	tcase_add_test(tc_core, test_file_check_world_writeable_dir);
+	tcase_add_test(tc_core, test_file_open);
+	tcase_add_test(tc_core, test_file_open_fails);
+	tcase_add_test(tc_core, test_file_open_modes);
+	tcase_add_test(tc_core, test_file_open_world_writeable_dir);
 	suite_add_tcase(s, tc_core);
 
 	tc_program = tcase_create("Program");

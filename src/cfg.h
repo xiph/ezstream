@@ -42,11 +42,11 @@ enum cfg_config_type {
 int	cfg_init(void);
 void	cfg_exit(void);
 
-int	cfg_file_reload(void);
+int	cfg_file_reload(int);
 
 int	cfg_check(const char **);
 
-char *	cfg_file_check(const char *);
+int	cfg_file_open(const char *);
 
 cfg_decoder_list_t
 	cfg_get_decoders(void);

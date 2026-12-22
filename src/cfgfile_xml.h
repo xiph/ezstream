@@ -20,8 +20,8 @@
 #include <libxml/tree.h>
 
 xmlDocPtr
-	cfgfile_xml_read(const char *, const char *);
-int	cfgfile_xml_parse(const char *);
+	cfgfile_xml_read(const char *, int);
+int	cfgfile_xml_parse(const char *, int);
 void	cfgfile_xml_print(FILE *);
 
 #endif /* EZ_CFGFILE_XML_H */

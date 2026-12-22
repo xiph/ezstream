@@ -24,9 +24,12 @@
 #include "compat.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cfgfile_xml.h"
 #include "ezconfig0.h"
@@ -97,10 +100,16 @@ parseConfig(const char *fileName)
 	xmlChar 	*ls_xmlContentPtr;
 	int		 program_set, reconnect_set, shuffle_set,
 			 streamOnce_set, svrinfopublic_set,
-			 refresh_set;
+			 refresh_set, fd;
 	unsigned int	 config_error;
 
-	if ((doc = cfgfile_xml_read(fileName, fileName)) == NULL)
+	if (0 > (fd = open(fileName, O_RDONLY))) {
+		log_error("%s: %s", fileName, strerror(errno));
+		return (0);
+	}
+	doc = cfgfile_xml_read(fileName, fd);
+	(void)close(fd);
+	if (doc == NULL)
 		return (0);
 
 	cur = xmlDocGetRootElement(doc);

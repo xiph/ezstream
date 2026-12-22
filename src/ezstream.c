@@ -579,7 +579,7 @@ ez_shutdown(int exitval)
 int
 main(int argc, char *argv[])
 {
-	int		 ret, cont, stdinMode;
+	int		 ret, cont, stdinMode, cfg_fd;
 	const char	*errstr;
 	struct sigaction act;
 	unsigned int	 i;
@@ -597,9 +597,11 @@ main(int argc, char *argv[])
 	    0 > log_init(util_get_progname(argv[0])) ||
 	    0 > cmdline_parse(argc, argv, &ret) ||
 	    0 > playlist_init() ||
-	    0 > cfg_file_reload() ||
+	    0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())) ||
+	    0 > cfg_file_reload(cfg_fd) ||
 	    0 > stream_init())
 		return (ez_shutdown(ret));
+	(void)close(cfg_fd);
 
 	log_set_verbosity(cfg_get_program_verbosity());
 

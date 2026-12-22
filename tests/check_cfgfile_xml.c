@@ -35,6 +35,8 @@
 #define SPECIAL 	"a&b<c>d]]>e\rf\"g'h&amp;\xc3\xa4"
 
 static FILE *	create_test_xml_(void);
+static int	open_xml_(const char *);
+static int	reload_file_(const char *);
 static int	reload_test_xml_(FILE *);
 static int	reload_printed_(void);
 static int	reload_text_(const char *);
@@ -235,13 +237,35 @@ create_test_xml_(void)
 }
 
 static int
+open_xml_(const char *path)
+{
+	int	fd = open(path, O_RDONLY);
+
+	ck_assert_int_ge(fd, 0);
+
+	return (fd);
+}
+
+static int
+reload_file_(const char *file)
+{
+	int	fd, ret;
+
+	ck_assert_int_eq(cfg_set_program_config_file(file, NULL), 0);
+	fd = open_xml_(file);
+	ret = cfg_file_reload(fd);
+	ck_assert_int_eq(close(fd), 0);
+
+	return (ret);
+}
+
+static int
 reload_test_xml_(FILE *fp)
 {
 	int	ret;
 
 	ck_assert_int_eq(fclose(fp), 0);
-	ck_assert_int_eq(cfg_set_program_config_file(TEST_XML, NULL), 0);
-	ret = cfg_file_reload();
+	ret = reload_file_(TEST_XML);
 	ck_assert_int_eq(unlink(TEST_XML), 0);
 
 	return (ret);
@@ -292,8 +316,7 @@ expect_printed_(const char *text)
 static void
 test_cfgfile_rw_(const char *cfgfile)
 {
-	ck_assert_int_eq(cfg_set_program_config_file(cfgfile, NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(cfgfile), 0);
 	ck_assert_int_eq(reload_printed_(), 0);
 }
 
@@ -313,71 +336,43 @@ START_TEST(test_reload)
 	stream_t	test_stream;
 
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-file_template.xml");
-	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-file_template.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-file_template.xml"),
+	    0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-full.xml");
-	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-full.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-full.xml"), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-metadata.xml");
-	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-metadata.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-metadata.xml"), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-minimal.xml");
-	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-minimal.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-minimal.xml"), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-stdin.xml");
-	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-stdin.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-stdin.xml"), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-video.xml");
-	ck_assert_int_eq(cfg_set_program_config_file(EXAMPLESDIR "/ezstream-video.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-video.xml"), 0);
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad2.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad3.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad4.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad5.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad6.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad7.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
-	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-nonexistent.xml",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad.xml"), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad2.xml"), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad3.xml"), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad4.xml"), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad5.xml"), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad6.xml"), -1);
+	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad7.xml"), -1);
 }
 END_TEST
 
@@ -400,8 +395,7 @@ START_TEST(test_unknown_elements)
 	size_t		 i;
 
 	log_libc.vsyslog = capture_unknown_;
-	ck_assert_int_eq(cfg_set_program_config_file(UNKNOWN_XML, NULL), 0);
-	ck_assert_int_eq(cfg_file_reload(), 0);
+	ck_assert_int_eq(reload_file_(UNKNOWN_XML), 0);
 	ck_assert_uint_eq(num_unknown_msgs,
 	    sizeof(expected) / sizeof(expected[0]));
 	for (i = 0; i < num_unknown_msgs; i++)
@@ -790,10 +784,18 @@ END_TEST
 
 START_TEST(test_parse)
 {
-	ck_assert_int_eq(cfgfile_xml_parse(EXAMPLESDIR "/ezstream-minimal.xml"),
-	    0);
-	ck_assert_int_eq(cfgfile_xml_parse(SRCDIR "/config-nonexistent.xml"),
-	    -1);
+	int	fd;
+
+	fd = open_xml_(EXAMPLESDIR "/ezstream-minimal.xml");
+	ck_assert_int_eq(cfgfile_xml_parse("name.xml", fd), 0);
+	ck_assert_int_eq(close(fd), 0);
+
+	hooks_capture_log();
+	fd = open_xml_(SRCDIR "/config-bad2.xml");
+	ck_assert_int_eq(cfgfile_xml_parse("name.xml", fd), -1);
+	ck_assert_str_eq(hooks_logged(), "name.xml: not well-formed XML");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_int_eq(close(fd), 0);
 }
 END_TEST
 
@@ -813,38 +815,28 @@ END_TEST
 
 START_TEST(test_read)
 {
-	const char	*start = "name.xml: ";
 	xmlDocPtr	 doc;
 	int		 fd, saved;
 
 	hooks_capture_log();
 	saved = dup(STDIN_FILENO);
 	(void)close(STDIN_FILENO);
-	doc = cfgfile_xml_read("name.xml", EXAMPLESDIR "/ezstream-full.xml");
+	fd = open(EXAMPLESDIR "/ezstream-full.xml", O_RDONLY);
+	doc = cfgfile_xml_read("name.xml", fd);
 	if (0 <= saved) {
 		ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
 		ck_assert_int_eq(close(saved), 0);
 	}
-	ck_assert_ptr_ne(doc, NULL);
-	xmlFreeDoc(doc);
-
-	fd = hooks_next_fd();
-	doc = cfgfile_xml_read("name.xml", EXAMPLESDIR "/ezstream-full.xml");
+	ck_assert_int_eq(fd, STDIN_FILENO);
 	ck_assert_ptr_ne(doc, NULL);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 	xmlFreeDoc(doc);
 
-	ck_assert_ptr_eq(cfgfile_xml_read("name.xml",
-	    SRCDIR "/config-nonexistent.xml"), NULL);
-	ck_assert_int_eq(strncmp(hooks_logged(), start, strlen(start)), 0);
-	ck_assert_str_ne(hooks_logged(), "name.xml: not well-formed XML");
-	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-
-	ck_assert_ptr_eq(cfgfile_xml_read("name.xml",
-	    SRCDIR "/config-bad2.xml"), NULL);
+	fd = open_xml_(SRCDIR "/config-bad2.xml");
+	ck_assert_ptr_eq(cfgfile_xml_read("name.xml", fd), NULL);
 	ck_assert_str_eq(hooks_logged(), "name.xml: not well-formed XML");
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-	ck_assert_int_eq(hooks_next_fd(), fd);
+	ck_assert_int_eq(close(fd), 0);
 }
 END_TEST
 

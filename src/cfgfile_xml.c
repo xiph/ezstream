@@ -18,16 +18,12 @@
 # include "config.h"
 #endif /* HAVE_CONFIG_H */
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "cfg.h"
 #include "cfgfile_xml.h"
 #include "log.h"
-#include "xalloc.h"
 
 #include <libxml/parser.h>
 
@@ -517,18 +513,12 @@ cfgfile_xml_parse_encoders_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 }
 
 xmlDocPtr
-cfgfile_xml_read(const char *file, const char *path)
+cfgfile_xml_read(const char *file, int fd)
 {
 	xmlDocPtr	doc;
-	int		fd;
 
-	if (0 > (fd = open(path, O_RDONLY))) {
-		log_error("%s: %s", file, strerror(errno));
-		return (NULL);
-	}
 	/* External content is only loaded with XML_PARSE_NOENT or _DTD*. */
-	doc = xmlReadFd(fd, path, NULL, XML_PARSE_NONET);
-	(void)close(fd);
+	doc = xmlReadFd(fd, file, NULL, XML_PARSE_NONET);
 	if (!doc) {
 		log_error("%s: not well-formed XML", file);
 		return (NULL);
@@ -610,19 +600,13 @@ cfgfile_xml_read(const char *file, const char *path)
  *         ...
  */
 int
-cfgfile_xml_parse(const char *file)
+cfgfile_xml_parse(const char *file, int fd)
 {
 	xmlDocPtr	doc = NULL;
 	xmlNodePtr	cur = NULL;
 	int		error = 0;
-	char		*path;
 
-	path = cfg_file_check(file);
-	if (NULL == path)
-		goto error;
-
-	doc = cfgfile_xml_read(file, path);
-	xfree(path);
+	doc = cfgfile_xml_read(file, fd);
 	if (!doc)
 		goto error;
 	cur = xmlDocGetRootElement(doc);

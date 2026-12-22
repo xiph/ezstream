@@ -22,6 +22,8 @@
 
 #include <sys/stat.h>
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,7 +37,7 @@ static struct cfg_program	cfg_program;
 static struct cfg		cfg;
 
 static void	cfg_reset_(struct cfg *);
-static int	cfg_load_(void);
+static int	cfg_load_(int);
 
 static void
 cfg_reset_(struct cfg *c)
@@ -54,11 +56,11 @@ cfg_reset_(struct cfg *c)
 }
 
 static int
-cfg_load_(void)
+cfg_load_(int fd)
 {
 	switch (cfg_program.config_type) {
 	case CFG_TYPE_XMLFILE:
-		if (0 > cfgfile_xml_parse(cfg_program.config_file))
+		if (0 > cfgfile_xml_parse(cfg_program.config_file, fd))
 			return (-1);
 		break;
 	default:
@@ -83,10 +85,10 @@ cfg_exit(void)
 }
 
 int
-cfg_file_reload(void)
+cfg_file_reload(int fd)
 {
 	cfg_reset_(&cfg);
-	return (cfg_load_());
+	return (cfg_load_(fd));
 }
 
 int
@@ -97,22 +99,28 @@ cfg_check(const char **not_used)
 	return (0);
 }
 
-char *
-cfg_file_check(const char *file)
+int
+cfg_file_open(const char *file)
 {
 	struct stat	 st;
 	char		*resolved;
+	int		 fd;
 
 	resolved = util_trusted_file(file, &st);
 	if (NULL == resolved)
-		return (NULL);
+		return (-1);
 
 	if (st.st_mode & S_IROTH)
 		log_warning("%s: world readable", file);
 	else if (st.st_mode & S_IRGRP)
 		log_notice("%s: group readable", file);
 
-	return (resolved);
+	fd = open(resolved, O_RDONLY);
+	if (0 > fd)
+		log_error("%s: %s", file, strerror(errno));
+	xfree(resolved);
+
+	return (fd);
 }
 
 int

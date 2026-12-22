@@ -1009,6 +1009,16 @@ scenarios:
 
   # -------------------------------------------------------- configuration
 
+  - id: config-from-fifo
+    title: A configuration that can be read only once
+    refs: ["multi-output story 3"]
+    status: expected
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"}
+    setup: "mkfifo -m 0600 {dir}/fifo.xml; write the configuration into it
+      once"
+    run: {command: "{ezstream} -vv -c {dir}/fifo.xml"}
+    expect: {exit: 0, log_contains: ["streaming: A"]}
+
   - id: config-without-default-stream
     title: Configurations without a usable stream
     refs: ["GH#42"]
