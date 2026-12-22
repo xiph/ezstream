@@ -41,9 +41,9 @@ maintainer in the current conversation take precedence over this file.
 - The compatibility promise covers the configuration file, the command line,
   signals, and the external-program contracts (man page section SCRIPTING).
   Changing them requires a major version; additions don't. Making something
-  work that never worked as documented counts as an addition. Rejecting an
-  ambiguous configuration doesn't require a major version either, if the
-  error says where and what to change.
+  work that never worked as documented counts as an addition. Rejecting a
+  configuration that is ambiguous or that ezstream can't realize doesn't
+  require a major version either, if the error says where and what to change.
 - A fix addresses only its defect and MUST NOT change the behaviour of
   existing configurations beyond it. Before calling something a regression,
   check older releases (tags `release_X_Y_Z`).
