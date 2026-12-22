@@ -18,6 +18,8 @@ noinst_HEADERS	 = \
 	log_private.h \
 	mdata.h \
 	playlist.h \
+	process.h \
+	process_private.h \
 	reencode.h \
 	stream.h \
 	stream_private.h \
@@ -49,6 +51,7 @@ libezstream_la_SOURCES = \
 	cmdline.c \
 	mdata.c \
 	playlist.c \
+	process.c \
 	reencode.c \
 	stream.c \
 	track.c

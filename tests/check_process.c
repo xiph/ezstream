@@ -1,0 +1,569 @@
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+
+#include <check.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "process.h"
+#include "process_private.h"
+#include "xalloc.h"
+
+#define DIR_A		BUILDDIR "/check_process-a"
+#define DIR_B		BUILDDIR "/check_process-b"
+#define LONG_NAME	"check_process-01234567890123456789012345678901"
+#define TIMEOUT_MS	5000
+#define FIRST_FD	20
+#define NUM_FDS 	64
+
+Suite * process_suite(void);
+void	setup_checked(void);
+void	teardown_checked(void);
+
+static void	create_file_(const char *, mode_t);
+static void	expect_path_(const char *, const char *);
+static int	open_fds_(void);
+static int	start_(struct process *, const char *, int [2]);
+static void	expect_output_(int, const char *);
+static void	end_(struct process *);
+static pid_t	start_control_(struct process *, int [2]);
+static int	pipe_numbered_(int [2]);
+static int	pipe_fail_(int [2]);
+static pid_t	fork_fail_(void);
+static pid_t	fork_fail_late_(void);
+static void	expect_failure_(const char *, int);
+static void	interrupt_(int);
+
+static struct process_libc	saved_libc;
+static char			*saved_path;
+static int			calls_left;
+static int			next_fd;
+static int			started_fd;
+
+static void
+create_file_(const char *path, mode_t mode)
+{
+	int	fd;
+
+	(void)unlink(path);
+	fd = open(path, O_CREAT | O_WRONLY, 0600);
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(close(fd), 0);
+	ck_assert_int_eq(chmod(path, mode), 0);
+}
+
+static void
+expect_path_(const char *name, const char *expected)
+{
+	char	*path = process_path(name);
+
+	if (NULL == expected) {
+		ck_assert_ptr_eq(path, NULL);
+		return;
+	}
+	ck_assert_str_eq(path, expected);
+	xfree(path);
+}
+
+static int
+open_fds_(void)
+{
+	int	fd, num = 0;
+
+	for (fd = 0; fd < NUM_FDS; fd++)
+		num += (-1 != fcntl(fd, F_GETFD));
+
+	return (num);
+}
+
+static int
+start_(struct process *p, const char *script, int output[2])
+{
+	char	 sh[] = "sh", option[] = "-c";
+	char	 name[] = "name", arg[] = "arg";
+	char	*argv[6];
+	int	 saved[3], fd, ret, error;
+
+	argv[0] = sh;
+	argv[1] = option;
+	argv[2] = xstrdup(script);
+	argv[3] = name;
+	argv[4] = arg;
+	argv[5] = NULL;
+	ck_assert_int_eq(pipe(output), 0);
+	ck_assert_int_eq(fcntl(output[0], F_SETFD, FD_CLOEXEC), 0);
+	started_fd = output[0];
+	(void)fflush(NULL);
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+		saved[fd] = fcntl(fd, F_DUPFD, 3);
+		ck_assert_int_ge(saved[fd], 0);
+		(void)fcntl(saved[fd], F_SETFD, FD_CLOEXEC);
+	}
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+		(void)dup2(output[1], fd);
+	(void)close(output[1]);
+
+	ret = process_start(p, "/bin/sh", argv);
+	error = errno;
+
+	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+		(void)dup2(saved[fd], fd);
+		(void)close(saved[fd]);
+	}
+	xfree(argv[2]);
+	errno = error;
+
+	return (ret);
+}
+
+static void
+expect_output_(int fd, const char *expected)
+{
+	struct pollfd	pfd;
+	char		output[BUFSIZ];
+	size_t		len = 0;
+	ssize_t 	n;
+
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	do {
+		ck_assert_int_eq(poll(&pfd, 1, TIMEOUT_MS), 1);
+		n = read(fd, output + len, sizeof(output) - len - 1);
+		ck_assert_int_ge(n, 0);
+		len += (size_t)n;
+	} while (0 < n);
+	output[len] = '\0';
+	ck_assert_str_eq(output, expected);
+	ck_assert_int_eq(close(fd), 0);
+}
+
+static void
+end_(struct process *p)
+{
+	process_unwatch(p);
+	ck_assert_int_eq(kill(-p->pid, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(p->pid, NULL, 0), p->pid);
+}
+
+START_TEST(test_process_path)
+{
+	(void)mkdir(DIR_A, 0700);
+	(void)mkdir(DIR_B, 0700);
+	(void)mkdir(DIR_A "/tool", 0700);
+	create_file_(DIR_A "/plain", 0600);
+	create_file_(DIR_B "/tool", 0700);
+	create_file_(DIR_B "/plain", 0700);
+	create_file_(DIR_B "/" LONG_NAME, 0700);
+	create_file_(BUILDDIR "/check_process-here", 0700);
+
+	ck_assert_int_eq(setenv("PATH", DIR_A ":" DIR_B, 1), 0);
+	expect_path_(DIR_B "/tool", DIR_B "/tool");
+	expect_path_("tool", DIR_B "/tool");
+	expect_path_("plain", DIR_B "/plain");
+	expect_path_(LONG_NAME, DIR_B "/" LONG_NAME);
+	expect_path_("missing", NULL);
+	expect_path_("check_process-here", NULL);
+	expect_path_(DIR_A "/tool", NULL);
+	expect_path_(DIR_A "/plain", NULL);
+	expect_path_(DIR_A "/missing", NULL);
+	expect_path_("", NULL);
+	expect_path_(NULL, NULL);
+
+	ck_assert_int_eq(setenv("PATH", DIR_B ":" DIR_A, 1), 0);
+	expect_path_("tool", DIR_B "/tool");
+	ck_assert_int_eq(setenv("PATH", DIR_A "::" DIR_B, 1), 0);
+	expect_path_("check_process-here", "./check_process-here");
+	ck_assert_int_eq(setenv("PATH", "", 1), 0);
+	expect_path_("check_process-here", "./check_process-here");
+	expect_path_("tool", NULL);
+	ck_assert_int_eq(unsetenv("PATH"), 0);
+	expect_path_("check_process-here", NULL);
+	expect_path_(DIR_B "/tool", DIR_B "/tool");
+
+	ck_assert_int_eq(unlink(BUILDDIR "/check_process-here"), 0);
+	ck_assert_int_eq(unlink(DIR_B "/" LONG_NAME), 0);
+	ck_assert_int_eq(unlink(DIR_B "/plain"), 0);
+	ck_assert_int_eq(unlink(DIR_B "/tool"), 0);
+	ck_assert_int_eq(unlink(DIR_A "/plain"), 0);
+	ck_assert_int_eq(rmdir(DIR_A "/tool"), 0);
+	ck_assert_int_eq(rmdir(DIR_B), 0);
+	ck_assert_int_eq(rmdir(DIR_A), 0);
+}
+END_TEST
+
+START_TEST(test_process_start)
+{
+	struct process	p;
+	int		output[2], num_fds, i;
+
+	num_fds = open_fds_();
+	ck_assert_int_eq(setenv("CHECK_PROCESS", "environment", 1), 0);
+	ck_assert_int_eq(start_(&p,
+	    "echo $0 $1 $CHECK_PROCESS; exec sleep 60 <&- >&- 2>&-", output),
+	    0);
+	expect_output_(output[0], "name arg environment\n");
+
+	ck_assert_int_eq(getpgid(p.pid), p.pid);
+	ck_assert_int_eq(getsid(p.pid), p.pid);
+	for (i = 0; getsid(p.watcher) != p.watcher && i < TIMEOUT_MS; i++)
+		(void)poll(NULL, 0, 1);
+	ck_assert_int_eq(getsid(p.watcher), p.watcher);
+	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
+	end_(&p);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
+static int
+pipe_numbered_(int fds[2])
+{
+	int	i, fd;
+
+	if (0 > pipe(fds))
+		return (-1);
+	for (i = 0; i < 2; i++) {
+		fd = fcntl(fds[i], F_DUPFD, next_fd);
+		ck_assert_int_eq(fd, next_fd++);
+		ck_assert_int_eq(close(fds[i]), 0);
+		fds[i] = fd;
+	}
+
+	return (0);
+}
+
+START_TEST(test_process_start_descriptors)
+{
+	struct process	p;
+	char		script[BUFSIZ];
+	int		output[2];
+
+	next_fd = FIRST_FD;
+	process_libc.pipe = pipe_numbered_;
+	(void)snprintf(script, sizeof(script), "for fd in %d %d %d %d; do"
+	    " (: </dev/fd/$fd) 2>/dev/null && echo $fd; done", FIRST_FD,
+	    FIRST_FD + 1, FIRST_FD + 2, FIRST_FD + 3);
+	ck_assert_int_eq(start_(&p, script, output), 0);
+	ck_assert_int_eq(next_fd, FIRST_FD + 4);
+	expect_output_(output[0], "");
+	process_unwatch(&p);
+	ck_assert_int_eq(waitpid(p.pid, NULL, 0), p.pid);
+}
+END_TEST
+
+START_TEST(test_process_start_signals)
+{
+	struct process	p;
+	sigset_t	mask;
+	int		output[2], status;
+
+	ck_assert_int_eq(start_(&p, "kill -HUP $$; kill -USR1 $$;"
+	    " kill -USR2 $$; echo alive; kill -TERM $$; echo alive", output),
+	    0);
+	expect_output_(output[0], "alive\n");
+	ck_assert_int_eq(waitpid(p.pid, &status, 0), p.pid);
+	ck_assert(WIFSIGNALED(status));
+	ck_assert_int_eq(WTERMSIG(status), SIGTERM);
+	process_unwatch(&p);
+
+	ck_assert_int_eq(sigprocmask(SIG_SETMASK, NULL, &mask), 0);
+	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
+	ck_assert_int_eq(sigismember(&mask, SIGHUP), 0);
+}
+END_TEST
+
+static void
+interrupt_(int sig)
+{
+	(void)sig;
+}
+
+START_TEST(test_process_start_interrupted)
+{
+	struct sigaction	act, saved;
+	struct itimerval	often, never;
+	struct process		p;
+	int			output[2], i, ret;
+
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = interrupt_;
+	ck_assert_int_eq(sigaction(SIGALRM, &act, &saved), 0);
+	memset(&never, 0, sizeof(never));
+	often = never;
+	often.it_value.tv_usec = often.it_interval.tv_usec = 50;
+	for (i = 0; i < 20; i++) {
+		ck_assert_int_eq(setitimer(ITIMER_REAL, &often, NULL), 0);
+		ret = start_(&p, "exec sleep 60", output);
+		if (0 == ret)
+			process_unwatch(&p);
+		ck_assert_int_eq(setitimer(ITIMER_REAL, &never, NULL), 0);
+		ck_assert_int_eq(ret, 0);
+		ck_assert_int_eq(waitpid(p.watcher, NULL, WNOHANG), -1);
+		ck_assert_int_eq(errno, ECHILD);
+		ck_assert_int_eq(kill(-p.pid, SIGKILL), 0);
+		ck_assert_int_eq(waitpid(p.pid, NULL, 0), p.pid);
+		ck_assert_int_eq(close(output[0]), 0);
+	}
+	ck_assert_int_eq(sigaction(SIGALRM, &saved, NULL), 0);
+}
+END_TEST
+
+START_TEST(test_process_unwatch)
+{
+	struct process	p;
+	int		output[2], num_fds;
+
+	num_fds = open_fds_();
+	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
+	process_unwatch(&p);
+	ck_assert_int_eq(close(output[0]), 0);
+	ck_assert_int_eq(open_fds_(), num_fds);
+	ck_assert_int_eq(waitpid(p.watcher, NULL, WNOHANG), -1);
+	ck_assert_int_eq(errno, ECHILD);
+	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(kill(-p.pid, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(p.pid, NULL, 0), p.pid);
+}
+END_TEST
+
+/*
+ * Every process involved inherits the write end of `alive`, so reading it
+ * comes to an end only when all of them have ended.
+ */
+static pid_t
+start_control_(struct process *p, int alive[2])
+{
+	int	ready[2], output[2];
+	pid_t	control;
+
+	ck_assert_int_eq(pipe(alive), 0);
+	ck_assert_int_eq(pipe(ready), 0);
+	(void)fflush(NULL);
+	control = fork();
+	if (0 == control) {
+		if (0 != start_(p, "sleep 60 & sleep 60", output) ||
+		    (ssize_t)sizeof(*p) != write(ready[1], p, sizeof(*p)))
+			_exit(1);
+		for (;;)
+			(void)pause();
+	}
+	ck_assert_int_gt(control, 0);
+	ck_assert_int_eq(close(alive[1]), 0);
+	ck_assert_int_eq(close(ready[1]), 0);
+	ck_assert_int_eq(read(ready[0], p, sizeof(*p)), (int)sizeof(*p));
+	ck_assert_int_eq(close(ready[0]), 0);
+
+	return (control);
+}
+
+START_TEST(test_process_watcher)
+{
+	struct process	p;
+	int		alive[2];
+	pid_t		control;
+
+	control = start_control_(&p, alive);
+	ck_assert_int_eq(kill(control, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(control, NULL, 0), control);
+	expect_output_(alive[0], "");
+}
+END_TEST
+
+START_TEST(test_process_watcher_signals)
+{
+	static const int	ignored[] = {
+		SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2, SIGSTOP, SIGCONT
+	};
+	struct process		p;
+	size_t			i;
+	int			alive[2];
+	pid_t			control;
+
+	control = start_control_(&p, alive);
+	for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++)
+		ck_assert_int_eq(kill(p.watcher, ignored[i]), 0);
+	(void)poll(NULL, 0, 100);
+	ck_assert_int_eq(kill(p.watcher, 0), 0);
+	ck_assert_int_eq(kill(-p.pid, 0), 0);
+	ck_assert_int_eq(kill(control, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(control, NULL, 0), control);
+	expect_output_(alive[0], "");
+}
+END_TEST
+
+START_TEST(test_process_watcher_waits_for_the_end)
+{
+	struct process	p;
+	int		output[2], status;
+
+	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
+	ck_assert_int_eq(write(p.lifeline, "x", 1), 1);
+	(void)poll(NULL, 0, 100);
+	ck_assert_int_eq(waitpid(p.watcher, NULL, WNOHANG), 0);
+	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(close(p.lifeline), 0);
+	ck_assert_int_eq(waitpid(p.watcher, &status, 0), p.watcher);
+	ck_assert_int_eq(status, 0);
+	ck_assert_int_eq(waitpid(p.pid, &status, 0), p.pid);
+	ck_assert(WIFSIGNALED(status));
+	ck_assert_int_eq(WTERMSIG(status), SIGKILL);
+	expect_output_(output[0], "");
+}
+END_TEST
+
+static int
+pipe_fail_(int fds[2])
+{
+	if (0 < calls_left--)
+		return (pipe(fds));
+	errno = EMFILE;
+	return (-1);
+}
+
+static pid_t
+fork_fail_(void)
+{
+	if (0 < calls_left--)
+		return (fork());
+	errno = EAGAIN;
+	return (-1);
+}
+
+static pid_t
+fork_fail_late_(void)
+{
+	char	line[sizeof("started\n") - 1];
+
+	if (0 == calls_left)
+		ck_assert_int_eq(read(started_fd, line, sizeof(line)),
+		    (int)sizeof(line));
+	return (fork_fail_());
+}
+
+static void
+expect_failure_(const char *path, int error)
+{
+	struct process	p;
+	sigset_t	mask;
+	char		sh[] = "sh", option[] = "-c", script[] = "sleep 60";
+	char		*argv[4];
+	int		num_fds, ret;
+
+	argv[0] = sh;
+	argv[1] = option;
+	argv[2] = script;
+	argv[3] = NULL;
+	num_fds = open_fds_();
+	ret = process_start(&p, path, argv);
+	ck_assert_int_eq(errno, error);
+	ck_assert_int_eq(ret, -1);
+	ck_assert_int_eq(open_fds_(), num_fds);
+	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
+	ck_assert_int_eq(errno, ECHILD);
+	ck_assert_int_eq(sigprocmask(SIG_SETMASK, NULL, &mask), 0);
+	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
+}
+
+START_TEST(test_process_start_fails)
+{
+	int	i;
+
+	create_file_(BUILDDIR "/check_process-plain", 0600);
+	expect_failure_(BUILDDIR "/check_process-plain", EACCES);
+	ck_assert_int_eq(unlink(BUILDDIR "/check_process-plain"), 0);
+	expect_failure_(BUILDDIR "/check_process-missing", ENOENT);
+
+	process_libc.pipe = pipe_fail_;
+	for (i = 0; i < 2; i++) {
+		calls_left = i;
+		expect_failure_("/bin/sh", EMFILE);
+	}
+	process_libc = saved_libc;
+	process_libc.fork = fork_fail_;
+	for (i = 0; i < 2; i++) {
+		calls_left = i;
+		expect_failure_("/bin/sh", EAGAIN);
+	}
+}
+END_TEST
+
+START_TEST(test_process_start_fails_late)
+{
+	struct process	p;
+	int		output[2];
+
+	process_libc.fork = fork_fail_late_;
+	calls_left = 1;
+	ck_assert_int_eq(start_(&p, "sleep 60 & echo started; wait",
+	    output), -1);
+	ck_assert_int_eq(errno, EAGAIN);
+	expect_output_(output[0], "");
+}
+END_TEST
+
+Suite *
+process_suite(void)
+{
+	Suite	*s;
+	TCase	*tc_process;
+
+	s = suite_create("Process");
+
+	tc_process = tcase_create("Process");
+	tcase_add_checked_fixture(tc_process, setup_checked, teardown_checked);
+	tcase_add_test(tc_process, test_process_path);
+	tcase_add_test(tc_process, test_process_start);
+	tcase_add_test(tc_process, test_process_start_descriptors);
+	tcase_add_test(tc_process, test_process_start_signals);
+	tcase_add_test(tc_process, test_process_start_interrupted);
+	tcase_add_test(tc_process, test_process_unwatch);
+	tcase_add_test(tc_process, test_process_watcher);
+	tcase_add_test(tc_process, test_process_watcher_signals);
+	tcase_add_test(tc_process, test_process_watcher_waits_for_the_end);
+	tcase_add_test(tc_process, test_process_start_fails);
+	tcase_add_test(tc_process, test_process_start_fails_late);
+	suite_add_tcase(s, tc_process);
+
+	return (s);
+}
+
+void
+setup_checked(void)
+{
+	saved_libc = process_libc;
+	saved_path = xstrdup(getenv("PATH"));
+}
+
+void
+teardown_checked(void)
+{
+	process_libc = saved_libc;
+	(void)setenv("PATH", saved_path, 1);
+	xfree(saved_path);
+}
+
+int
+main(void)
+{
+	int	 num_failed;
+	Suite	*s;
+	SRunner *sr;
+
+	s = process_suite();
+	sr = srunner_create(s);
+
+	srunner_run_all(sr, CK_NORMAL);
+	num_failed = srunner_ntests_failed(sr);
+	srunner_free(sr);
+
+	if (num_failed)
+		return (1);
+	return (0);
+}
