@@ -1,5 +1,8 @@
 Changes in x.x, released on YYYY-MM-DD:
 
+ * Fix ezstream-cfgmigrate, preventing invaid or wrong configurations
+ * Reject configuration files with a DOCTYPE declaration, preventing XML-
+   based attacks
  * Reject ambiguous configurations: metadata format strings and en-/decoder
    settings with overlapping placeholders, and blocks without a <name />
    or with a duplicate one if there are multiple blocks of the same kind
@@ -7,7 +10,7 @@ Changes in x.x, released on YYYY-MM-DD:
  * Unbreak automatic reconnecting to a server with libshout 2.4.2+.
  * Ezstream no longer interprets playlist entries named "stdin" as anything
    but a file.
- * Various bug fixes
+ * Various bug fixes and resilience improvements
 
 
 
