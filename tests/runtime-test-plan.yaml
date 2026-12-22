@@ -49,6 +49,7 @@ environment:
         (answer_delay_after_drop N: only once drop_after_bytes has struck)"
       - "option metadata_delay N: wait N seconds before answering a metadata
         request"
+      - "option stop_reading: accept the source connection, then read nothing"
     known_libshout_behaviour:
       - "libshout opens a 0-byte source connection before the real one;
         count only connections that received data"
@@ -71,6 +72,12 @@ environment:
         -vv shows info level; 'metadata unchanged' needs -vvv"
       - "Always run under a hard time limit that also kills (e.g.
         'timeout -k 5 90')"
+      - "Find leftover processes by an environment variable that is unique
+        to the run: programs inherit it, but may leave ezstream's process
+        group and session"
+      - "'still_running_after_s: N' means that ezstream has not ended N
+        seconds after the signal; the harness then kills it, and
+        expectations about the end don't apply"
       - "Character set conversion meets real locales only here; the unit
         tests pin the codeset. Scenarios marked with an ISO-8859-1 locale need
         one; if only C and C.UTF-8 are installed, build a private one with
@@ -126,6 +133,11 @@ media:
       -f lavfi -i sine=duration=10 -c:v mpeg4 -c:a aac -shortest {out}"
   A.ogg ... E.ogg:
     make: "five 4 s Vorbis files, distinct names; any content"
+  noise.mkv:
+    make: "ffmpeg -f lavfi -i nullsrc=size=640x480:rate=25:duration=3,geq=random(1)*255:128:128
+      -c:v mpeg4 -q:v 2 {out}"
+    note: "about 9 MB/s, so that a server that stops reading blocks ezstream
+      within seconds"
   repository fixtures:
     - "{src}/tests/test01-artist+album+title.ogg (artist 'test artist', title 'test title')"
     - "{src}/tests/test02-whitespace.ogg (tags with extra whitespace)"
@@ -218,45 +230,6 @@ scenarios:
       log_contains: ["too many errors; giving up"]
       server: {bytes: 0}
       duration_s: "well under 1"
-
-  - id: stdin-sigterm-while-blocked
-    title: SIGTERM while ezstream waits for input data
-    refs: ["known issue of the blocking design (SA_RESTART since ea8d29f)"]
-    status: known-issue
-    config: {intake: "<type>stdin</type>"}
-    run:
-      stdin: "a pipe whose writer sends nothing and exits after 12 s"
-      signals: [{at_s: 2, signal: TERM}]
-    expect:
-      exit: 0
-      log_contains: ["INT or TERM signal received"]
-      duration_s: "about 12 (exits only when the writer closes the pipe)"
-      notes: "SA_RESTART restarts the blocked read(), so signals take effect
-        only once the input delivers data or ends; the TERM notice is logged
-        at exit.  With data flowing, TERM takes effect at once (see
-        exit-status/sigterm-mid-stream).  Signalling the whole process group
-        masks it, because the producer ends too.  A non-blocking design
-        should exit soon after the signal"
-    variants:
-      - id: decoder-stalls
-        config:
-          stream_extra: "<encoder>E</encoder>"
-          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
-          blocks: |
-            <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
-            <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
-        files:
-          dec.sh: |
-            #!/bin/sh
-            sleep 12
-            exec cat "$1"
-          list.m3u: "{media:tone8.ogg}\n"
-        run: {stdin: "/dev/null"}
-        expect:
-          duration_s: "about 12 (exits once the decoder's first data
-            arrives)"
-          server: {bytes: "one read of up to 4 KiB, sent after the data
-            arrives"}
 
   - id: stdin-closed-at-start
     title: Closed standard descriptors at start behave like /dev/null
@@ -513,15 +486,6 @@ scenarios:
     refs: [2a2357e]
     status: expected
     variants:
-      - id: sigterm-mid-stream
-        config: {intake: "<filename>{dir}/long.m3u</filename>"}
-        files: {long.m3u: "{media:tone8.ogg}, repeated 10 times"}
-        run: {signals: [{at_s: 3, signal: TERM}]}
-        expect:
-          exit: 0
-          log_contains: ["INT or TERM signal received"]
-          duration_s: "well under 1 after the signal (the signal interrupts
-            libshout's pacing sleep)"
       - id: server-lost-reconnect-gives-up
         config:
           server_extra: "<reconnect_attempts>1</reconnect_attempts>"
@@ -550,6 +514,243 @@ scenarios:
           holder; start with -p it, then SIGTERM"
         expect: "the file holds only the new PID while running and is
           removed after SIGTERM"
+
+  # ------------------------------------------------------------- shutdown
+
+  - id: shutdown
+    title: TERM and INT end ezstream and everything it started
+    refs: ["multi-output story 3, R10.1, R11.1, R11.2"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run:
+      args: "-p {dir}/ezstream.pid"
+      signals: "TERM in one run, INT in another; here while data flows, in
+        the variants once their state is reached"
+    expect:
+      exit: 0
+      log_contains: ["INT or TERM signal received"]
+      exit_after_s: "well under 1"
+      processes_left: none
+      notes: "the pidfile is gone once ezstream has ended by itself"
+    variants:
+      - id: programs-running
+        config:
+          stream_extra: "<encoder>E</encoder>"
+          blocks: |
+            <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+            <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+        files:
+          dec.sh: |
+            #!/bin/sh
+            while cat "$1"; do :; done
+      - id: decoder-ignores-write-errors
+        status: known-issue
+        config: "as programs-running"
+        files:
+          dec.sh: |
+            #!/bin/sh
+            cat "$1"
+            while :; do echo x 2>/dev/null; sleep 0.2; done
+        expect:
+          still_running_after_s: 3
+          notes: "programs inherit ezstream's ignored SIGPIPE, and ezstream
+            waits for them"
+      - id: stdin-stalls
+        status: known-issue
+        config: {intake: "<type>stdin</type>"}
+        run: {stdin: "a pipe whose writer sends nothing and exits after 5 s"}
+        expect:
+          exit_after_s: "only once the writer closes the pipe"
+          notes: "SA_RESTART restarts the blocked read() (since ea8d29f)"
+      - id: fifo-without-writer
+        status: known-issue
+        config: {intake: "<filename>{dir}/live.ogg</filename>"}
+        setup: "mkfifo {dir}/live.ogg"
+        expect: {still_running_after_s: 3}
+      - id: decoder-stalls
+        status: known-issue
+        config: "as programs-running"
+        files:
+          dec.sh: |
+            #!/bin/sh
+            sleep 5
+            exec cat "$1"
+        expect:
+          exit_after_s: "only once the decoder's first data arrives"
+          server: {bytes: "one read of up to 4 KiB, sent after the data
+            arrives"}
+      - id: decoder-stalls-ctrl-c
+        config: "as programs-running"
+        files: "as decoder-stalls"
+        run: {signals: "INT to the process group ezstream was started in, as
+          a terminal does for Ctrl-C"}
+      - id: connect-server-silent
+        status: known-issue
+        run: {server: {answer_delay: "longer than the run"}}
+        expect:
+          exit: 1
+          log_contains: ["initial server connection failed"]
+          log_absent: ["INT or TERM signal received"]
+      - id: connect-tcp-unanswered
+        status: known-issue
+        run: {server: "a listening socket whose queue is full, so that the
+          connection is never established"}
+        expect: {still_running_after_s: 3}
+      - id: connect-lookup-unanswered
+        status: known-issue
+        run: {environment: "getaddrinfo() takes 5 s, signals or not, then
+          fails"}
+        expect:
+          exit: 1
+          exit_after_s: "only once the lookup has failed"
+          log_contains: ["initial server connection failed"]
+          log_absent: ["INT or TERM signal received"]
+      - id: between-reconnects
+        run: {server: "stops at 2 s; signal 0.5 s after the failed attempt #1"}
+        expect: {log_absent: ["attempt #3"]}
+      - id: between-reconnects-then-server-silent
+        status: known-issue
+        run: {server: "stops at 2 s and comes back after the failed attempt
+          #1, but never answers; signal 0.5 s after the attempt"}
+        expect:
+          log_contains: ["attempt #2"]
+          still_running_after_s: 3
+          notes: "the signal ends the wait between the attempts, and nothing
+            ends the next attempt"
+      - id: reconnect-server-silent
+        run: {server: {drop_after_bytes: 4000, answer_delay_after_drop: "longer than the run"}}
+        expect: {log_contains: ["attempt #1"]}
+      - id: metadata-unanswered
+        config: {format: MP3, intake: "<filename>{media:a44.mp3}</filename>"}
+        run: {server: {metadata_delay: "longer than the run"}}
+      - id: server-stops-reading
+        status: known-issue
+        config: {format: Matroska, intake: "<filename>{media:noise.mkv}</filename>"}
+        run: {server: {stop_reading: true}, signals: "once the kernel takes no
+          more data"}
+        expect: {still_running_after_s: 3}
+      - id: playlist-program-running
+        status: known-issue
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
+        files:
+          prog.sh: |
+            #!/bin/sh
+            sleep 5
+            echo "{media:A.ogg}"
+        expect: {exit_after_s: "only once the program has ended"}
+      - id: metadata-program-running
+        status: known-issue
+        config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
+        files:
+          meta.sh: |
+            #!/bin/sh
+            sleep 5
+            echo x
+        expect:
+          still_running_after_s: 3
+          notes: "it runs four times: artist, album, title, everything"
+      - id: stderr-blocked
+        status: known-issue
+        run: {stderr: "a pipe that is full and never read"}
+        expect: {still_running_after_s: 3}
+      - id: stdout-blocked
+        status: known-issue
+        run: {args: "-r", stdout: "a pipe that is full and never read"}
+        expect: {still_running_after_s: 3}
+
+  - id: nothing-left-behind
+    title: Nothing a program started outlives ezstream
+    refs: ["multi-output story 3, R11.1"]
+    status: known-issue
+    config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
+    files:
+      prog.sh: |
+        #!/bin/sh
+        # One file, then an empty line.
+        sleep 30 >/dev/null 2>&1 &
+        m="$(dirname "$0")/marker"
+        if [ -e "$m" ]; then echo ""; else touch "$m"; echo "{media:A.ogg}"; fi
+    variants:
+      - id: after-term
+        run: {signals: [{after_log: "streaming: ", signal: TERM}]}
+        expect: {exit: 0, processes_left: ["sleep, 1 s after the exit"]}
+      - id: after-the-last-track
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
+        expect: {exit: 0, processes_left: ["sleep, twice, 1 s after the exit"]}
+      - id: after-giving-up
+        config: {server_extra: "<reconnect_attempts>1</reconnect_attempts>"}
+        files: {prog.sh: "as above, but prints {media:tone10.ogg}"}
+        run: {actions: [{after_log: "streaming: ", stop_server: true}]}
+        expect:
+          exit: 1
+          log_contains: ["reconnect failed: giving up"]
+          processes_left: ["sleep, 1 s after the exit"]
+      - id: own-session
+        status: expected
+        files:
+          prog.sh: |
+            #!/bin/sh
+            setsid sleep 30 >/dev/null 2>&1 &
+            echo "{media:A.ogg}"
+        run: {signals: [{after_log: "streaming: ", signal: TERM}]}
+        expect:
+          exit: 0
+          processes_left: ["sleep, 1 s after the exit"]
+          notes: "a program that creates its own session is on its own"
+
+  - id: kill-9
+    title: SIGKILL to the pidfile's process ends the stream at once
+    refs: ["multi-output story 3, R5.1"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run:
+      args: "-p {dir}/ezstream.pid"
+      signals: "KILL to the PID in the pidfile; here while data flows, in the
+        variants once their state is reached"
+    expect:
+      killed_by: KILL
+      server: "sees the connection close well under 1 s later"
+      processes_left: "none, 1 s after the exit"
+    variants:
+      - id: stdin-stalls
+        config: {intake: "<type>stdin</type>"}
+        run: {stdin: "a pipe whose writer sends nothing"}
+      - id: decoder-stalls
+        status: known-issue
+        config: "as shutdown/programs-running"
+        files: {dec.sh: "sleeps 30 s, then prints the file"}
+        expect:
+          server: "sees the connection close only when the programs have
+            ended: they inherited it"
+          processes_left: ["cat, dec.sh, sh and sleep, 1 s after the exit"]
+
+  - id: signals-to-every-process
+    title: A signal to every ezstream process counts once
+    refs: ["multi-output story 3, R6.3"]
+    status: expected
+    config: {intake: "<filename>{dir}/list.m3u</filename>"}
+    files: {list.m3u: "{media:tone8.ogg}, repeated 6 times"}
+    run:
+      signals: "USR1 to every ezstream process of the run at 2 s, as killall
+        does; TERM to the pidfile's process at 5 s"
+    expect:
+      exit: 0
+      log_count: {"skipping current track": 1, "streaming: ": 2}
+    variants:
+      - id: hup
+        run: {signals: "HUP to every process at 2 s; USR1 at 3 s and TERM at
+          5 s to the pidfile's process"}
+        expect:
+          log_count: {"HUP signal received": 1, "rereading playlist": 1}
+      - id: usr2
+        run: {signals: "USR2 to every process at 2 s; TERM to the pidfile's
+          process at 5 s"}
+        config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
+        files: {meta.sh: "counts its runs in {dir}/runs and prints a line"}
+        expect:
+          log_count: {"streaming: ": 1}
+          notes: "the metadata program runs eight times: four times at the
+            start of the track and four times for the signal"
 
   # ------------------------------------------------ untrusted data, trust
 
@@ -1346,16 +1547,6 @@ scenarios:
           Unless ezstream closes the handle before each attempt, every later
           attempt fails although the server is back (ezstream 1.0.0 to
           1.1.0)."
-      - id: term-while-reconnecting
-        config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
-        run:
-          actions:
-            - {at_s: 2, stop_server: true}
-            - {after_log: "attempt #1", signal: TERM}
-        expect:
-          exit: 0
-          log_contains: ["INT or TERM signal received"]
-          log_absent: ["attempt #3"]
 
   - id: reconnect-what-plays-next
     title: After a send failure and a successful reconnect, the next track plays
@@ -1427,14 +1618,6 @@ scenarios:
           exit: 0
           log_contains: ["streaming: tone8", "streaming: A"]
           log_absent: ["initial server connection failed"]
-      - id: connect-term
-        run: {server: {answer_delay: 5}, signal: TERM}
-        expect:
-          exit: 1
-          log_contains: ["initial server connection failed"]
-          duration_s: "ends before the server answers"
-          notes: "TERM and INT must keep working while the server doesn't
-            answer"
       - id: reconnect-usr2
         run: {server: {drop_after_bytes: 10000, answer_delay_after_drop: 1}, signal: USR2}
         expect:
