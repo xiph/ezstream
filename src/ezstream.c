@@ -85,7 +85,7 @@ sig_handler(int sig)
 		queryMetadata = 1;
 		break;
 	default:
-		break;
+		abort();
 	}
 }
 
