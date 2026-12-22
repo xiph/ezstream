@@ -7,7 +7,8 @@ maintainer in the current conversation take precedence over this file.
 
 - Portable C built with GNU autotools; dependencies are listed in
   `README.md`. libcheck is required by design: every build runs the tests.
-- Platforms: OpenBSD with clang (the maintainer's) and Linux with gcc.
+- Platforms: OpenBSD with clang (the maintainer's) and Linux with gcc. macOS and
+  FreeBSD have users but no tests: rely only on documented behaviour there.
 - Main branch: `develop`.
 - Build and test: `./autogen.sh && ./configure && make && make check`.
   Release check: `make distcheck`.
