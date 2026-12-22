@@ -33,14 +33,9 @@
 
 static struct cfg_program	cfg_program;
 static struct cfg		cfg;
-static struct cfg		cfg_tmp;
 
 static void	cfg_reset_(struct cfg *);
-static void	cfg_switch_(struct cfg *, struct cfg *);
 static int	cfg_load_(void);
-static void	cfg_save_(void);
-static void	cfg_restore_(void);
-static void	cfg_commit_(void);
 
 static void
 cfg_reset_(struct cfg *c)
@@ -56,16 +51,6 @@ cfg_reset_(struct cfg *c)
 	memset(c, 0, sizeof(*c));
 
 	c->metadata.refresh_interval = -1;
-}
-
-static void
-cfg_switch_(struct cfg *a, struct cfg *b)
-{
-	struct cfg	tmp;
-
-	memcpy(&tmp, a, sizeof(tmp));
-	memcpy(a, b, sizeof(*a));
-	memcpy(b, &tmp, sizeof(*b));
 }
 
 static int
@@ -84,33 +69,10 @@ cfg_load_(void)
 	return (0);
 }
 
-static void
-cfg_save_(void)
-{
-	cfg_reset_(&cfg_tmp);
-	cfg_switch_(&cfg_tmp, &cfg);
-	cfg_reset_(&cfg);
-}
-
-static void
-cfg_restore_(void)
-{
-	cfg_reset_(&cfg);
-	cfg_switch_(&cfg, &cfg_tmp);
-	cfg_reset_(&cfg_tmp);
-}
-
-static void
-cfg_commit_(void)
-{
-	cfg_reset_(&cfg_tmp);
-}
-
 int
 cfg_init(void)
 {
 	cfg_reset_(&cfg);
-	cfg_commit_();
 	return (0);
 }
 
@@ -123,14 +85,8 @@ cfg_exit(void)
 int
 cfg_file_reload(void)
 {
-	cfg_save_();
-	if (0 > cfg_load_()) {
-		cfg_restore_();
-		return (-1);
-	}
-	cfg_commit_();
-
-	return (0);
+	cfg_reset_(&cfg);
+	return (cfg_load_());
 }
 
 int

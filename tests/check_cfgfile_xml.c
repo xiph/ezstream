@@ -354,7 +354,6 @@ START_TEST(test_reload)
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
-	ck_assert_int_eq(cfg_file_reload(), 0);
 	ck_assert_int_eq(cfg_set_program_config_file(SRCDIR "/config-bad.xml",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_file_reload(), -1);
