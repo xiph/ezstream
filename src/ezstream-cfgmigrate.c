@@ -407,7 +407,7 @@ main(int argc, char *argv[])
 		return (ret);
 	(void)cfg_set_program_name(util_get_progname(argv[0]), NULL);
 
-	if (0 > parseConfig(v0_cfgfile))
+	if (!parseConfig(v0_cfgfile))
 		goto error;
 	ez = getEZConfig();
 

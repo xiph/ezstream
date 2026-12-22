@@ -906,11 +906,15 @@ scenarios:
       - id: doctype
         file: "a valid 0.x file whose <filename> is an entity declared in its
           DOCTYPE, once with a text and once with another file's content"
-        expect: "exit 1, 'DOCTYPE declaration not supported',
-          no configuration on standard output"
+        expect: "exit 1, 'DOCTYPE declaration not supported' as the only
+          error, no configuration on standard output"
       - id: missing-file
         file: "doesn't exist"
-        expect: "exit 1, the system's error"
+        expect: "exit 1, the system's error as the only error"
+      - id: repeated-element
+        file: "a 0.x file with two <url> elements"
+        expect: "exit 1, 'Cannot have multiple <url> elements', but not
+          'Missing <url>'"
       - id: named-like-stdin
         file: "a valid 0.x file named '-', while standard input contains
           another one"
