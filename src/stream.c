@@ -62,7 +62,6 @@ static int	stream_cfg_server_(struct stream *, cfg_server_t);
 static int	stream_cfg_tls_(struct stream *, cfg_server_t);
 static int	stream_cfg_stream_(struct stream *, cfg_stream_t);
 static int	stream_check_encoder_(struct stream *, cfg_stream_t);
-static void	stream_reset_(struct stream *);
 static void	stream_md_select_(struct stream_md *, mdata_t);
 static int	stream_md_equal_(const struct stream_md *,
 		    const struct stream_md *);
@@ -402,19 +401,6 @@ stream_check_encoder_(struct stream *s, cfg_stream_t cfg_stream)
 	return (-1);
 }
 
-void
-stream_reset_(struct stream *s)
-{
-	if (!s->shout)
-		return;
-	shout_free(s->shout);
-	s->shout = shout_new();
-	if (NULL == s->shout) {
-		log_syserr(ALERT, ENOMEM, "shout_new");
-		exit(1);
-	}
-}
-
 static void
 stream_md_select_(struct stream_md *smd, mdata_t md)
 {
@@ -567,25 +553,17 @@ stream_configure(struct stream *s)
 
 	if (0 != stream_cfg_server_(s, cfg_server) ||
 	    0 != stream_cfg_tls_(s, cfg_server) ||
-	    0 != stream_cfg_stream_(s, cfg_stream)) {
-		stream_reset_(s);
+	    0 != stream_cfg_stream_(s, cfg_stream))
 		return (-1);
-	}
 
 	cfg_intake = stream_get_cfg_intake(s);
 	if (0 > cfg_intake_validate(cfg_intake, NULL)) {
 		log_error("stream: %s: referencing unconfigured intake (%s)",
 		    s->name, cfg_intake_get_name(cfg_intake));
-		stream_reset_(s);
 		return (-1);
 	}
 
-	if (0 > stream_check_encoder_(s, cfg_stream)) {
-		stream_reset_(s);
-		return (-1);
-	}
-
-	return (0);
+	return (stream_check_encoder_(s, cfg_stream));
 }
 
 int
