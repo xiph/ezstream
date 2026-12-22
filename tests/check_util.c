@@ -358,6 +358,7 @@ END_TEST
 START_TEST(test_util_write_pid_file)
 {
 	FILE	*pidfile_2;
+	int	 fd;
 
 	ck_assert_int_eq(util_write_pid_file(NULL), 0);
 	ck_assert_int_eq(util_write_pid_file("/nonexistent/path/check_util-write_pid_file.pid"), -1);
@@ -376,7 +377,9 @@ START_TEST(test_util_write_pid_file)
 	ck_assert_int_eq(unlink(BUILDDIR "/check_util-write_pid_file2.pid"), 0);
 
 	unlink(BUILDDIR "/check_util-write_pid_file.pid");
+	fd = hooks_next_fd();
 	ck_assert_int_eq(util_write_pid_file(BUILDDIR "/check_util-write_pid_file.pid"), 0);
+	ck_assert_int_eq(fcntl(fd, F_GETFD), FD_CLOEXEC);
 	ck_assert_int_eq(util_write_pid_file(BUILDDIR "/check_util-write_pid_file.pid"), 0);
 	ck_assert_int_eq(unlink(BUILDDIR "/check_util-write_pid_file.pid"), 0);
 	ck_assert_int_ne(access(BUILDDIR "/check_util-write_pid_file.pid", F_OK), 0);

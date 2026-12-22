@@ -266,6 +266,7 @@ util_write_pid_file(const char *path)
 		return (-1);
 	}
 
+	(void)fcntl(fileno(pidfile_file), F_SETFD, FD_CLOEXEC);
 	if (0 > flock(fileno(pidfile_file), LOCK_EX | LOCK_NB)) {
 		save_errno = errno;
 		(void)fclose(pidfile_file);

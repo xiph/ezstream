@@ -25,6 +25,7 @@
 
 #include "cfg.h"
 #include "cmdline.h"
+#include "control.h"
 #include "log.h"
 #include "mdata.h"
 #include "playlist.h"
@@ -32,6 +33,7 @@
 #include "stream.h"
 #include "track.h"
 #include "util.h"
+#include "worker.h"
 #include "xalloc.h"
 
 #define STREAM_DONE	0
@@ -56,6 +58,7 @@ volatile sig_atomic_t	 queryMetadata;
 volatile sig_atomic_t	 quit;
 
 void		sig_handler(int);
+static void	receive_signals(void);
 
 static FILE *	openResource(stream_t, const char *, int *, mdata_t *, int);
 int		reconnect(stream_t);
@@ -65,27 +68,41 @@ int		sendStream(stream_t, FILE *, const char *, int, const char *,
 int		streamFile(stream_t, const char *);
 int		streamPlaylist(stream_t);
 int		ez_shutdown(int);
+static int	run_control(char *[]);
+static int	run_worker(int);
 
 void
 sig_handler(int sig)
 {
-	switch (sig) {
-	case SIGTERM:
-	case SIGINT:
+	int	saved_errno = errno;
+
+	if (SIGTERM == sig || SIGINT == sig)
 		quit = 1;
-		break;
-	case SIGHUP:
-		rereadPlaylist = 1;
-		rereadPlaylist_notify = 1;
-		break;
-	case SIGUSR1:
-		skipTrack = 1;
-		break;
-	case SIGUSR2:
-		queryMetadata = 1;
-		break;
-	default:
-		abort();
+	else
+		receive_signals();
+	errno = saved_errno;
+}
+
+static void
+receive_signals(void)
+{
+	int	sig;
+
+	while (0 != (sig = worker_next_signal())) {
+		switch (sig) {
+		case SIGHUP:
+			rereadPlaylist = 1;
+			rereadPlaylist_notify = 1;
+			break;
+		case SIGUSR1:
+			skipTrack = 1;
+			break;
+		case SIGUSR2:
+			queryMetadata = 1;
+			break;
+		default:
+			abort();
+		}
 	}
 }
 
@@ -576,10 +593,28 @@ ez_shutdown(int exitval)
 	return (exitval);
 }
 
-int
-main(int argc, char *argv[])
+static int
+run_control(char *argv[])
 {
-	int		 ret, cont, stdinMode, cfg_fd;
+	int	cfg_fd;
+
+	if (0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())))
+		return (ez_shutdown(1));
+	log_set_verbosity(cfg_get_program_verbosity());
+
+	control_init();
+	if (0 > util_write_pid_file(cfg_get_program_pid_file())) {
+		log_syserr(ERROR, errno, cfg_get_program_pid_file());
+		return (ez_shutdown(1));
+	}
+
+	return (ez_shutdown(control_run(argv, cfg_fd)));
+}
+
+static int
+run_worker(int cfg_fd)
+{
+	int		 cont, stdinMode;
 	const char	*errstr;
 	struct sigaction act;
 	unsigned int	 i;
@@ -587,46 +622,8 @@ main(int argc, char *argv[])
 	cfg_stream_t	 cfg_stream;
 	cfg_intake_t	 cfg_intake;
 
-	if (0 > util_open_std_fds()) {
-		log_syserr(ERROR, errno, "/dev/null");
-		return (1);
-	}
-
-	ret = 1;
-	if (0 > cfg_init() ||
-	    0 > log_init(util_get_progname(argv[0])) ||
-	    0 > cmdline_parse(argc, argv, &ret) ||
-	    0 > playlist_init() ||
-	    0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())))
-		return (ez_shutdown(ret));
-
-	memset(&act, 0, sizeof(act));
-	act.sa_handler = sig_handler;
-#ifdef SA_RESTART
-	act.sa_flags = SA_RESTART;
-#endif
-	for (i = 0; i < sizeof(ezstream_signals) / sizeof(int); i++) {
-		if (sigaction(ezstream_signals[i], &act, NULL) == -1) {
-			log_syserr(ERROR, errno, "sigaction");
-			return (ez_shutdown(1));
-		}
-	}
-	/*
-	 * Ignore SIGPIPE, which has been seen to give a long-running ezstream
-	 * process trouble. EOF and/or EPIPE are also easier to handle.
-	 */
-	act.sa_handler = SIG_IGN;
-	if (sigaction(SIGPIPE, &act, NULL) == -1) {
-		log_syserr(ERROR, errno, "sigaction");
-		return (ez_shutdown(1));
-	}
-
-	if (0 > util_write_pid_file(cfg_get_program_pid_file())) {
-		log_syserr(ERROR, errno, cfg_get_program_pid_file());
-		return (ez_shutdown(1));
-	}
-
-	if (0 > cfg_file_reload(cfg_fd) ||
+	if (0 > playlist_init() ||
+	    0 > cfg_file_reload(cfg_fd) ||
 	    0 > stream_init())
 		return (ez_shutdown(1));
 	(void)close(cfg_fd);
@@ -646,6 +643,31 @@ main(int argc, char *argv[])
 	cfg_server = stream_get_cfg_server(main_stream);
 	cfg_stream = stream_get_cfg_stream(main_stream);
 	cfg_intake = stream_get_cfg_intake(main_stream);
+
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = sig_handler;
+#ifdef SA_RESTART
+	act.sa_flags = SA_RESTART;
+#endif
+	for (i = 0; i < sizeof(ezstream_signals) / sizeof(int); i++) {
+		if (sigaction(ezstream_signals[i], &act, NULL) == -1) {
+			log_syserr(ERROR, errno, "sigaction");
+			stream_destroy(&main_stream);
+			return (ez_shutdown(1));
+		}
+	}
+	/*
+	 * Ignore SIGPIPE, which has been seen to give a long-running ezstream
+	 * process trouble. EOF and/or EPIPE are also easier to handle.
+	 */
+	act.sa_handler = SIG_IGN;
+	if (sigaction(SIGPIPE, &act, NULL) == -1) {
+		log_syserr(ERROR, errno, "sigaction");
+		stream_destroy(&main_stream);
+		return (ez_shutdown(1));
+	}
+
+	receive_signals();
 
 	if (0 > stream_connect(main_stream)) {
 		log_error("initial server connection failed");
@@ -690,4 +712,24 @@ main(int argc, char *argv[])
 	playlist_free(&playlist);
 
 	return (ez_shutdown(quit || cont ? 0 : 1));
+}
+
+int
+main(int argc, char *argv[])
+{
+	int	ret, is_worker, cfg_fd;
+
+	if (0 > util_open_std_fds()) {
+		log_syserr(ERROR, errno, "/dev/null");
+		return (1);
+	}
+
+	ret = 1;
+	if (0 > cfg_init() ||
+	    0 > log_init(util_get_progname(argv[0])) ||
+	    0 > (is_worker = worker_init(&argc, &argv, &cfg_fd)) ||
+	    0 > cmdline_parse(argc, argv, &ret))
+		return (ez_shutdown(ret));
+
+	return (is_worker ? run_worker(cfg_fd) : run_control(argv));
 }

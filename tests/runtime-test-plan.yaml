@@ -568,7 +568,8 @@ scenarios:
         expect:
           still_running_after_s: 3
           notes: "programs inherit ezstream's ignored SIGPIPE, and ezstream
-            waits for them"
+            waits for them. INT reaches the programs, too, and ends
+            everything at once"
       - id: stdin-stalls
         status: known-issue
         config: {intake: "<type>stdin</type>"}
@@ -593,6 +594,7 @@ scenarios:
           exit_after_s: "only once the decoder's first data arrives"
           server: {bytes: "one read of up to 4 KiB, sent after the data
             arrives"}
+          notes: "INT ends everything at once, before any data is sent"
       - id: decoder-stalls-ctrl-c
         config: "as programs-running"
         files: "as decoder-stalls"
@@ -620,11 +622,9 @@ scenarios:
           log_contains: ["initial server connection failed"]
           log_absent: ["INT or TERM signal received"]
       - id: configuration-stalls
-        status: known-issue
         setup: "mkfifo -m 0600 {dir}/fifo.xml; write only the start of the
           configuration into it and keep it open"
         run: {command: "{ezstream} -vv -c {dir}/fifo.xml"}
-        expect: {still_running_after_s: 3}
       - id: between-reconnects
         run: {server: "stops at 2 s; signal 0.5 s after the failed attempt #1"}
         expect: {log_absent: ["attempt #3"]}
@@ -657,7 +657,9 @@ scenarios:
             #!/bin/sh
             sleep 5
             echo "{media:A.ogg}"
-        expect: {exit_after_s: "only once the program has ended"}
+        expect:
+          exit_after_s: "only once the program has ended"
+          notes: "INT ends everything at once"
       - id: metadata-program-running
         status: known-issue
         config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
@@ -668,7 +670,8 @@ scenarios:
             echo x
         expect:
           still_running_after_s: 3
-          notes: "it runs four times: artist, album, title, everything"
+          notes: "it runs four times: artist, album, title, everything. INT
+            ends everything at once"
       - id: stderr-blocked
         status: known-issue
         run: {stderr: "a pipe that is full and never read"}
@@ -736,13 +739,38 @@ scenarios:
         config: {intake: "<type>stdin</type>"}
         run: {stdin: "a pipe whose writer sends nothing"}
       - id: decoder-stalls
-        status: known-issue
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
+
+  - id: worker-dies
+    title: ezstream ends with an error when the process that streams dies
+    refs: ["multi-output story 3"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run: {signals: "KILL to the ezstream process that isn't in the pidfile and
+      has \"-W\" in its arguments, once data flows"}
+    expect:
+      exit: 1
+      log_contains: ["worker process ended by signal 9"]
+      notes: "the pidfile is gone"
+
+  - id: program-file
+    title: ezstream finds its own program file by the name it was started with
+    refs: ["multi-output story 3"]
+    status: expected
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"}
+    variants:
+      - id: through-path
+        run: {command: "ezstream -vv -c {dir}/ezstream.xml, with the directory
+          of {ezstream} in PATH"}
+        expect: {exit: 0, log_contains: ["streaming: A"]}
+      - id: false-name
+        run: {command: "exec -a nonsense {ezstream} -vv -c {dir}/ezstream.xml
+          (bash)"}
         expect:
-          server: "sees the connection close only when the programs have
-            ended: they inherited it"
-          processes_left: ["cat, dec.sh, sh and sleep, 1 s after the exit"]
+          exit: 1
+          log_contains: ["nonsense: program file not found"]
+          server: "no connection"
 
   - id: signals-to-every-process
     title: A signal to every ezstream process counts once
@@ -1385,8 +1413,11 @@ scenarios:
             <decoders><decoder><name>D</name><program>cat @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
             <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
         files: {list.m3u: "{media:A.ogg}\n"}
-        run: "under 'prlimit --nproc=1' (as a user other than root), so
-          popen() can't fork"
+        run:
+          server: {answer_delay: 1}
+          actions: "while ezstream connects, 'prlimit --nproc=1' for the
+            process that streams (as a user other than root), so popen()
+            can't fork"
         expect:
           exit: 0
           log_contains: ["execution error: cat .* \\| cat: Resource temporarily unavailable"]

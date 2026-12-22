@@ -9,6 +9,7 @@ TESTS		 = \
 	check_cfg_stream \
 	check_cfgfile_xml \
 	check_cmdline \
+	check_control \
 	check_log \
 	check_mdata \
 	check_playlist \
@@ -17,6 +18,7 @@ TESTS		 = \
 	check_stream \
 	check_track \
 	check_util \
+	check_worker \
 	check_xalloc
 check_PROGRAMS	 = $(TESTS)
 
@@ -55,6 +57,11 @@ check_cfgfile_xml_LDADD = $(check_cfgfile_xml_DEPENDENCIES) @CHECK_LIBS@
 check_cmdline_SOURCES = check_cmdline.c
 check_cmdline_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_cmdline_LDADD = $(check_cmdline_DEPENDENCIES) @CHECK_LIBS@
+
+check_control_SOURCES = check_control.c hooks.c hooks.h
+check_control_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_control_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_control_LDADD = $(check_control_DEPENDENCIES) @CHECK_LIBS@
 
 check_log_SOURCES = check_log.c hooks.c hooks.h
 check_log_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
@@ -104,6 +111,11 @@ $(top_builddir)/src/libezstream_test.la: \
 	cd $(top_builddir)/src && $(MAKE) $(AM_MAKEFLAGS) libezstream_test.la
 
 FORCE:
+
+check_worker_SOURCES = check_worker.c hooks.c hooks.h
+check_worker_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_worker_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_worker_LDADD = $(check_worker_DEPENDENCIES) @CHECK_LIBS@
 
 check_xalloc_SOURCES = check_xalloc.c
 check_xalloc_DEPENDENCIES = $(top_builddir)/src/libezstream.la

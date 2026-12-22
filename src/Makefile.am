@@ -12,6 +12,7 @@ noinst_HEADERS	 = \
 	cfg_stream.h \
 	cfgfile_xml.h \
 	cmdline.h \
+	control.h \
 	ezconfig0.h \
 	ezstream.h \
 	log.h \
@@ -26,6 +27,7 @@ noinst_HEADERS	 = \
 	track.h \
 	util.h \
 	util_private.h \
+	worker.h \
 	xalloc.h
 
 libcommon_la_SOURCES = \
@@ -49,12 +51,14 @@ libcommon_test_la_LIBADD = @EZ_LIBS@ \
 
 libezstream_la_SOURCES = \
 	cmdline.c \
+	control.c \
 	mdata.c \
 	playlist.c \
 	process.c \
 	reencode.c \
 	stream.c \
-	track.c
+	track.c \
+	worker.c
 libezstream_la_DEPENDENCIES = \
 	$(builddir)/libcommon.la \
 	$(top_builddir)/compat/libcompat.la
