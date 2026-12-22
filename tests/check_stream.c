@@ -1,4 +1,5 @@
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <syslog.h>
@@ -49,6 +50,41 @@ static stream_t 		conf_stream;
 static cfg_server_t		conf_server;
 static cfg_stream_t		conf_stream_cfg;
 static shout_t			*conf_shout;
+static volatile sig_atomic_t	signals_handled;
+static int			signal_raised;
+static int			handled_during_call;
+
+static void
+count_signal_(int sig)
+{
+	(void)sig;
+	signals_handled++;
+}
+
+static int
+raise_signal_(void)
+{
+	signals_handled = 0;
+	ck_assert_int_eq(raise(signal_raised), 0);
+	handled_during_call = signals_handled;
+
+	return (set_metadata_ret);
+}
+
+static int
+open_signalled_(shout_t *shout)
+{
+	(void)shout;
+	return (raise_signal_());
+}
+
+static int
+set_metadata_signalled_(shout_t *shout, shout_metadata_t *shout_md)
+{
+	(void)shout;
+	(void)shout_md;
+	return (raise_signal_());
+}
 
 static int
 count_set_metadata_(shout_t *shout, shout_metadata_t *shout_md)
@@ -761,6 +797,73 @@ START_TEST(test_stream_reconnect)
 }
 END_TEST
 
+START_TEST(test_stream_signals)
+{
+	const struct {
+		int	sig;
+		int	during_call;
+	} signals[] = {
+		{ SIGHUP, 0 }, { SIGUSR1, 0 }, { SIGUSR2, 0 },
+		{ SIGTERM, 1 }, { SIGINT, 1 }
+	};
+	const int		rets[] = { SHOUTERR_SUCCESS, SHOUTERR_SOCKET };
+	struct sigaction	act, saved;
+	size_t			i, j;
+	int			expected;
+
+	stream_libshout.shout_open = open_signalled_;
+	stream_libshout.shout_set_metadata = set_metadata_signalled_;
+	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = count_signal_;
+
+	for (i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+		signal_raised = signals[i].sig;
+		ck_assert_int_eq(sigaction(signal_raised, &act, &saved), 0);
+		for (j = 0; j < sizeof(rets) / sizeof(rets[0]); j++) {
+			set_metadata_ret = rets[j];
+			expected = SHOUTERR_SUCCESS == rets[j] ? 0 : -1;
+
+			ck_assert_int_eq(stream_connect(md_stream), expected);
+			ck_assert_int_eq(handled_during_call,
+			    signals[i].during_call);
+			ck_assert_int_eq(signals_handled, 1);
+
+			stream_forget_metadata(md_stream);
+			ck_assert_int_eq(stream_set_metadata(md_stream, md,
+			    NULL), expected);
+			ck_assert_int_eq(handled_during_call,
+			    signals[i].during_call);
+			ck_assert_int_eq(signals_handled, 1);
+		}
+		ck_assert_int_eq(sigaction(signal_raised, &saved, NULL), 0);
+	}
+}
+END_TEST
+
+START_TEST(test_stream_signals_blocked_by_caller)
+{
+	struct sigaction	act, saved;
+	sigset_t		blocked, previous;
+
+	stream_libshout.shout_open = open_signalled_;
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = count_signal_;
+	signal_raised = SIGUSR2;
+	ck_assert_int_eq(sigaction(signal_raised, &act, &saved), 0);
+	ck_assert_int_eq(sigemptyset(&blocked), 0);
+	ck_assert_int_eq(sigaddset(&blocked, signal_raised), 0);
+	ck_assert_int_eq(sigprocmask(SIG_BLOCK, &blocked, &previous), 0);
+
+	ck_assert_int_eq(stream_connect(md_stream), 0);
+	ck_assert_int_eq(signals_handled, 0);
+	ck_assert_int_eq(sigprocmask(SIG_SETMASK, &previous, NULL), 0);
+	ck_assert_int_eq(signals_handled, 1);
+
+	ck_assert_int_eq(sigaction(signal_raised, &saved, NULL), 0);
+}
+END_TEST
+
 START_TEST(test_stream_destroy)
 {
 	stream_t	s;
@@ -836,6 +939,8 @@ stream_suite(void)
 	tcase_add_test(tc_metadata, test_stream_metadata_failed);
 	tcase_add_test(tc_metadata, test_stream_metadata_connect);
 	tcase_add_test(tc_metadata, test_stream_reconnect);
+	tcase_add_test(tc_metadata, test_stream_signals);
+	tcase_add_test(tc_metadata, test_stream_signals_blocked_by_caller);
 	tcase_add_test(tc_metadata, test_stream_destroy);
 	tcase_add_test(tc_metadata, test_stream_metadata_forget);
 	suite_add_tcase(s, tc_metadata);

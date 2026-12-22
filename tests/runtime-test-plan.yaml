@@ -45,6 +45,10 @@ environment:
         and optionally the raw data"
       - "option drop_after_bytes N: close the first source connection that
         has received at least N bytes, once"
+      - "option answer_delay N: wait N seconds before answering a connection
+        (answer_delay_after_drop N: only once drop_after_bytes has struck)"
+      - "option metadata_delay N: wait N seconds before answering a metadata
+        request"
     known_libshout_behaviour:
       - "libshout opens a 0-byte source connection before the real one;
         count only connections that received data"
@@ -1326,6 +1330,62 @@ scenarios:
           exit: 0
           log_contains: ["INT or TERM signal received"]
           log_absent: ["attempt #3"]
+
+  - id: signals-while-server-answers
+    title: Signals while the server takes its time to answer
+    refs: ["libshout documents no effect of signals on its calls"]
+    status: expected
+    files: {list.m3u: "{media:tone8.ogg}\n{media:A.ogg}\n"}
+    config:
+      server_extra: "<reconnect_attempts>1</reconnect_attempts>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+    run:
+      actions:
+        - {when: "0.3 s after the server started to delay an answer", signal: "see variant"}
+    variants:
+      - id: connect-hup
+        run: {server: {answer_delay: 1}, signal: HUP}
+        expect:
+          exit: 0
+          log_contains: ["streaming: tone8", "HUP signal received"]
+          log_absent: ["initial server connection failed"]
+      - id: connect-usr1
+        run: {server: {answer_delay: 1}, signal: USR1}
+        expect:
+          exit: 0
+          log_contains: ["streaming: tone8", "skipping current track", "streaming: A"]
+          log_absent: ["initial server connection failed"]
+          duration_s: "well under the first track's 8 s: the signal takes
+            effect as soon as streaming starts"
+      - id: connect-usr2
+        run: {server: {answer_delay: 1}, signal: USR2}
+        expect:
+          exit: 0
+          log_contains: ["streaming: tone8", "streaming: A"]
+          log_absent: ["initial server connection failed"]
+      - id: connect-term
+        run: {server: {answer_delay: 5}, signal: TERM}
+        expect:
+          exit: 1
+          log_contains: ["initial server connection failed"]
+          duration_s: "ends before the server answers"
+          notes: "TERM and INT must keep working while the server doesn't
+            answer"
+      - id: reconnect-usr2
+        run: {server: {drop_after_bytes: 10000, answer_delay_after_drop: 1}, signal: USR2}
+        expect:
+          exit: 0
+          log_contains: ["attempt #1/1", "reconnect: .*success"]
+          log_absent: ["reconnect failed: giving up"]
+          server: "a second data connection"
+      - id: metadata-hup
+        files: {list.m3u: "{media:a44.mp3}\n{media:b48.mp3}\n"}
+        config: {format: MP3}
+        run: {server: {metadata_delay: 1}, signal: HUP}
+        expect:
+          exit: 0
+          log_absent: ["shout_set_metadata: error"]
+          server: "receives the metadata of both tracks"
 
   - id: stdin-write-only-fd
     title: A stdin intake whose fd 0 is open for writing only

@@ -19,6 +19,7 @@
 #endif /* HAVE_CONFIG_H */
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +57,7 @@ struct stream_libshout	 stream_libshout = {
 	shout_set_metadata
 };
 
+static void	stream_hold_signals_(sigset_t *);
 static int	stream_cfg_server_(struct stream *, cfg_server_t);
 static int	stream_cfg_tls_(struct stream *, cfg_server_t);
 static int	stream_cfg_stream_(struct stream *, cfg_stream_t);
@@ -69,6 +71,22 @@ static void	stream_md_clear_(struct stream_md *);
 static shout_metadata_t *
 		stream_md_shout_(const struct stream_md *);
 static void	stream_md_add_(shout_metadata_t *, const char *, const char *);
+
+/*
+ * libshout doesn't document what signals do to its calls. SIGTERM and SIGINT
+ * must be able to end the wait for a server that doesn't answer.
+ */
+static void
+stream_hold_signals_(sigset_t *previous)
+{
+	sigset_t	held;
+
+	(void)sigemptyset(&held);
+	(void)sigaddset(&held, SIGHUP);
+	(void)sigaddset(&held, SIGUSR1);
+	(void)sigaddset(&held, SIGUSR2);
+	(void)sigprocmask(SIG_BLOCK, &held, previous);
+}
 
 static int
 stream_cfg_server_(struct stream *s, cfg_server_t cfg_server)
@@ -575,6 +593,7 @@ stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 {
 	struct stream_md	 next;
 	shout_metadata_t	*shout_md;
+	sigset_t		 previous;
 	int			 ret;
 
 	if (cfg_get_metadata_no_updates())
@@ -597,7 +616,9 @@ stream_set_metadata(struct stream *s, mdata_t md, char **md_str)
 		    next.artist, next.title);
 
 	shout_md = stream_md_shout_(&next);
+	stream_hold_signals_(&previous);
 	ret = stream_libshout.shout_set_metadata(s->shout, shout_md);
+	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 	shout_metadata_free(shout_md);
 	if (ret != SHOUTERR_SUCCESS) {
 		log_warning("shout_set_metadata: error %d", ret);
@@ -663,7 +684,13 @@ stream_get_cfg_server(struct stream *s)
 int
 stream_connect(struct stream *s)
 {
-	if (stream_libshout.shout_open(s->shout) == SHOUTERR_SUCCESS) {
+	sigset_t	previous;
+	int		ret;
+
+	stream_hold_signals_(&previous);
+	ret = stream_libshout.shout_open(s->shout);
+	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
+	if (ret == SHOUTERR_SUCCESS) {
 		stream_forget_metadata(s);
 		return (0);
 	}
