@@ -392,7 +392,7 @@ playlist_shuffle(struct playlist *pl)
 		 */
 		do {
 			d = (unsigned long)playlist_random_();
-		} while (d > RAND_MAX - (RAND_MAX % range));
+		} while (d >= RAND_MAX - (RAND_MAX % range));
 
 		/*
 		 * The range starts at the item we want to shuffle, excluding
