@@ -21,6 +21,7 @@
 #include "compat.h"
 
 #include <sys/types.h>
+#include <sys/socket.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -71,6 +72,7 @@ struct intake_programs	 intake_programs = {
 enum intake_result {
 	INTAKE_OK,
 	INTAKE_FAILED,
+	INTAKE_INVALID,
 	INTAKE_ALONE
 };
 
@@ -131,6 +133,7 @@ static enum intake_result
 		intake_play_entry_(struct intake *, const char *);
 static enum intake_result
 		intake_walk_(struct intake *);
+static void	intake_wait_for_end_(struct intake *);
 
 static int
 intake_ms_until_(const struct timespec *due)
@@ -246,7 +249,7 @@ intake_receive_(struct intake *s)
 		return (INTAKE_OK);
 	log_error("the stream process sent an invalid message");
 
-	return (INTAKE_FAILED);
+	return (INTAKE_INVALID);
 }
 
 /*
@@ -569,6 +572,18 @@ intake_walk_(struct intake *s)
 	return (INTAKE_FAILED);
 }
 
+/*
+ * The worker kills the stream process as soon as this one ends with an error.
+ * It has no track, so it disconnects at once if the channel ends before.
+ */
+static void
+intake_wait_for_end_(struct intake *s)
+{
+	(void)shutdown(s->stream->fd, SHUT_WR);
+	while (INTAKE_OK == intake_turn_(s, -1))
+		;
+}
+
 int
 intake_run(struct imsgbuf *stream)
 {
@@ -597,8 +612,10 @@ intake_run(struct imsgbuf *stream)
 		if (cfg_intake_get_stream_once(s->cfg))
 			break;
 	}
+	if (INTAKE_FAILED == ret && !s->is_open)
+		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
 	xfree(s);
 
-	return (INTAKE_FAILED == ret ? 1 : 0);
+	return (INTAKE_FAILED == ret || INTAKE_INVALID == ret);
 }

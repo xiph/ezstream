@@ -71,6 +71,7 @@
 			    #ms " < track [" pos "] " PREFIX f " " f "\n"
 #define ENDED(ms)	#ms " > ended\n"
 #define START		"0 > connected\n"
+#define GOODBYE(ms)	#ms " < end\n" #ms " > hang-up\n"
 #define SKIPPING	" log 5: USR1 signal received: skipping current track\n"
 #define NO_TRACK	" log 5: USR1 signal received: no track to skip\n"
 #define REREAD		" log 6: HUP signal received: playlist re-read" \
@@ -97,6 +98,7 @@ static long			 pick_ms;
 static int			 num_clocks;
 static int			 num_queries;
 static int			 failed_query;
+static int			 fails_on;
 static const char		*names;
 static long			 query_ms;
 static int			 refuses;
@@ -173,7 +175,8 @@ query_fake_(const char *program, enum mdata_request request)
 		num_queries++;
 		script_pass(query_ms);
 	}
-	if (num_queries == failed_query || 0 > failed_query)
+	if (num_queries == failed_query || 0 > failed_query ||
+	    (fails_on && num_queries > failed_query))
 		return (NULL);
 	(void)snprintf(text, sizeof(text), "%c%d\n", names[request],
 	    num_queries);
@@ -348,7 +351,12 @@ look_(void)
 	fds.fd = peer.fd;
 	fds.events = POLLIN;
 	while (!deaf && 0 <= peer.fd && 1 == poll(&fds, 1, 0)) {
-		ck_assert_int_eq(imsgbuf_read(&peer), 1);
+		if (0 == imsgbuf_read(&peer)) {
+			script_note("< end");
+			script_event("end");
+			deaf = 1;
+			break;
+		}
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			note_message_(&msg);
 			imsg_free(&msg);
@@ -557,19 +565,30 @@ START_TEST(test_intake_nothing_to_play)
 {
 	const struct script_step	steps[] = {
 		{ "0", "connected" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	later[] = {
+		{ "0", "connected" },
+		{ "end", "nothing" },
+		{ "700", "USR1" },
+		{ "800", "hang-up" },
 		{ NULL, NULL }
 	};
 
 	write_list_("");
+	expect_(later, 1, START "0 log 4: " LIST ": playlist empty\n"
+	    "0 log 3: " LIST ": nothing to stream; giving up\n0 < end\n"
+	    "0 > nothing\n700 > USR1\n700" NO_TRACK "800 > hang-up\n");
 	expect_(steps, 1, START "0 log 4: " LIST ": playlist empty\n"
-	    "0 log 3: " LIST ": nothing to stream; giving up\n");
+	    "0 log 3: " LIST ": nothing to stream; giving up\n" GOODBYE(0));
 	ck_assert_int_eq(unlink(LIST), 0);
 	expect_(steps, 1, START "0 log 3: " LIST
-	    ": No such file or directory\n");
+	    ": No such file or directory\n" GOODBYE(0));
 	use_("program", "/some/pick", "no");
 	expect_(steps, 1, START "0 pick\n0 log 3: /some/pick: output read"
 	    " error: EOF\n0 log 3: /some/pick: nothing to stream; giving up"
-	    "\n");
+	    "\n" GOODBYE(0));
 }
 END_TEST
 
@@ -580,6 +599,7 @@ START_TEST(test_intake_playlist_program)
 		{ "track", "HUP" },
 		{ "0", "ended" },
 		{ "track", "ended" },
+		{ "end", "hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -589,7 +609,7 @@ START_TEST(test_intake_playlist_program)
 	    "0 > ended\n0" REREAD "0 pick\n" TRACK(0, "pick", "b") ENDED(0)
 	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
 	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
-	    "0 log 3: /some/pick: nothing to stream; giving up\n");
+	    "0 log 3: /some/pick: nothing to stream; giving up\n" GOODBYE(0));
 }
 END_TEST
 
@@ -762,6 +782,7 @@ START_TEST(test_intake_hup_removed)
 		{ "track", "no list" },
 		{ "0", "HUP" },
 		{ "0", "ended" },
+		{ "end", "hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -771,7 +792,7 @@ START_TEST(test_intake_hup_removed)
 	    "0 log 5: " FILE_A ": no longer in playlist; starting from the"
 	    " top\n" TRACK(0, "   1/1   ", "b") "0 > no list\n0 > HUP\n"
 	    "0 > ended\n0" REREAD "0 log 5: rereading playlist\n"
-	    "0 log 3: " LIST ": No such file or directory\n");
+	    "0 log 3: " LIST ": No such file or directory\n" GOODBYE(0));
 }
 END_TEST
 
@@ -976,6 +997,7 @@ START_TEST(test_intake_errors)
 	};
 	const struct script_step	never[] = {
 		{ "0", "connected" },
+		{ "end", "hang-up" },
 		{ NULL, NULL }
 	};
 	char				list[256];
@@ -1009,6 +1031,34 @@ START_TEST(test_intake_errors)
 	failed_query = -1;
 	ck_assert_int_eq(run_(never), 1);
 	ck_assert_int_eq(num_queries, 101);
+	ck_assert_ptr_ne(strstr(script_trace(), GOODBYE(0)), NULL);
+}
+END_TEST
+
+/* The stream process still plays, and its server may block it. */
+START_TEST(test_intake_gives_up_while_playing)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "nothing" },
+		{ "500", "USR1" },
+		{ NULL, NULL }
+	};
+	const char			expected[] = START "0 query\n"
+					    "0 log 5: streaming: S1 (stdin)\n"
+					    "0 < track [] T1 s\n0 > nothing\n"
+					    "500 > USR1\n500 query\n";
+
+	use_("stdin", "ignored", "no");
+	use_queries_(NULL, 0);
+	failed_query = 2;
+	fails_on = 1;
+	ck_assert_int_eq(run_(steps), 1);
+	ck_assert_int_eq(num_queries, 102);
+	ck_assert_int_eq(strncmp(script_trace(), expected, strlen(expected)),
+	    0);
+	ck_assert_ptr_eq(strstr(script_trace(), "< end"), NULL);
+	ck_assert_ptr_eq(strstr(script_trace(), "stuck"), NULL);
 }
 END_TEST
 
@@ -1243,6 +1293,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_stdin_metadata);
 	tcase_add_test(tc_intake, test_intake_stdin_closed);
 	tcase_add_test(tc_intake, test_intake_errors);
+	tcase_add_test(tc_intake, test_intake_gives_up_while_playing);
 	tcase_add_test(tc_intake, test_intake_file_missing);
 	tcase_add_test(tc_intake, test_intake_named);
 	tcase_add_test(tc_intake, test_intake_refused);
@@ -1299,6 +1350,7 @@ setup_checked(void)
 	picks = "";
 	pick_ms = query_ms = 0;
 	failed_query = 0;
+	fails_on = 0;
 	names = "ALTS";
 	refuses = 0;
 }
