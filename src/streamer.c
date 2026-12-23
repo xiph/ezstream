@@ -104,8 +104,9 @@ static int	streamer_await_(struct imsg *, const struct timespec *);
 static void	streamer_note_end_(struct imsg *);
 static void	streamer_await_answer_(struct imsg *);
 static int	streamer_end_(enum streamer_kind, const struct timespec *);
-static FILE *	streamer_request_(enum streamer_msg, uint32_t, const char *,
+static int	streamer_request_(enum streamer_msg, uint32_t, const char *,
 		    size_t);
+static FILE *	streamer_query_(enum streamer_msg, uint32_t);
 
 /* The process that streams reads the signals itself, once one wakes it. */
 static void
@@ -493,7 +494,8 @@ streamer_await_answer_(struct imsg *msg)
 	}
 }
 
-static FILE *
+/* Returns the program's output, or -1. */
+static int
 streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
     size_t len)
 {
@@ -501,13 +503,13 @@ streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
 					     STREAMER_CODEC : STREAMER_QUERY;
 	struct imsg			 msg;
 	struct ibuf			 command;
-	FILE				*output = NULL;
+	int				 output = -1;
 
 	child_send(&streamer_channel, type, id, -1, data, len);
 	streamer_await_answer_(&msg);
 	if (0 > imsg_get_ibuf(&msg, &command)) {
 		imsg_free(&msg);
-		return (NULL);
+		return (-1);
 	}
 
 	if (STREAMER_CODEC == kind)
@@ -519,10 +521,10 @@ streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
 		    (char *)ibuf_data(&command),
 		    strerror((int)imsg_get_id(&msg)));
 	else {
-		output = fdopen(imsg_get_fd(&msg), "r");
-		if (NULL == output)
+		output = imsg_get_fd(&msg);
+		if (0 > output)
 			streamer_give_up_();
-		(void)fcntl(fileno(output), F_SETFD, FD_CLOEXEC);
+		(void)fcntl(output, F_SETFD, FD_CLOEXEC);
 		streamer_running[kind] = 1;
 		if (STREAMER_CODEC == kind) {
 			xfree(streamer_codec);
@@ -532,6 +534,14 @@ streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
 	imsg_free(&msg);
 
 	return (output);
+}
+
+static FILE *
+streamer_query_(enum streamer_msg type, uint32_t id)
+{
+	const int	output = streamer_request_(type, id, NULL, 0);
+
+	return (0 > output ? NULL : fdopen(output, "r"));
 }
 
 /* Returns 1 when the program has ended, or 0 if it doesn't in time. */
@@ -592,19 +602,19 @@ streamer_run(const char *path)
 	return (ret);
 }
 
-FILE *
+int
 streamer_reencode(mdata_t md)
 {
-	FILE	*output;
 	char	*data;
 	size_t	 len;
+	int	 output;
 
 	data = mdata_pack(md, &len);
 	if (STREAMER_MSG_MAX < len) {
 		log_error("cannot reencode: %s: metadata longer than %d bytes",
 		    mdata_get_filename(md), STREAMER_MSG_MAX);
 		xfree(data);
-		return (NULL);
+		return (-1);
 	}
 	output = streamer_request_(STREAMER_REENCODE, 0, data, len);
 	xfree(data);
@@ -612,12 +622,12 @@ streamer_reencode(mdata_t md)
 	return (output);
 }
 
+/* The output must be closed. */
 void
-streamer_reencode_end(FILE *output)
+streamer_reencode_end(void)
 {
 	struct timespec start;
 
-	(void)fclose(output);
 	(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC, &start);
 	if (!streamer_end_(STREAMER_CODEC, &start))
 		log_warning("program still running after its track: %s",
@@ -630,7 +640,7 @@ streamer_metadata(const char *not_used, enum mdata_request request)
 {
 	(void)not_used;
 
-	return (streamer_request_(STREAMER_METADATA, request, NULL, 0));
+	return (streamer_query_(STREAMER_METADATA, request));
 }
 
 FILE *
@@ -638,7 +648,7 @@ streamer_playlist(const char *not_used)
 {
 	(void)not_used;
 
-	return (streamer_request_(STREAMER_PLAYLIST, 0, NULL, 0));
+	return (streamer_query_(STREAMER_PLAYLIST, 0));
 }
 
 int

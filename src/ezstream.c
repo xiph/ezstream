@@ -115,6 +115,7 @@ openResource(stream_t stream, const char *filename, int *isReencoded,
 	char		*extension;
 	mdata_t 	 md;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
+	int		 fd;
 
 	*md_p = NULL;
 
@@ -149,7 +150,8 @@ openResource(stream_t stream, const char *filename, int *isReencoded,
 	*md_p = md;
 
 	if (cfg_stream_get_encoder(cfg_stream)) {
-		filep = streamer_reencode(md);
+		fd = streamer_reencode(md);
+		filep = 0 > fd ? NULL : fdopen(fd, "r");
 		*isReencoded = (NULL != filep);
 		return (filep);
 	}
@@ -388,10 +390,10 @@ streamFile(stream_t stream, const char *fileName)
 			retval = 1;
 	} while (ret != STREAM_DONE);
 
-	if (isReencoded)
-		streamer_reencode_end(filepstream);
-	else if (!isStdin)
+	if (!isStdin)
 		fclose(filepstream);
+	if (isReencoded)
+		streamer_reencode_end();
 
 	return (retval);
 }

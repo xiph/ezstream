@@ -184,22 +184,26 @@ static int
 track_(const char *filename, size_t title_len)
 {
 	mdata_t 	 md = metadata_(filename, title_len);
-	FILE		*output;
+	FILE		*file;
 	char		 text[256];
 	size_t		 len;
-	int		 closed;
+	int		 output, closed;
 
 	/* The worker must not take either signal for the end of a program. */
 	(void)kill(getppid(), SIGCHLD);
 	output = streamer_reencode(md);
 	mdata_destroy(&md);
-	if (NULL == output)
+	if (0 > output)
 		return (-1);
-	closed = FD_CLOEXEC == fcntl(fileno(output), F_GETFD);
-	len = fread(text, 1, sizeof(text) - 1, output);
+	closed = FD_CLOEXEC == fcntl(output, F_GETFD);
+	file = fdopen(output, "r");
+	if (NULL == file)
+		return (-1);
+	len = fread(text, 1, sizeof(text) - 1, file);
 	text[len] = '\0';
 	(void)kill(getppid(), SIGCHLD);
-	streamer_reencode_end(output);
+	(void)fclose(file);
+	streamer_reencode_end();
 	log_error("%s, %s, %s", text, closed ? "closed" : "open",
 	    0 == access(MARKER, F_OK) ? "ended" : "running");
 	(void)unlink(MARKER);
@@ -251,19 +255,19 @@ static int
 queries_meanwhile_(void)
 {
 	mdata_t 	 md = metadata_(TRACK, 0);
-	FILE		*track;
-	int		 i;
+	int		 track, i;
 
 	for (i = 0; i < 3; i++) {
 		track = streamer_reencode(md);
-		if (NULL == track)
+		if (0 > track)
 			return (7);
 		if (0 == i)
 			wait_for_message_();
 		(void)query_(streamer_metadata("", MDATA_ARTIST), "a");
 		if (1 == i)
 			(void)query_(streamer_playlist(""), "e");
-		streamer_reencode_end(track);
+		(void)close(track);
+		streamer_reencode_end();
 	}
 	mdata_destroy(&md);
 
@@ -346,7 +350,7 @@ static int
 let_go_(void)
 {
 	mdata_t 	 md = metadata_(TRACK, 0);
-	FILE		*output;
+	int		 output;
 
 	streamer_libc.poll = poll_nothing_;
 	(void)track_(TRACK, 0);
@@ -354,14 +358,15 @@ let_go_(void)
 	(void)track_(TRACK, 0);
 	output = streamer_reencode(md);
 	mdata_destroy(&md);
-	if (NULL == output)
+	if (0 > output)
 		return (7);
 	end_lingering_(1);
 	end_lingering_(2);
 	end_lingering_(0);
 	streamer_libc.poll = poll;
 	(void)kill(lingering_(3), SIGKILL);
-	streamer_reencode_end(output);
+	(void)close(output);
+	streamer_reencode_end();
 
 	return (0);
 }

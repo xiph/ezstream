@@ -13,6 +13,7 @@ TESTS		 = \
 	check_cmdline \
 	check_control \
 	check_imsg \
+	check_intake \
 	check_log \
 	check_mdata \
 	check_parser \
@@ -84,6 +85,11 @@ check_imsg_SOURCES = check_imsg.c
 check_imsg_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_imsg_LDADD = $(check_imsg_DEPENDENCIES) @CHECK_LIBS@
 
+check_intake_SOURCES = check_intake.c hooks.c hooks.h script.c script.h
+check_intake_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_intake_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_intake_LDADD = $(check_intake_DEPENDENCIES) @CHECK_LIBS@
+
 check_log_SOURCES = check_log.c hooks.c hooks.h
 check_log_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_log_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
@@ -116,7 +122,7 @@ check_reencode_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_reencode_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_reencode_LDADD = $(check_reencode_DEPENDENCIES) @CHECK_LIBS@
 
-check_sender_SOURCES = check_sender.c hooks.c hooks.h
+check_sender_SOURCES = check_sender.c hooks.c hooks.h script.c script.h
 check_sender_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_sender_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_sender_LDADD = $(check_sender_DEPENDENCIES) @CHECK_LIBS@

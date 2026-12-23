@@ -1,0 +1,1349 @@
+/*
+ * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif /* HAVE_CONFIG_H */
+
+#include "compat.h"
+
+#include <sys/socket.h>
+#include <sys/stat.h>
+
+#include <check.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <imsg.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "attributes.h"
+#include "cfg.h"
+#include "intake.h"
+#include "intake_private.h"
+#include "log.h"
+#include "log_private.h"
+#include "mdata.h"
+#include "mdata_private.h"
+#include "playlist.h"
+#include "playlist_private.h"
+#include "sender.h"
+#include "sender_private.h"
+#include "worker.h"
+
+#include "hooks.h"
+#include "script.h"
+
+#define NUM_FDS 	64
+#define TEST_TIMEOUT_S	60
+#define PREFIX		"check_intake-"
+#define LIST		BUILDDIR "/" PREFIX "list.m3u"
+#define TAGGED		BUILDDIR "/" PREFIX "tagged.mp3"
+#define DIRECTORY	BUILDDIR "/" PREFIX "dir"
+#define FILE_A		BUILDDIR "/" PREFIX "a.raw"
+
+/* What a track from a file without tags leaves behind. */
+#define UNTAGGED(ms, f) #ms " log 6: " PREFIX f ".raw: unable to extract" \
+			    " metadata\n"
+#define NAMED(ms, f)	#ms " log 5: streaming: " PREFIX f " (" PREFIX f \
+			    ".raw)\n"
+#define TRACK(ms, pos, f) \
+			UNTAGGED(ms, f) NAMED(ms, f) \
+			    #ms " < track [" pos "] " PREFIX f " " f "\n"
+#define ENDED(ms)	#ms " > ended\n"
+#define START		"0 > connected\n"
+#define SKIPPING	" log 5: USR1 signal received: skipping current track\n"
+#define NO_TRACK	" log 5: USR1 signal received: no track to skip\n"
+#define REREAD		" log 6: HUP signal received: playlist re-read" \
+			    " scheduled\n"
+
+Suite * intake_suite(void);
+void	setup_checked(void);
+void	teardown_checked(void);
+
+static void	log_fake_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
+
+static struct intake_libc	 saved_libc;
+static struct intake_programs	 saved_programs;
+static struct mdata_programs	 saved_mdata;
+static struct playlist_programs  saved_playlist;
+static char			 real[PATH_MAX];
+static cfg_intake_t		 intake;
+static struct imsgbuf		 peer;
+static int			 signals[2];
+static int			 deaf;
+static const char		*picks;
+static long			 pick_ms;
+static int			 num_clocks;
+static int			 num_queries;
+static int			 failed_query;
+static const char		*names;
+static long			 query_ms;
+static int			 refuses;
+static int			 num_messages;
+
+/* Without the directory, which tells where the tree lives. */
+static void
+log_fake_(int priority, const char *fmt, va_list ap)
+{
+	char	 text[PATH_MAX + 512], *found;
+
+	(void)vsnprintf(text, sizeof(text), fmt, ap);
+	while (NULL != (found = strstr(text, real)))
+		memmove(found, found + strlen(real),
+		    strlen(found + strlen(real)) + 1);
+	script_note("log %d: %s", priority, text);
+}
+
+/* Every look at the clock takes a microsecond. */
+static int
+clock_fake_(clockid_t id, struct timespec *ts)
+{
+	const int	ret = script_clock_gettime(id, ts);
+
+	ts->tv_nsec += 1000L * (++num_clocks % 1000);
+
+	return (ret);
+}
+
+static void
+write_file_(const char *path, const char *text, size_t len)
+{
+	FILE	*file = fopen(path, "w");
+
+	ck_assert_ptr_ne(file, NULL);
+	ck_assert_uint_eq(fwrite(text, 1, len, file), len);
+	ck_assert_int_eq(fclose(file), 0);
+}
+
+/* One letter for each track. */
+static void
+write_list_(const char *letters)
+{
+	char	text[1024];
+	size_t	len = 0;
+
+	for (; '\0' != *letters; letters++)
+		len += (size_t)snprintf(&text[len], sizeof(text) - len,
+		    "%s/" PREFIX "%c.raw\n", BUILDDIR, *letters);
+	write_file_(LIST, text, len);
+}
+
+static int
+output_(const char *text)
+{
+	int	fds[2];
+
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq((int)write(fds[1], text, strlen(text)),
+	    (int)strlen(text));
+	ck_assert_int_eq(close(fds[1]), 0);
+
+	return (fds[0]);
+}
+
+static FILE *
+query_fake_(const char *program, enum mdata_request request)
+{
+	char	text[16];
+
+	ck_assert_str_eq(program, "meta");
+	if (MDATA_ARTIST == request) {
+		script_note("query");
+		num_queries++;
+		script_pass(query_ms);
+	}
+	if (num_queries == failed_query || 0 > failed_query)
+		return (NULL);
+	(void)snprintf(text, sizeof(text), "%c%d\n", names[request],
+	    num_queries);
+	if (' ' == names[request])
+		text[0] = '\n';
+
+	return (fdopen(output_(text), "r"));
+}
+
+static FILE *
+pick_fake_(const char *program)
+{
+	char	text[64];
+
+	ck_assert_str_eq(program, "/some/pick");
+	script_note("pick");
+	script_pass(pick_ms);
+	(void)snprintf(text, sizeof(text), "%s/" PREFIX "%c.raw\n", BUILDDIR,
+	    *picks);
+	if ('\0' == *picks)
+		text[0] = '\0';
+	else
+		picks++;
+
+	return (fdopen(output_(text), "r"));
+}
+
+static int
+end_fake_(FILE *output, const char *name)
+{
+	(void)name;
+
+	return (fclose(output));
+}
+
+static int
+start_fake_(mdata_t md)
+{
+	script_note("start programs for %s", mdata_get_name(md));
+
+	return (refuses ? -1 : output_("encoded"));
+}
+
+static void
+wait_fake_(void)
+{
+	script_note("wait for programs");
+}
+
+static void
+send_(uint32_t type)
+{
+	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, -1, NULL, 0), 1);
+	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+}
+
+static void
+hang_up_(void)
+{
+	imsgbuf_clear(&peer);
+	ck_assert_int_eq(close(peer.fd), 0);
+	peer.fd = -1;
+}
+
+static void
+act_(const char *what)
+{
+	if (0 == strcmp(what, "connected"))
+		send_(SENDER_CONNECTED);
+	else if (0 == strcmp(what, "ended"))
+		send_(SENDER_ENDED);
+	else if (0 == strcmp(what, "refused"))
+		send_(SENDER_REFUSED);
+	else if (0 == strcmp(what, "lost"))
+		send_(SENDER_LOST);
+	else if (0 == strcmp(what, "invalid"))
+		send_(SENDER_SKIP);
+	else if (0 == strcmp(what, "damaged")) {
+		const char	no_size[IMSG_HEADER_SIZE] = { 0 };
+
+		ck_assert_int_eq((int)write(peer.fd, no_size,
+		    sizeof(no_size)), (int)sizeof(no_size));
+	} else if (0 == strcmp(what, "hang-up"))
+		hang_up_();
+	else if (0 == strcmp(what, "HUP"))
+		ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
+	else if (0 == strcmp(what, "USR1"))
+		ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR1), 0);
+	else if (0 == strcmp(what, "USR2"))
+		ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR2), 0);
+	else if (0 == strcmp(what, "control ends")) {
+		ck_assert_int_eq(close(signals[1]), 0);
+		signals[1] = -1;
+	} else if (0 == strcmp(what, "no stdin"))
+		ck_assert_int_eq(close(STDIN_FILENO), 0);
+	else if (0 == strncmp(what, "list ", 5))
+		write_list_(&what[5]);
+	else if (0 == strcmp(what, "no list"))
+		ck_assert_int_eq(unlink(LIST), 0);
+	else if (0 == strcmp(what, "deaf"))
+		deaf = 1;
+	else if (0 == strcmp(what, "listens"))
+		deaf = 0;
+	else if (0 != strcmp(what, "nothing"))
+		abort();
+}
+
+static void
+note_track_(struct imsg *msg)
+{
+	struct ibuf	 data;
+	const char	*position;
+	char		 content;
+	mdata_t 	 md = NULL;
+	size_t		 len;
+	int		 fd = imsg_get_fd(msg);
+
+	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+	position = ibuf_data(&data);
+	len = strlen(position) + 1;
+	if (len < ibuf_size(&data)) {
+		md = mdata_unpack(position + len, ibuf_size(&data) - len);
+		ck_assert_ptr_ne(md, NULL);
+	}
+	if (0 <= fd) {
+		if (1 != read(fd, &content, 1))
+			content = '?';
+		ck_assert_int_eq(close(fd), 0);
+	}
+	script_note("< track [%s] %s %s%c", position, NULL == md ? "-" :
+	    NULL != mdata_get_title(md) ? mdata_get_title(md) :
+	    mdata_get_name(md), 0 > fd ? "same input" : "",
+	    0 > fd ? ' ' : content);
+	mdata_destroy(&md);
+}
+
+static void
+note_message_(struct imsg *msg)
+{
+	struct ibuf	data;
+	mdata_t 	md;
+
+	num_messages++;
+	switch (imsg_get_type(msg)) {
+	case SENDER_TRACK:
+		note_track_(msg);
+		script_event("track");
+		break;
+	case SENDER_METADATA:
+		ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+		md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
+		ck_assert_ptr_ne(md, NULL);
+		script_note("< update %s", mdata_get_title(md));
+		mdata_destroy(&md);
+		script_event("update");
+		break;
+	case SENDER_SKIP:
+		script_note("< skip");
+		script_event("skip");
+		break;
+	default:
+		abort();
+	}
+}
+
+static void
+look_(void)
+{
+	struct pollfd	fds;
+	struct imsg	msg;
+
+	fds.fd = peer.fd;
+	fds.events = POLLIN;
+	while (!deaf && 0 <= peer.fd && 1 == poll(&fds, 1, 0)) {
+		ck_assert_int_eq(imsgbuf_read(&peer), 1);
+		while (1 == imsgbuf_get(&peer, &msg)) {
+			note_message_(&msg);
+			imsg_free(&msg);
+		}
+	}
+}
+
+static int
+open_fds_(void)
+{
+	int	fd, num = 0;
+
+	for (fd = 0; fd < NUM_FDS; fd++)
+		num += (-1 != fcntl(fd, F_GETFD));
+
+	return (num);
+}
+
+static const struct script	 other_end = { act_, look_, hang_up_ };
+
+static int
+run_(const struct script_step *steps)
+{
+	struct imsgbuf	channel;
+	char		number[16];
+	int		pair[2], num_fds = open_fds_(), ret;
+
+	script_start(&other_end, steps);
+	deaf = 0;
+	num_clocks = 0;
+	num_queries = 0;
+	num_messages = 0;
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(&channel, pair[1]), 0);
+	imsgbuf_allow_fdpass(&peer);
+	imsgbuf_allow_fdpass(&channel);
+	ck_assert_int_eq(imsgbuf_set_maxsize(&channel, SENDER_MSG_MAX), 0);
+	ck_assert_int_eq(worker_pipe(signals), 0);
+	(void)snprintf(number, sizeof(number), "%d", signals[0]);
+	ck_assert_int_eq(worker_take_signals(number), 0);
+
+	ret = intake_run(&channel);
+	if (0 > fcntl(STDIN_FILENO, F_GETFD))
+		ck_assert_int_eq(open("/dev/null", O_RDONLY), STDIN_FILENO);
+
+	look_();
+	if (0 <= peer.fd)
+		hang_up_();
+	imsgbuf_clear(&channel);
+	ck_assert_int_eq(close(pair[1]), 0);
+	ck_assert_int_eq(close(signals[0]), 0);
+	if (0 <= signals[1])
+		ck_assert_int_eq(close(signals[1]), 0);
+	ck_assert_int_eq(open_fds_(), num_fds);
+
+	return (ret);
+}
+
+static void
+expect_(const struct script_step *steps, int status, const char *expected)
+{
+	const int	ret = run_(steps);
+
+	ck_assert_str_eq(script_trace(), expected);
+	ck_assert_int_eq(ret, status);
+}
+
+static void
+use_(const char *type, const char *filename, const char *once)
+{
+	cfg_intake_list_t	l = cfg_get_intakes();
+
+	ck_assert_int_eq(cfg_intake_set_type(intake, l, type, NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(intake, l, filename, NULL),
+	    0);
+	ck_assert_int_eq(cfg_intake_set_stream_once(intake, l, once, NULL),
+	    0);
+}
+
+static void
+use_queries_(const char *interval, long ms)
+{
+	ck_assert_int_eq(cfg_set_metadata_program("meta", NULL), 0);
+	if (NULL != interval)
+		ck_assert_int_eq(cfg_set_metadata_refresh_interval(interval,
+		    NULL), 0);
+	query_ms = ms;
+}
+
+static void
+use_encoder_(void)
+{
+	cfg_stream_t	s = cfg_stream_list_get(cfg_get_streams(), CFG_DEFAULT);
+
+	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
+	    NULL), 0);
+}
+
+START_TEST(test_intake_playlist)
+{
+	const struct script_step	once[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	again[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "ended" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	expect_(once, 0, START TRACK(0, "   1/2   ", "a") ENDED(0)
+	    TRACK(0, "   2/2   ", "b") ENDED(0));
+	use_("playlist", LIST, "no");
+	expect_(again, 0, START TRACK(0, "   1/2   ", "a") ENDED(0)
+	    TRACK(0, "   2/2   ", "b") ENDED(0)
+	    TRACK(0, "   1/2   ", "a") "0 > hang-up\n");
+}
+END_TEST
+
+/* The letters of all tracks. */
+static const char *
+tracks_(void)
+{
+	static char	 letters[64];
+	const char	*trace = script_trace();
+	size_t		 num = 0;
+
+	while (NULL != (trace = strstr(trace, "] " PREFIX))) {
+		trace += strlen("] " PREFIX);
+		letters[num++] = *trace;
+	}
+	letters[num] = '\0';
+
+	return (letters);
+}
+
+static int
+is_shuffled_(const char *letters)
+{
+	int	num[10] = { 0 }, i;
+
+	ck_assert_uint_eq(strlen(letters), 10);
+	for (i = 0; i < 10; i++)
+		num[letters[i] - 'a']++;
+	for (i = 0; i < 10; i++)
+		ck_assert_int_eq(num[i], 1);
+
+	return (0 != strcmp(letters, "abcdefghij"));
+}
+
+/* One of 3628800 lists stays the same by chance. */
+START_TEST(test_intake_shuffle)
+{
+	struct script_step	steps[14];
+	size_t			i;
+
+	ck_assert_int_eq(cfg_intake_set_shuffle(intake, cfg_get_intakes(),
+	    "yes", NULL), 0);
+	write_list_("abcdefghij");
+	memset(steps, 0, sizeof(steps));
+	for (i = 0; i < 13; i++) {
+		steps[i].when = "track";
+		steps[i].what = "ended";
+	}
+	steps[0].when = "0";
+	steps[0].what = "connected";
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert(is_shuffled_(tracks_()));
+
+	steps[1].what = "HUP";
+	steps[2].when = "0";
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert(is_shuffled_(&tracks_()[1]));
+}
+END_TEST
+
+START_TEST(test_intake_rel_to_list)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_file_(DIRECTORY "/list.m3u", "x.raw\n", 6);
+	write_file_(DIRECTORY "/x.raw", "x", 1);
+	use_("playlist", DIRECTORY "/list.m3u", "yes");
+	expect_(steps, 0, START
+	    "0 log 3: x.raw: No such file or directory\n");
+	ck_assert_int_eq(cfg_intake_set_rel_to_list(intake, cfg_get_intakes(),
+	    "yes", NULL), 0);
+	expect_(steps, 0, START
+	    "0 log 6: " PREFIX "dir/x.raw: unable to extract metadata\n"
+	    "0 log 5: streaming: x (" PREFIX "dir/x.raw)\n"
+	    "0 < track [   1/1   ] x x\n0 > ended\n");
+}
+END_TEST
+
+START_TEST(test_intake_nothing_to_play)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ NULL, NULL }
+	};
+
+	write_list_("");
+	expect_(steps, 1, START "0 log 4: " LIST ": playlist empty\n"
+	    "0 log 3: " LIST ": nothing to stream; giving up\n");
+	ck_assert_int_eq(unlink(LIST), 0);
+	expect_(steps, 1, START "0 log 3: " LIST
+	    ": No such file or directory\n");
+	use_("program", "/some/pick", "no");
+	expect_(steps, 1, START "0 pick\n0 log 3: /some/pick: output read"
+	    " error: EOF\n0 log 3: /some/pick: nothing to stream; giving up"
+	    "\n");
+}
+END_TEST
+
+START_TEST(test_intake_playlist_program)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "HUP" },
+		{ "0", "ended" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_("program", "/some/pick", "no");
+	picks = "ab";
+	expect_(steps, 1, START "0 pick\n" TRACK(0, "pick", "a") "0 > HUP\n"
+	    "0 > ended\n0" REREAD "0 pick\n" TRACK(0, "pick", "b") ENDED(0)
+	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
+	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
+	    "0 log 3: /some/pick: nothing to stream; giving up\n");
+}
+END_TEST
+
+/* The programs of a skipped or lost track are ended before anything else. */
+START_TEST(test_intake_encoder)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "USR1" },
+		{ "skip", "nothing" },
+		{ "700", "ended" },
+		{ "track", "lost" },
+		{ "6000", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_encoder_();
+	write_list_("abc");
+	expect_(steps, 0, START
+	    UNTAGGED(0, "a") "0 start programs for " PREFIX "a\n"
+	    NAMED(0, "a") "0 < track [   1/3   ] " PREFIX "a e\n"
+	    "0 > USR1\n0" SKIPPING "0 < skip\n0 > nothing\n700 > ended\n"
+	    "700 wait for programs\n"
+	    UNTAGGED(700, "b") "700 start programs for " PREFIX "b\n"
+	    NAMED(700, "b") "700 < track [   2/3   ] " PREFIX "b e\n"
+	    "700 > lost\n700 wait for programs\n6000 > connected\n"
+	    UNTAGGED(6000, "c") "6000 start programs for " PREFIX "c\n"
+	    NAMED(6000, "c") "6000 < track [   3/3   ] " PREFIX "c e\n"
+	    "6000 > ended\n6000 wait for programs\n");
+}
+END_TEST
+
+START_TEST(test_intake_file)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "USR1" },
+		{ "skip", "ended" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char	track[] = "0 log 6: " FILE_A ": unable to extract"
+			    " metadata\n0 log 5: streaming: " PREFIX "a ("
+			    FILE_A ")\n0 < track [] " PREFIX "a a\n";
+	char		expected[2048];
+
+	use_("file", FILE_A, "no");
+	(void)snprintf(expected, sizeof(expected), "%s%s%s%s%s%s%s", START,
+	    track, "0 > ended\n", track, "0 > USR1\n0" SKIPPING
+	    "0 < skip\n0 > ended\n", track, "0 > hang-up\n");
+	expect_(steps, 0, expected);
+
+	use_("file", FILE_A, "yes");
+	(void)snprintf(expected, sizeof(expected), "%s%s%s", START, track,
+	    "0 > ended\n");
+	expect_(steps, 0, expected);
+}
+END_TEST
+
+/* USR1 only counts for a track that has been chosen and isn't over. */
+START_TEST(test_intake_usr1)
+{
+	const struct script_step	steps[] = {
+		{ "0", "USR1" },
+		{ "100", "connected" },
+		{ "track", "nothing" },
+		{ "500", "USR1" },
+		{ "500", "USR1" },
+		{ "600", "USR1" },
+		{ "900", "ended" },
+		{ "track", "lost" },
+		{ "2000", "USR1" },
+		{ "3000", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("abc");
+	expect_(steps, 0, "0 > USR1\n0" NO_TRACK "100 > connected\n"
+	    TRACK(100, "   1/3   ", "a") "100 > nothing\n500 > USR1\n"
+	    "500 > USR1\n500" SKIPPING "500" NO_TRACK "500 < skip\n"
+	    "600 > USR1\n600" NO_TRACK "900 > ended\n"
+	    TRACK(900, "   2/3   ", "b") "900 > lost\n2000 > USR1\n"
+	    "2000" NO_TRACK "3000 > connected\n"
+	    TRACK(3000, "   3/3   ", "c") ENDED(3000));
+}
+END_TEST
+
+/* While the programs run that choose a track, and describe it. */
+START_TEST(test_intake_usr1_meanwhile)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "1000", "USR1" },
+		{ "1000", "USR1" },
+		{ "2500", "USR1" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_("program", "/some/pick", "no");
+	use_queries_(NULL, 1000);
+	use_encoder_();
+	picks = "ab";
+	pick_ms = 2000;
+	expect_(steps, 0, START "0 pick\n1000 > USR1\n1000 > USR1\n"
+	    "2000" NO_TRACK "2000" NO_TRACK "2000 query\n2500 > USR1\n"
+	    "3000 start programs for [unknown]\n3000" SKIPPING
+	    "3000 wait for programs\n3000 pick\n5000 query\n"
+	    "6000 start programs for [unknown]\n"
+	    "6000 log 5: streaming: S2 (" PREFIX "b.raw)\n"
+	    "6000 < track [pick] T2 e\n6000 > hang-up\n");
+}
+END_TEST
+
+START_TEST(test_intake_usr1_not_opened)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "500", "USR1" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	use_queries_(NULL, 1000);
+	failed_query = 1;
+	expect_(steps, 0, START "0 query\n500 > USR1\n1000" NO_TRACK
+	    "1000 query\n2000 log 5: streaming: S2 (" PREFIX "b.raw)\n"
+	    "2000 < track [   2/2   ] T2 b\n2000 > ended\n");
+}
+END_TEST
+
+START_TEST(test_intake_hup)
+{
+	const struct script_step	steps[] = {
+		{ "0", "HUP" },
+		{ "0", "connected" },
+		{ "track", "list cab" },
+		{ "0", "ended" },
+		{ "track", "HUP" },
+		{ "0", "list bc" },
+		{ "0", "ended" },
+		{ "track", "list ac" },
+		{ "0", "HUP" },
+		{ "0", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	expect_(steps, 0, "0 > HUP\n0 > connected\n0" REREAD
+	    TRACK(0, "   1/2   ", "a") "0 > list cab\n0 > ended\n"
+	    "0 log 5: rereading playlist\n"
+	    TRACK(0, "   3/3   ", "b") "0 > HUP\n0 > list bc\n0 > ended\n"
+	    "0" REREAD "0 log 5: rereading playlist\n"
+	    TRACK(0, "   2/2   ", "c") "0 > list ac\n0 > HUP\n0 > ended\n"
+	    "0" REREAD "0 log 5: rereading playlist\n");
+}
+END_TEST
+
+START_TEST(test_intake_hup_removed)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "list b" },
+		{ "0", "HUP" },
+		{ "0", "ended" },
+		{ "track", "no list" },
+		{ "0", "HUP" },
+		{ "0", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > list b\n"
+	    "0 > HUP\n0 > ended\n0" REREAD "0 log 5: rereading playlist\n"
+	    "0 log 5: " FILE_A ": no longer in playlist; starting from the"
+	    " top\n" TRACK(0, "   1/1   ", "b") "0 > no list\n0 > HUP\n"
+	    "0 > ended\n0" REREAD "0 log 5: rereading playlist\n"
+	    "0 log 3: " LIST ": No such file or directory\n");
+}
+END_TEST
+
+START_TEST(test_intake_usr2)
+{
+	const struct script_step	steps[] = {
+		{ "0", "USR2" },
+		{ "100", "connected" },
+		{ "update", "nothing" },
+		{ "500", "USR2" },
+		{ "update", "nothing" },
+		{ "900", "USR2" },
+		{ "1000", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	without[] = {
+		{ "0", "USR2" },
+		{ "100", "connected" },
+		{ "500", "USR2" },
+		{ "900", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("a");
+	expect_(without, 0, "0 > USR2\n100 > connected\n"
+	    TRACK(100, "   1/1   ", "a") "500 > USR2\n900 > ended\n");
+
+	use_queries_(NULL, 0);
+	failed_query = 4;
+	expect_(steps, 0, "0 > USR2\n100 > connected\n100 query\n"
+	    "100 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "100 log 6: running metadata program: meta\n100 query\n"
+	    "100 < track [   1/1   ] T1 a\n100 < update T2\n100 > nothing\n"
+	    "500 > USR2\n500 log 6: running metadata program: meta\n"
+	    "500 query\n500 < update T3\n500 > nothing\n900 > USR2\n"
+	    "900 log 6: running metadata program: meta\n900 query\n"
+	    "900 log 4: metadata update failed; keeping the current metadata"
+	    "\n1000 > ended\n");
+
+	ck_assert_int_eq(cfg_set_metadata_no_updates("yes", NULL), 0);
+	ck_assert_int_eq(cfg_set_metadata_refresh_interval("1", NULL), 0);
+	expect_(without, 0, "0 > USR2\n100 > connected\n100 query\n"
+	    "100 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "100 < track [   1/1   ] T1 a\n500 > USR2\n900 > ended\n");
+}
+END_TEST
+
+#define QUERY(ms)	#ms " log 6: running metadata program: meta\n" \
+			    #ms " query\n"
+
+/* The time counts from the end of the last query, however long it took. */
+START_TEST(test_intake_interval)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "8200", "USR2" },
+		{ "10000", "ended" },
+		{ "12000", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	use_queries_("2", 1500);
+	expect_(steps, 0, START "0 query\n"
+	    "1500 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "1500 < track [   1/2   ] T1 a\n"
+	    QUERY(3500) "5000 < update T2\n" QUERY(7000) "8200 > USR2\n"
+	    QUERY(8500) "8500 < update T3\n10000 > ended\n"
+	    "10000 < update T4\n10000 query\n"
+	    "11500 log 5: streaming: S5 (" PREFIX "b.raw)\n"
+	    "11500 < track [   2/2   ] T5 b\n12000 > ended\n");
+}
+END_TEST
+
+/* As soon as the last one has ended, but at most once a second. */
+START_TEST(test_intake_interval_0)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "3300", "USR1" },
+		{ "4100", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	slow[] = {
+		{ "0", "connected" },
+		{ "3000", "USR1" },
+		{ "9000", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("a");
+	use_queries_("0", 0);
+	expect_(steps, 0, START "0 query\n"
+	    "0 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "0 < track [   1/1   ] T1 a\n" QUERY(1000) "1000 < update T2\n"
+	    QUERY(2000) "2000 < update T3\n" QUERY(3000) "3000 < update T4\n"
+	    "3300 > USR1\n3300" SKIPPING "3300 < skip\n4100 > ended\n");
+	use_queries_("0", 1300);
+	expect_(slow, 0, START "0 query\n"
+	    "1300 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    QUERY(1300) "1300 < track [   1/1   ] T1 a\n"
+	    QUERY(2600) "2600 < update T2\n3000 > USR1\n3900" SKIPPING
+	    "3900 < update T3\n3900 < skip\n9000 > ended\n");
+	use_queries_("2147483647", 0);
+	expect_(slow, 0, START "0 query\n"
+	    "0 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "0 < track [   1/1   ] T1 a\n3000 > USR1\n3000" SKIPPING
+	    "3000 < skip\n9000 > ended\n");
+}
+END_TEST
+
+/* The server doesn't answer, so the stream process reads nothing. */
+START_TEST(test_intake_never_blocks)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "deaf" },
+		{ "3000000", "USR1" },
+		{ "3000500", "listens" },
+		{ "skip", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("a");
+	use_queries_("0", 0);
+	log_set_verbosity(1);
+	mdata_programs.start = query_fake_;
+	ck_assert_int_eq(run_(steps), 0);
+	/* One for each full second before USR1, a track and a skip. */
+	ck_assert_int_eq(num_messages, 2999 + 2);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n3000000" SKIPPING), NULL);
+}
+END_TEST
+
+START_TEST(test_intake_stdin)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "nothing" },
+		{ "500", "USR1" },
+		{ "track", "lost" },
+		{ "5500", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	crossing[] = {
+		{ "0", "connected" },
+		{ "track", "USR1" },
+		{ "0", "ended" },
+		{ NULL, NULL }
+	};
+	const char			streaming[] =
+					    " log 5: streaming: standard input\n";
+	char				expected[1024];
+
+	use_("stdin", "ignored", "no");
+	(void)snprintf(expected, sizeof(expected), START "0%s"
+	    "0 < track [] - s\n0 > nothing\n500 > USR1\n500%s"
+	    "500 < track [] - same input \n500 > lost\n5500 > connected\n"
+	    "5500%s5500 < track [] - t\n5500 > ended\n", streaming, streaming,
+	    streaming);
+	expect_(steps, 0, expected);
+
+	(void)snprintf(expected, sizeof(expected), START "0%s"
+	    "0 < track [] - d\n0 > USR1\n0 > ended\n0" NO_TRACK, streaming);
+	expect_(crossing, 0, expected);
+
+	use_("stdin", "ignored", "yes");
+	(void)snprintf(expected, sizeof(expected), START "0%s"
+	    "0 < track [] - i\n0 > nothing\n500 > USR1\n", streaming);
+	expect_(steps, 0, expected);
+}
+END_TEST
+
+START_TEST(test_intake_stdin_metadata)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "500", "USR1" },
+		{ "2600", "USR1" },
+		{ "3000", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_("stdin", "ignored", "no");
+	use_queries_(NULL, 1000);
+	expect_(steps, 0, START "0 query\n500 > USR1\n1000 query\n"
+	    "2000 log 5: streaming: S2 (stdin)\n2000 < track [] T2 s\n"
+	    "2600 > USR1\n2600 query\n3000 > ended\n");
+}
+END_TEST
+
+/* 100 errors in a row are fine. */
+START_TEST(test_intake_errors)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "ended" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	never[] = {
+		{ "0", "connected" },
+		{ NULL, NULL }
+	};
+	char				list[256];
+	const char			*trace;
+	int				num;
+
+	use_("playlist", LIST, "yes");
+	(void)snprintf(list, sizeof(list), "%s/" PREFIX "none.raw\n"
+	    "%s/" PREFIX "a\n%s\n", BUILDDIR, BUILDDIR, FILE_A);
+	write_file_(LIST, list, strlen(list));
+	expect_(steps, 0, START
+	    "0 log 3: " BUILDDIR "/" PREFIX "none.raw: No such file or"
+	    " directory\n0 log 3: " BUILDDIR "/" PREFIX "a: cannot determine"
+	    " file type\n" TRACK(0, "   3/3   ", "a") ENDED(0));
+
+	use_encoder_();
+	refuses = 1;
+	use_("file", FILE_A, "no");
+	log_set_verbosity(1);
+	ck_assert_int_eq(run_(never), 1);
+	trace = script_trace();
+	for (num = 0; NULL != (trace = strstr(trace, "start programs"));
+	    trace++)
+		num++;
+	ck_assert_int_eq(num, 101);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n0 log 3: too many errors; giving up\n"), NULL);
+
+	use_("stdin", "ignored", "no");
+	use_queries_(NULL, 0);
+	failed_query = -1;
+	ck_assert_int_eq(run_(never), 1);
+	ck_assert_int_eq(num_queries, 101);
+}
+END_TEST
+
+/* With a metadata program, nobody has looked at the file before. */
+START_TEST(test_intake_file_missing)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ NULL, NULL }
+	};
+
+	use_("file", BUILDDIR "/" PREFIX "none.raw", "yes");
+	use_queries_(NULL, 0);
+	expect_(steps, 0, START "0 query\n0 log 3: " BUILDDIR "/" PREFIX
+	    "none.raw: No such file or directory\n");
+}
+END_TEST
+
+/* The stream names its intake.  A program may know no name for the track. */
+START_TEST(test_intake_named)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	cfg_stream_t			s = cfg_stream_list_get(
+					    cfg_get_streams(), CFG_DEFAULT);
+
+	ck_assert_int_eq(cfg_stream_set_intake(s, cfg_get_streams(), "other",
+	    NULL), 0);
+	intake = cfg_intake_list_get(cfg_get_intakes(), "other");
+	use_("file", FILE_A, "yes");
+	use_queries_(NULL, 0);
+	names = "ALT ";
+	expect_(steps, 0, START "0 query\n0 log 5: streaming: [unknown] ("
+	    FILE_A ")\n0 < track [] T1 a\n0 > ended\n");
+}
+END_TEST
+
+/* A track that plays starts the count again; one that is refused doesn't. */
+START_TEST(test_intake_refused)
+{
+	struct script_step	steps[204];
+	const char		*trace;
+	int			i, num;
+
+	use_("stdin", "ignored", "no");
+	memset(steps, 0, sizeof(steps));
+	steps[0].when = "0";
+	steps[0].what = "connected";
+	for (i = 1; i < 203; i++) {
+		steps[i].when = "track";
+		steps[i].what = 100 == i ? "lost" : "refused";
+		if (101 == i) {
+			steps[i].when = "0";
+			steps[i].what = "connected";
+		}
+	}
+	ck_assert_int_eq(run_(steps), 1);
+	trace = script_trace();
+	for (num = 0; NULL != (trace = strstr(trace, "< track")); trace++)
+		num++;
+	ck_assert_int_eq(num, 201);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n0 > refused\n0 log 3: too many errors; giving up\n"), NULL);
+}
+END_TEST
+
+static void
+write_tagged_(size_t title_len)
+{
+	const size_t	 frame = title_len + 1, tag = frame + 10;
+	char		*data = calloc(tag + 10, 1);
+
+	ck_assert_ptr_ne(data, NULL);
+	memcpy(data, "ID3\3", 4);
+	data[6] = (char)(tag >> 21 & 0x7f);
+	data[7] = (char)(tag >> 14 & 0x7f);
+	data[8] = (char)(tag >> 7 & 0x7f);
+	data[9] = (char)(tag & 0x7f);
+	memcpy(&data[10], "TIT2", 4);
+	data[14] = (char)(frame >> 24 & 0xff);
+	data[15] = (char)(frame >> 16 & 0xff);
+	data[16] = (char)(frame >> 8 & 0xff);
+	data[17] = (char)(frame & 0xff);
+	memset(&data[21], 't', title_len);
+	write_file_(TAGGED, data, tag + 10);
+	free(data);
+}
+
+START_TEST(test_intake_long_metadata)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_("file", TAGGED, "yes");
+	write_tagged_(5);
+	expect_(steps, 0, START "0 log 5: streaming: ttttt (" TAGGED ")\n"
+	    "0 < track [] ttttt I\n0 > ended\n");
+	write_tagged_(SENDER_MSG_MAX);
+	expect_(steps, 0, START "0 log 3: cannot stream: " TAGGED
+	    ": metadata longer than 1048576 bytes\n");
+	use_("file", TAGGED, "no");
+	ck_assert_int_eq(run_(steps), 1);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n0 log 3: too many errors; giving up\n"), NULL);
+}
+END_TEST
+
+/* How the other processes end is up to the worker. */
+START_TEST(test_intake_alone)
+{
+	const struct script_step	at_once[] = {
+		{ "0", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	outage[] = {
+		{ "0", "connected" },
+		{ "track", "lost" },
+		{ "800", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	unread[] = {
+		{ "0", "connected" },
+		{ "track", "deaf" },
+		{ "500", "USR1" },
+		{ "600", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	control[] = {
+		{ "0", "connected" },
+		{ "track", "USR2" },
+		{ "0", "control ends" },
+		{ NULL, NULL }
+	};
+
+	const struct script_step	picking[] = {
+		{ "0", "connected" },
+		{ "1000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	asking[] = {
+		{ "0", "connected" },
+		{ "2500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	expect_(at_once, 0, "0 > hang-up\n");
+	expect_(outage, 0, START TRACK(0, "   1/2   ", "a") "0 > lost\n"
+	    "800 > hang-up\n");
+	expect_(unread, 0, START TRACK(0, "   1/2   ", "a") "0 > deaf\n"
+	    "500 > USR1\n500" SKIPPING "600 > hang-up\n");
+	expect_(control, 0, START TRACK(0, "   1/2   ", "a") "0 > USR2\n"
+	    "0 > control ends\n");
+
+	use_("program", "/some/pick", "no");
+	use_queries_(NULL, 1000);
+	pick_ms = 2000;
+	picks = "ab";
+	expect_(picking, 0, START "0 pick\n1000 > hang-up\n");
+	picks = "ab";
+	expect_(asking, 0, START "0 pick\n2000 query\n2500 > hang-up\n");
+}
+END_TEST
+
+START_TEST(test_intake_invalid)
+{
+	struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "invalid" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > invalid\n"
+	    "0 log 3: the stream process sent an invalid message\n");
+	steps[1].what = "damaged";
+	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > damaged\n"
+	    "0 log 3: the stream process sent an invalid message\n");
+}
+END_TEST
+
+START_TEST(test_intake_stdin_closed)
+{
+	const struct script_step	steps[] = {
+		{ "0", "no stdin" },
+		{ "0", "connected" },
+		{ NULL, NULL }
+	};
+	char				expected[256];
+
+	use_("stdin", "ignored", "yes");
+	(void)snprintf(expected, sizeof(expected), "0 > no stdin\n" START
+	    "0 log 3: standard input: %s\n", strerror(EBADF));
+	expect_(steps, 0, expected);
+}
+END_TEST
+
+Suite *
+intake_suite(void)
+{
+	Suite	*s;
+	TCase	*tc_intake;
+
+	s = suite_create("Intake");
+
+	tc_intake = tcase_create("Intake");
+	tcase_add_checked_fixture(tc_intake, setup_checked, teardown_checked);
+	tcase_set_timeout(tc_intake, TEST_TIMEOUT_S);
+	tcase_add_test(tc_intake, test_intake_playlist);
+	tcase_add_test(tc_intake, test_intake_shuffle);
+	tcase_add_test(tc_intake, test_intake_rel_to_list);
+	tcase_add_test(tc_intake, test_intake_nothing_to_play);
+	tcase_add_test(tc_intake, test_intake_playlist_program);
+	tcase_add_test(tc_intake, test_intake_encoder);
+	tcase_add_test(tc_intake, test_intake_file);
+	tcase_add_test(tc_intake, test_intake_usr1);
+	tcase_add_test(tc_intake, test_intake_usr1_meanwhile);
+	tcase_add_test(tc_intake, test_intake_usr1_not_opened);
+	tcase_add_test(tc_intake, test_intake_hup);
+	tcase_add_test(tc_intake, test_intake_hup_removed);
+	tcase_add_test(tc_intake, test_intake_usr2);
+	tcase_add_test(tc_intake, test_intake_interval);
+	tcase_add_test(tc_intake, test_intake_interval_0);
+	tcase_add_test(tc_intake, test_intake_never_blocks);
+	tcase_add_test(tc_intake, test_intake_stdin);
+	tcase_add_test(tc_intake, test_intake_stdin_metadata);
+	tcase_add_test(tc_intake, test_intake_stdin_closed);
+	tcase_add_test(tc_intake, test_intake_errors);
+	tcase_add_test(tc_intake, test_intake_file_missing);
+	tcase_add_test(tc_intake, test_intake_named);
+	tcase_add_test(tc_intake, test_intake_refused);
+	tcase_add_test(tc_intake, test_intake_long_metadata);
+	tcase_add_test(tc_intake, test_intake_alone);
+	tcase_add_test(tc_intake, test_intake_invalid);
+	suite_add_tcase(s, tc_intake);
+
+	return (s);
+}
+
+void
+setup_checked(void)
+{
+	char	path[] = BUILDDIR "/" PREFIX "?.raw", letter;
+	int	fd;
+
+	if (0 > cfg_init() || 0 > log_init("check_intake"))
+		ck_abort_msg("setup_checked failed");
+	ck_assert_ptr_ne(realpath(BUILDDIR, real), NULL);
+	(void)strlcat(real, "/", sizeof(real));
+	hooks_capture_log();
+	log_libc.vsyslog = log_fake_;
+	log_set_verbosity(2);
+	(void)signal(SIGPIPE, SIG_IGN);
+
+	saved_libc = intake_libc;
+	intake_libc.clock_gettime = clock_fake_;
+	intake_libc.poll = script_poll;
+	saved_programs = intake_programs;
+	intake_programs.start = start_fake_;
+	intake_programs.end = wait_fake_;
+	saved_mdata = mdata_programs;
+	mdata_programs.start = query_fake_;
+	mdata_programs.end = end_fake_;
+	saved_playlist = playlist_programs;
+	playlist_programs.start = pick_fake_;
+	playlist_programs.end = end_fake_;
+
+	for (letter = 'a'; letter <= 'j'; letter++) {
+		path[strlen(path) - 5] = letter;
+		write_file_(path, &letter, 1);
+	}
+	write_file_(BUILDDIR "/" PREFIX "stdin", "stdin", 5);
+	(void)mkdir(DIRECTORY, 0700);
+	fd = open(BUILDDIR "/" PREFIX "stdin", O_RDONLY);
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(dup2(fd, STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(close(fd), 0);
+
+	(void)cfg_stream_list_get(cfg_get_streams(), CFG_DEFAULT);
+	intake = cfg_intake_list_get(cfg_get_intakes(), CFG_DEFAULT);
+	use_("playlist", LIST, "yes");
+	picks = "";
+	pick_ms = query_ms = 0;
+	failed_query = 0;
+	names = "ALTS";
+	refuses = 0;
+}
+
+void
+teardown_checked(void)
+{
+	char	path[] = BUILDDIR "/" PREFIX "?.raw", letter;
+
+	intake_libc = saved_libc;
+	intake_programs = saved_programs;
+	mdata_programs = saved_mdata;
+	playlist_programs = saved_playlist;
+	for (letter = 'a'; letter <= 'j'; letter++) {
+		path[strlen(path) - 5] = letter;
+		(void)unlink(path);
+	}
+	(void)unlink(DIRECTORY "/list.m3u");
+	(void)unlink(DIRECTORY "/x.raw");
+	(void)rmdir(DIRECTORY);
+	(void)unlink(BUILDDIR "/" PREFIX "stdin");
+	(void)unlink(LIST);
+	(void)unlink(TAGGED);
+	log_set_verbosity(0);
+	(void)signal(SIGPIPE, SIG_DFL);
+	hooks_restore();
+	log_exit();
+	cfg_exit();
+}
+
+int
+main(void)
+{
+	int	 num_failed;
+	Suite	*s;
+	SRunner *sr;
+
+	s = intake_suite();
+	sr = srunner_create(s);
+
+	srunner_run_all(sr, CK_NORMAL);
+	num_failed = srunner_ntests_failed(sr);
+	srunner_free(sr);
+
+	if (num_failed)
+		return (1);
+	return (0);
+}

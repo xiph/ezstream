@@ -19,6 +19,8 @@ noinst_HEADERS	 = \
 	control.h \
 	ezconfig0.h \
 	ezstream.h \
+	intake.h \
+	intake_private.h \
 	log.h \
 	log_private.h \
 	mdata.h \
@@ -68,6 +70,7 @@ libezstream_la_SOURCES = \
 	child.c \
 	cmdline.c \
 	control.c \
+	intake.c \
 	mdata.c \
 	parser.c \
 	playlist.c \

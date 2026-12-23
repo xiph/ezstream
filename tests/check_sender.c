@@ -23,13 +23,11 @@
 #include <sys/socket.h>
 
 #include <check.h>
-#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <imsg.h>
 #include <poll.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +35,6 @@
 
 #include <shout/shout.h>
 
-#include "attributes.h"
 #include "cfg.h"
 #include "log.h"
 #include "log_private.h"
@@ -48,6 +45,7 @@
 #include "stream_private.h"
 
 #include "hooks.h"
+#include "script.h"
 
 #define OUTPUT		BUILDDIR "/check_sender-output"
 #define NUM_FDS 	64
@@ -58,32 +56,16 @@
 			#ms " log 5: reconnect: localhost: attempt #" n " ...\n" \
 			    #ms " close\n"
 
-/* What the other end does: at a time in ms, or after an answer. */
-struct step {
-	const char	*when;
-	const char	*what;
-};
-
 Suite * sender_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
-
-static void	note_(const char *, ...)
-    ATTRIBUTE_FORMAT(printf, 1, 2);
-static void	log_fake_(int, const char *, va_list)
-    ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
 	"?", "?", "?", "connected", "ended", "refused", "lost"
 };
 static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
-static const struct step	*steps;
-static char			 trace[16384];
-static size_t			 trace_len;
-static long			 now;
 static struct imsgbuf		 peer;
-static const char		*answer;
 static int			 deaf;
 static int			 feed;
 static int			 num_tracks;
@@ -101,48 +83,16 @@ static int			 metadata_error;
 static int			 read_errors;
 static int			 poll_errors;
 
-static void
-note_(const char *fmt, ...)
-{
-	va_list ap;
-	int	n;
-
-	n = snprintf(&trace[trace_len], sizeof(trace) - trace_len, "%ld ",
-	    now);
-	trace_len += (size_t)n;
-	va_start(ap, fmt);
-	n = vsnprintf(&trace[trace_len], sizeof(trace) - trace_len, fmt, ap);
-	va_end(ap);
-	trace_len += (size_t)n;
-	n = snprintf(&trace[trace_len], sizeof(trace) - trace_len, "\n");
-	trace_len += (size_t)n;
-	if (trace_len >= sizeof(trace))
-		abort();
-}
-
-/* The text after "error" is libshout's. */
-static void
-log_fake_(int priority, const char *fmt, va_list ap)
-{
-	char	 text[512], *end;
-
-	(void)vsnprintf(text, sizeof(text), fmt, ap);
-	if (0 == strncmp(text, "stream: ", 8) &&
-	    NULL != (end = strstr(text, ": error ")))
-		*end = '\0';
-	note_("log %d: %s", priority, text);
-}
-
 static int
 open_fake_(shout_t *shout)
 {
 	(void)shout;
 	num_opens++;
 	if (first_failure <= num_opens && num_opens <= last_failure) {
-		note_("open fails");
+		script_note("open fails");
 		return (SHOUTERR_NOCONNECT);
 	}
-	note_("open");
+	script_note("open");
 	sent = 0;
 
 	return (SHOUTERR_SUCCESS);
@@ -152,7 +102,7 @@ static int
 close_fake_(shout_t *shout)
 {
 	(void)shout;
-	note_("close");
+	script_note("close");
 
 	return (SHOUTERR_SUCCESS);
 }
@@ -162,7 +112,7 @@ set_metadata_fake_(shout_t *shout, shout_metadata_t *md)
 {
 	(void)shout;
 	(void)md;
-	note_("metadata");
+	script_note("metadata");
 
 	return (metadata_error);
 }
@@ -276,16 +226,12 @@ hang_up_(void)
 }
 
 static void
-run_step_(void)
+act_(const char *what)
 {
 	char		 command[16], arg[32];
 	size_t		 bytes;
 	mdata_t 	 md;
-	const char	*what = steps->what;
 
-	answer = "";
-	steps++;
-	note_("> %s", what);
 	arg[0] = '\0';
 	ck_assert_int_ge(sscanf(what, "%15s %31s", command, arg), 1);
 	bytes = strtoul(arg, NULL, 10);
@@ -319,30 +265,6 @@ run_step_(void)
 		ck_assert_int_eq(imsgbuf_flush(&peer), 0);
 }
 
-static int
-is_due_(long at)
-{
-	if (NULL == steps->when)
-		return (0);
-	if (isdigit((unsigned char)steps->when[0]))
-		return (atol(steps->when) <= at);
-
-	return (0 == strcmp(steps->when, answer));
-}
-
-/* Time passes only while nothing is left to do. */
-static int
-pass_until_(long at)
-{
-	if (NULL == steps->when || !isdigit((unsigned char)steps->when[0]) ||
-	    !is_due_(at))
-		return (0);
-	if (now < atol(steps->when))
-		now = atol(steps->when);
-
-	return (1);
-}
-
 static void
 read_answers_(void)
 {
@@ -359,8 +281,8 @@ read_answers_(void)
 			ck_assert_uint_ge(imsg_get_type(&msg),
 			    SENDER_CONNECTED);
 			ck_assert_uint_le(imsg_get_type(&msg), SENDER_LOST);
-			answer = answers[imsg_get_type(&msg)];
-			note_("< %s", answer);
+			script_event(answers[imsg_get_type(&msg)]);
+			script_note("< %s", answers[imsg_get_type(&msg)]);
 			imsg_free(&msg);
 		}
 	}
@@ -369,31 +291,13 @@ read_answers_(void)
 static int
 poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 {
-	const long	end = now + timeout;
-	int		ret;
-
 	if (0 < poll_errors) {
 		poll_errors--;
 		errno = EINTR;
 		return (-1);
 	}
-	read_answers_();
-	for (;;) {
-		while (is_due_(now))
-			run_step_();
-		if (0 != (ret = poll(fds, num, 0)))
-			return (ret);
-		if (0 > timeout && NULL == steps->when) {
-			note_("stuck");
-			hang_up_();
-		} else if (0 > timeout && !pass_until_(1000000)) {
-			note_("stuck");
-			steps++;
-		} else if (0 <= timeout && !pass_until_(end)) {
-			now = end;
-			return (0);
-		}
-	}
+
+	return (script_poll(fds, num, timeout));
 }
 
 static int
@@ -401,17 +305,15 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 {
 	(void)shout;
 	num_sends++;
-	note_("send%s %u %c", num_sends == fail_at ? " fails" : "",
+	script_note("send%s %u %c", num_sends == fail_at ? " fails" : "",
 	    (unsigned int)len, data[0]);
 	ck_assert_int_eq(memcmp(data, &data[1], len - 1), 0);
 	if (0 == sent)
-		sent = (size_t)now * BYTES_PER_S / 1000;
+		sent = (size_t)script_now() * BYTES_PER_S / 1000;
 	sent += len;
 	if (num_sends == stall_at) {
-		while (pass_until_(now + 7000))
-			run_step_();
-		now = 8000;
-		note_("goes on");
+		script_pass(7000);
+		script_note("goes on");
 	}
 
 	return (num_sends == fail_at ? SHOUTERR_SOCKET : SHOUTERR_SUCCESS);
@@ -424,17 +326,7 @@ delay_fake_(shout_t *shout)
 	if (0 == sent)
 		return (0);
 
-	return ((int)((long)(sent * 1000 / BYTES_PER_S) - now));
-}
-
-static int
-clock_fake_(clockid_t id, struct timespec *ts)
-{
-	ck_assert_int_eq((int)id, (int)CLOCK_MONOTONIC);
-	ts->tv_sec = 100 + now / 1000;
-	ts->tv_nsec = now % 1000 * 1000000L;
-
-	return (0);
+	return ((int)((long)(sent * 1000 / BYTES_PER_S) - script_now()));
 }
 
 static ssize_t
@@ -459,18 +351,16 @@ open_fds_(void)
 	return (num);
 }
 
+static const struct script	 other_end = { act_, read_answers_, hang_up_ };
+
 static void
-expect_(const struct step *script, int expected_ret, const char *expected)
+expect_(const struct script_step *steps, int expected_ret, const char *expected)
 {
 	struct imsgbuf	channel;
 	stream_t	stream;
 	int		pair[2], num_fds = open_fds_(), ret;
 
-	steps = script;
-	trace_len = 0;
-	trace[0] = '\0';
-	now = 0;
-	answer = "";
+	script_start(&other_end, steps);
 	feed = -1;
 	num_tracks = 0;
 	num_sends = 0;
@@ -494,7 +384,7 @@ expect_(const struct step *script, int expected_ret, const char *expected)
 		ck_assert_int_eq(close(feed), 0);
 	imsgbuf_clear(&channel);
 	ck_assert_int_eq(close(pair[1]), 0);
-	ck_assert_str_eq(trace, expected);
+	ck_assert_str_eq(script_trace(), expected);
 	ck_assert_int_eq(ret, expected_ret);
 	ck_assert_int_eq(open_fds_(), num_fds);
 }
@@ -510,7 +400,7 @@ use_format_(const char *format)
 
 START_TEST(test_sender_tracks)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "play 10000" },
 		{ "ended", "play 100" },
 		{ "ended", "play 0" },
@@ -535,7 +425,7 @@ END_TEST
 
 START_TEST(test_sender_live)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "live 1000" },
 		{ "500", "more 5000" },
 		{ "3000", "cut" },
@@ -551,7 +441,7 @@ END_TEST
 
 START_TEST(test_sender_skip)
 {
-	const struct step	stalled[] = {
+	const struct script_step	stalled[] = {
 		{ "connected", "live 1000" },
 		{ "700", "skip" },
 		{ "ended", "cut" },
@@ -559,14 +449,14 @@ START_TEST(test_sender_skip)
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	waiting[] = {
+	const struct script_step	waiting[] = {
 		{ "connected", "play 10000" },
 		{ "500", "skip" },
 		{ "ended", "play 100" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	without_track[] = {
+	const struct script_step	without_track[] = {
 		{ "connected", "skip" },
 		{ "0", "update x" },
 		{ "0", "again" },
@@ -590,7 +480,7 @@ END_TEST
 /* The server doesn't read for 7 s, then takes the piece or refuses it. */
 START_TEST(test_sender_stuck)
 {
-	const struct step	skip[] = {
+	const struct script_step	skip[] = {
 		{ "connected", "play 10000" },
 		{ "3000", "update x" },
 		{ "4000", "skip" },
@@ -598,14 +488,14 @@ START_TEST(test_sender_stuck)
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	updates[] = {
+	const struct script_step	updates[] = {
 		{ "connected", "play 9000" },
 		{ "3000", "update x" },
 		{ "4000", "update y" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	lost[] = {
+	const struct script_step	lost[] = {
 		{ "connected", "play 10000" },
 		{ "3000", "update x" },
 		{ "4000", "skip" },
@@ -638,7 +528,7 @@ END_TEST
 
 START_TEST(test_sender_metadata)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "play 5000" },
 		{ "500", "update x" },
 		{ "600", "update x" },
@@ -689,14 +579,14 @@ END_TEST
 /* A new pass on standard input loses nothing of it. */
 START_TEST(test_sender_stdin)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "live 6000" },
 		{ "400", "again" },
 		{ "1500", "cut" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	refused[] = {
+	const struct script_step	refused[] = {
 		{ "connected", "play 6000" },
 		{ "refused", "play 100" },
 		{ "refused", "hang-up" },
@@ -730,7 +620,7 @@ END_TEST
 
 START_TEST(test_sender_reconnect)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "play 9000" },
 		{ "3400", "skip" },
 		{ "4700", "update x" },
@@ -738,7 +628,7 @@ START_TEST(test_sender_reconnect)
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	gone[] = {
+	const struct script_step	gone[] = {
 		{ "connected", "play 9000" },
 		{ "3000", "hang-up" },
 		{ NULL, NULL }
@@ -771,7 +661,7 @@ END_TEST
 
 START_TEST(test_sender_gives_up)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "play 9000" },
 		{ NULL, NULL }
 	};
@@ -795,7 +685,7 @@ END_TEST
 
 START_TEST(test_sender_never_connects)
 {
-	const struct step	script[] = { { NULL, NULL } };
+	const struct script_step	script[] = { { NULL, NULL } };
 
 	first_failure = last_failure = 1;
 	expect_(script, 1, "0 open fails\n"
@@ -810,7 +700,7 @@ START_TEST(test_sender_invalid)
 		"bad type", "bad empty", "bad unterminated", "bad tags",
 		"bad metadata", "bad no-metadata", "bad size"
 	};
-	struct step		script[3];
+	struct script_step		script[3];
 	char			expected[1024];
 	size_t			i;
 
@@ -837,12 +727,12 @@ END_TEST
 /* The intake process ends before the track does. */
 START_TEST(test_sender_hang_up)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "play 5000" },
 		{ "500", "hang-up" },
 		{ NULL, NULL }
 	};
-	const struct step	unread[] = {
+	const struct script_step	unread[] = {
 		{ "0", "play 5000" },
 		{ "500", "hang-up" },
 		{ NULL, NULL }
@@ -859,7 +749,7 @@ END_TEST
 
 START_TEST(test_sender_read_fails)
 {
-	struct step	script[] = {
+	struct script_step	script[] = {
 		{ "connected", "directory" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
@@ -895,7 +785,7 @@ END_TEST
 
 START_TEST(test_sender_status)
 {
-	const struct step	script[] = {
+	const struct script_step	script[] = {
 		{ "connected", "play 5000" },
 		{ "ended", "play 100" },
 		{ "ended", "hang-up" },
@@ -949,8 +839,8 @@ START_TEST(test_sender_compose_track_long)
 	md = metadata_(title);
 	ck_assert_int_eq(sender_compose_track(&channel, -1, "", md), -1);
 	ck_assert_uint_eq(imsgbuf_queuelen(&channel), 0);
-	ck_assert_str_eq(trace, "0 log 3: cannot stream: /dir/file.ogg:"
-	    " metadata longer than 1048576 bytes\n");
+	ck_assert_str_eq(script_trace(),
+	    "0 log 3: cannot stream: /dir/file.ogg: metadata longer than 1048576 bytes\n");
 	mdata_destroy(&md);
 
 	title[most] = '\0';
@@ -1007,7 +897,7 @@ setup_checked(void)
 	    0 > stream_init())
 		ck_abort_msg("setup_checked failed");
 	hooks_capture_log();
-	log_libc.vsyslog = log_fake_;
+	log_libc.vsyslog = script_vsyslog;
 	log_set_verbosity(2);
 	(void)signal(SIGPIPE, SIG_IGN);
 
@@ -1020,7 +910,7 @@ setup_checked(void)
 	use_format_("ogg");
 
 	saved_sender = sender_libc;
-	sender_libc.clock_gettime = clock_fake_;
+	sender_libc.clock_gettime = script_clock_gettime;
 	sender_libc.poll = poll_fake_;
 	sender_libc.read = read_fake_;
 	saved_libshout = stream_libshout;
@@ -1033,8 +923,7 @@ setup_checked(void)
 	memcpy(tags, names, sizeof(tags));
 	position = "";
 	length = 0;
-	trace_len = 0;
-	now = 0;
+	script_start(&other_end, NULL);
 	deaf = 0;
 	stall_at = fail_at = 0;
 	first_failure = last_failure = 0;

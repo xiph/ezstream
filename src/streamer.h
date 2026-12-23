@@ -25,8 +25,8 @@ int	streamer_run(const char *);
 
 int	streamer_is_requested(int, char *[]);
 int	streamer_init(char *[]);
-FILE *	streamer_reencode(mdata_t);
-void	streamer_reencode_end(FILE *);
+int	streamer_reencode(mdata_t);
+void	streamer_reencode_end(void);
 FILE *	streamer_metadata(const char *, enum mdata_request);
 FILE *	streamer_playlist(const char *);
 int	streamer_query_end(FILE *, const char *);
