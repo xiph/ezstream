@@ -27,6 +27,7 @@ struct child_libc {
 	int	(*imsgbuf_init)(struct imsgbuf *, int);
 	int	(*imsg_compose)(struct imsgbuf *, uint32_t, uint32_t, pid_t,
 		    int, const void *, size_t);
+	pid_t	(*waitpid)(pid_t, int *, int);
 };
 
 #ifdef EZ_TEST_HOOKS

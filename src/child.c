@@ -45,11 +45,13 @@ static const
 #endif
 struct child_libc	 child_libc = {
 	imsgbuf_init,
-	imsg_compose
+	imsg_compose,
+	waitpid
 };
 
 static void	child_open_(struct imsgbuf *, int);
 static void	child_close_(struct child *);
+static int	child_wait_(const struct child *);
 
 static void
 child_open_(struct imsgbuf *channel, int fd)
@@ -99,14 +101,29 @@ child_start(struct child *c, const char *path, const char *name,
 	return (0);
 }
 
+/* On some systems, a child's SIGCHLD interrupts the wait for its end. */
+static int
+child_wait_(const struct child *c)
+{
+	pid_t	ret;
+	int	status;
+
+	do {
+		status = 0;
+		ret = child_libc.waitpid(c->pid, &status, 0);
+	} while (0 > ret && EINTR == errno);
+
+	return (status);
+}
+
 /* A child that ends with a status of its own has said why. */
 int
 child_end(struct child *c)
 {
-	int	status = 0;
+	int	status;
 
 	child_close_(c);
-	(void)waitpid(c->pid, &status, 0);
+	status = child_wait_(c);
 	if (!WIFSIGNALED(status))
 		return (WEXITSTATUS(status));
 
@@ -123,7 +140,7 @@ child_kill(struct child *c)
 {
 	child_close_(c);
 	(void)kill(c->pid, SIGKILL);
-	(void)waitpid(c->pid, NULL, 0);
+	(void)child_wait_(c);
 }
 
 int

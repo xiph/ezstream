@@ -40,6 +40,7 @@ static void	report_log_(int, const char *, va_list)
 static int	no_memory_(struct imsgbuf *, int);
 static int	no_message_(struct imsgbuf *, uint32_t, uint32_t, pid_t, int,
 		    const void *, size_t);
+static pid_t	waitpid_interrupted_(pid_t, int *, int);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
 static void	start_(struct child *, const char *, const char *);
@@ -51,7 +52,7 @@ static void	expect_nothing_left_(void);
 static const char		*role = "parent";
 static char			*self;
 static struct child_libc	 saved_libc;
-static int			 num_fds;
+static int			 num_fds, num_waits;
 
 static void
 report_log_(int priority, const char *fmt, va_list ap)
@@ -87,6 +88,19 @@ no_message_(struct imsgbuf *buf, uint32_t type, uint32_t id, pid_t pid, int fd,
 	(void)len;
 
 	return (no_memory_(buf, fd));
+}
+
+/* What a system may do when SIGCHLD is caught, with any status. */
+static pid_t
+waitpid_interrupted_(pid_t pid, int *status, int options)
+{
+	if (0 < num_waits++)
+		return (waitpid(pid, status, options));
+	if (NULL != status)
+		*status = 77 << 8;
+	errno = EINTR;
+
+	return (-1);
 }
 
 /* The suite's own program is the child. */
@@ -258,6 +272,23 @@ START_TEST(test_child_end)
 }
 END_TEST
 
+START_TEST(test_child_end_interrupted)
+{
+	struct child	c;
+
+	child_libc.waitpid = waitpid_interrupted_;
+	num_waits = 0;
+	expect_end_("exit 3", 3, "");
+	ck_assert_int_eq(num_waits, 2);
+
+	num_waits = 0;
+	start_(&c, "", NULL);
+	child_kill(&c);
+	expect_nothing_left_();
+	ck_assert_int_eq(num_waits, 2);
+}
+END_TEST
+
 START_TEST(test_child_end_asked)
 {
 	const int	signals[] = { SIGTERM, SIGINT };
@@ -327,6 +358,7 @@ child_suite(void)
 	tcase_add_test(tc_child, test_child_start);
 	tcase_add_test(tc_child, test_child_start_fails);
 	tcase_add_test(tc_child, test_child_end);
+	tcase_add_test(tc_child, test_child_end_interrupted);
 	tcase_add_test(tc_child, test_child_end_asked);
 	tcase_add_test(tc_child, test_child_end_status_unknown);
 	tcase_add_test(tc_child, test_child_init_fails);
