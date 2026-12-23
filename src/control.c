@@ -26,12 +26,10 @@
 
 #include <errno.h>
 #include <signal.h>
-#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "cfg.h"
 #include "control.h"
 #include "log.h"
 #include "process.h"
@@ -175,12 +173,8 @@ static int
 control_exit_status_(int status)
 {
 	if (control_quit) {
-		if (cfg_get_program_quiet_stderr() &&
-		    cfg_get_program_verbosity())
-			printf("\r");
 		log_notice("INT or TERM signal received");
 		log_info("exiting");
-		(void)fflush(stdout);
 		return (0);
 	}
 	if (WIFEXITED(status))

@@ -15,7 +15,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "cfg.h"
 #include "control.h"
 #include "log.h"
 #include "log_private.h"
@@ -66,7 +65,6 @@ static const int	signals[] = {
 };
 static struct sigaction	saved_actions[8];
 static char		*self;
-static int		 blocked_stdout = -1;
 
 /*
  * The suite's own program stands in for the worker: control starts it again,
@@ -209,7 +207,6 @@ stand_in_uncollected_(int cfg_fd)
 		}
 		(void)setsid();
 		(void)close(atoi(getenv(REPORT_ENV)));
-		(void)close(STDOUT_FILENO);
 		(void)close(ready[0]);
 		(void)close(ready[1]);
 		while (0 < read(cfg_fd, &c, sizeof(c)))
@@ -393,8 +390,6 @@ expect_ended_(const char *action, int number, const char *expected)
 	ck_assert_int_ge(pid, 0);
 	if (0 == pid) {
 		(void)close(fds[0]);
-		(void)dup2(0 > blocked_stdout ? fds[1] : blocked_stdout,
-		    STDOUT_FILENO);
 		if (block_log_ != log_libc.vsyslog)
 			log_libc.vsyslog = report_log_;
 		control_init();
@@ -530,40 +525,6 @@ START_TEST(test_control_asked_log_blocked)
 }
 END_TEST
 
-START_TEST(test_control_asked_stdout_blocked)
-{
-	int	fds[2];
-
-	ck_assert_int_eq(pipe(fds), 0);
-	ck_assert_int_eq(fcntl(fds[1], F_SETFL, O_NONBLOCK), 0);
-	while (1 == write(fds[1], "x", 1))
-		;
-	ck_assert_int_eq(errno, EAGAIN);
-	ck_assert_int_eq(fcntl(fds[1], F_SETFL, 0), 0);
-	ck_assert_int_eq(cfg_set_program_quiet_stderr(1, NULL), 0);
-	ck_assert_int_eq(cfg_set_program_verbosity(1, NULL), 0);
-	log_set_verbosity(1);
-	blocked_stdout = fds[1];
-	expect_ended_("ask", SIGTERM, NOTICE);
-	blocked_stdout = -1;
-	ck_assert_int_eq(close(fds[0]), 0);
-	ck_assert_int_eq(close(fds[1]), 0);
-}
-END_TEST
-
-START_TEST(test_control_asked_quiet_stderr)
-{
-	ck_assert_int_eq(cfg_set_program_quiet_stderr(1, NULL), 0);
-	ck_assert_int_eq(cfg_set_program_verbosity(0, NULL), 0);
-	expect_ended_("ask", SIGTERM, "");
-	log_set_verbosity(1);
-	ck_assert_int_eq(cfg_set_program_verbosity(1, NULL), 0);
-	expect_ended_("ask", SIGTERM, NOTICE "\r");
-	ck_assert_int_eq(cfg_set_program_quiet_stderr(0, NULL), 0);
-	expect_ended_("ask", SIGTERM, NOTICE);
-}
-END_TEST
-
 START_TEST(test_control_cannot_start)
 {
 	char		program[] = NOTHING_TO_RUN;
@@ -621,8 +582,6 @@ control_suite(void)
 	tcase_add_test(tc_control, test_control_asked_and_ignored);
 	tcase_add_test(tc_control, test_control_asked_uncollected);
 	tcase_add_test(tc_control, test_control_asked_log_blocked);
-	tcase_add_test(tc_control, test_control_asked_stdout_blocked);
-	tcase_add_test(tc_control, test_control_asked_quiet_stderr);
 	tcase_add_test(tc_control, test_control_cannot_start);
 	suite_add_tcase(s, tc_control);
 
@@ -634,7 +593,7 @@ setup_checked(void)
 {
 	size_t	i;
 
-	if (0 < cfg_init() || 0 < log_init("check_control"))
+	if (0 < log_init("check_control"))
 		ck_abort_msg("setup_checked failed");
 	log_set_verbosity(0);
 	hooks_capture_log();
@@ -652,7 +611,6 @@ teardown_checked(void)
 		(void)sigaction(signals[i], &saved_actions[i], NULL);
 	hooks_restore();
 	log_exit();
-	cfg_exit();
 }
 
 int

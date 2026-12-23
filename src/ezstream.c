@@ -55,7 +55,6 @@ volatile sig_atomic_t	 rereadPlaylist;
 volatile sig_atomic_t	 rereadPlaylist_notify;
 volatile sig_atomic_t	 skipTrack;
 volatile sig_atomic_t	 queryMetadata;
-volatile sig_atomic_t	 quit;
 
 void		sig_handler(int);
 static void	receive_signals(void);
@@ -76,10 +75,8 @@ sig_handler(int sig)
 {
 	int	saved_errno = errno;
 
-	if (SIGTERM == sig || SIGINT == sig)
-		quit = 1;
-	else
-		receive_signals();
+	(void)sig;
+	receive_signals();
 	errno = saved_errno;
 }
 
@@ -237,10 +234,7 @@ reconnect(stream_t stream)
 		    i >= cfg_server_get_reconnect_attempts(cfg_server))
 			break;
 
-		if (quit)
-			return (-1);
-		else
-			sleep(5);
+		sleep(5);
 	};
 
 	log_warning("reconnect failed: giving up");
@@ -305,8 +299,6 @@ sendStream(stream_t stream, FILE *filepstream, const char *fileName,
 			break;
 		}
 
-		if (quit)
-			break;
 		if (rereadPlaylist_notify) {
 			rereadPlaylist_notify = 0;
 			log_info("HUP signal received: playlist re-read scheduled");
@@ -441,8 +433,6 @@ streamFile(stream_t stream, const char *fileName)
 	do {
 		ret = sendStream(stream, filepstream, fileName, isStdin,
 		    songLenStr, &startTime);
-		if (quit)
-			break;
 		if (ret != STREAM_DONE) {
 			if ((skipTrack && rereadPlaylist) ||
 			    (skipTrack && queryMetadata)) {
@@ -547,9 +537,6 @@ streamPlaylist(stream_t stream)
 
 		if (!ret)
 			return (0);
-
-		if (quit)
-			break;
 
 		if (rereadPlaylist) {
 			rereadPlaylist = rereadPlaylist_notify = 0;
@@ -690,8 +677,6 @@ run_worker(int cfg_fd)
 			cont = streamFile(main_stream,
 			    cfg_intake_get_filename(cfg_intake));
 		}
-		if (quit)
-			break;
 		if (cfg_intake_get_stream_once(cfg_intake) ||
 		    (stdinMode && (feof(stdin) || ferror(stdin))))
 			break;
@@ -700,18 +685,11 @@ run_worker(int cfg_fd)
 	stream_disconnect(main_stream);
 	stream_destroy(&main_stream);
 
-	if (quit) {
-		if (cfg_get_program_quiet_stderr() &&
-		    cfg_get_program_verbosity())
-			printf("\r");
-		log_notice("INT or TERM signal received");
-	}
-
 	log_info("exiting");
 
 	playlist_free(&playlist);
 
-	return (ez_shutdown(quit || cont ? 0 : 1));
+	return (ez_shutdown(cont ? 0 : 1));
 }
 
 int

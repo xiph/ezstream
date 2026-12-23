@@ -658,10 +658,6 @@ scenarios:
           notes: "nobody can read the notice"
       - id: stdout-blocked
         run: {args: "-r", stdout: "a pipe that is full and never read"}
-        expect:
-          exit_after_s: "below 1"
-          notes: "the carriage return before the notice blocks, see
-            option-quiet-stderr"
 
   - id: nothing-left-behind
     title: Nothing a program started outlives ezstream
@@ -1501,17 +1497,6 @@ scenarios:
         expect: {exit: 0, log_absent: ["decoder noise"], log_contains: ["streaming: A"]}
       - id: control-without-q
         expect: {exit: 0, log_contains: ["decoder noise"]}
-      - id: carriage-return-on-exit
-        config: {intake: "<filename>{dir}/long.m3u</filename>"}
-        files: {long.m3u: "{media:tone8.ogg}\n"}
-        run: {args: "-q", signals: [{at_s: 2, signal: TERM}]}
-        expect: {exit: 0, stdout: "\\r", notes: "-q with -v prints a carriage
-          return before the TERM notice"}
-      - id: no-carriage-return-without-v
-        config: {intake: "<filename>{dir}/long.m3u</filename>"}
-        files: {long.m3u: "{media:tone8.ogg}\n"}
-        run: {command: "{ezstream} -q -c {dir}/ezstream.xml (no -v)", signals: [{at_s: 2, signal: TERM}]}
-        expect: {exit: 0, stdout: ""}
 
   - id: option-shuffle-file
     title: -s prints a shuffled file, or says why it can't
