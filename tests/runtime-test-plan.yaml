@@ -662,7 +662,7 @@ scenarios:
   - id: nothing-left-behind
     title: Nothing a program started outlives ezstream
     refs: ["multi-output story 3, R11.1"]
-    status: known-issue
+    status: expected
     config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
     files:
       prog.sh: |
@@ -673,12 +673,11 @@ scenarios:
         if [ -e "$m" ]; then echo ""; else touch "$m"; echo "{media:A.ogg}"; fi
     variants:
       - id: after-term
-        status: expected
         run: {signals: [{after_log: "streaming: ", signal: TERM}]}
         expect: {exit: 0, processes_left: none}
       - id: after-the-last-track
         config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
-        expect: {exit: 0, processes_left: ["sleep, twice, 1 s after the exit"]}
+        expect: {exit: 0, processes_left: none}
       - id: after-giving-up
         config: {server_extra: "<reconnect_attempts>1</reconnect_attempts>"}
         files: {prog.sh: "as above, but prints {media:tone10.ogg}"}
@@ -686,9 +685,8 @@ scenarios:
         expect:
           exit: 1
           log_contains: ["reconnect failed: giving up"]
-          processes_left: ["sleep, 1 s after the exit"]
+          processes_left: none
       - id: own-session
-        status: expected
         files:
           prog.sh: |
             #!/bin/sh
@@ -736,7 +734,12 @@ scenarios:
     expect:
       exit: 1
       log_contains: ["worker process ended by signal 9"]
+      processes_left: none
       notes: "the pidfile is gone"
+    variants:
+      - id: decoder-stalls
+        config: "as shutdown/programs-running"
+        files: {dec.sh: "sleeps 30 s, then prints the file"}
 
   - id: program-file
     title: ezstream finds its own program file by the name it was started with

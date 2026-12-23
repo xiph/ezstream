@@ -59,7 +59,7 @@ static void	report_log_(int, const char *, va_list)
 static void	block_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static int	wait_exit_(pid_t);
-static long	expect_ended_(const char *, int, const char *);
+static long	expect_ended_(const char *, int, int, const char *);
 static void	expect_logged_(const char *, int);
 
 static const int	signals[] = {
@@ -244,6 +244,10 @@ stand_in_(int argc, char *argv[])
 		return (stand_in_relayed_());
 	if (0 == strcmp(argv[1], "storm"))
 		return (stand_in_storm_(atoi(argv[2])));
+	if (0 == strcmp(argv[1], "exit with program")) {
+		stand_in_program_(0);
+		return (atoi(argv[2]));
+	}
 	if (0 == strcmp(argv[1], "raise"))
 		(void)raise(atoi(argv[2]));
 	if (0 == strcmp(argv[1], "raise with program")) {
@@ -337,7 +341,8 @@ report_log_(int priority, const char *format, va_list ap)
 	(void)snprintf(line, sizeof(line), "%s%s: %s\n",
 	    0 == access(PIDFILE, F_OK) ? "pidfile still there, " : "",
 	    LOG_NOTICE == priority ? "notice" :
-	    LOG_INFO == priority ? "info" : "other",
+	    LOG_INFO == priority ? "info" :
+	    LOG_ERR == priority ? "error" : "other",
 	    message);
 	report_(line);
 }
@@ -374,7 +379,8 @@ wait_exit_(pid_t pid)
  * milliseconds that took.
  */
 static long
-expect_ended_(const char *action, int number, const char *expected)
+expect_ended_(const char *action, int number, int status,
+    const char *expected)
 {
 	char		parameter[16], text[256];
 	int		fds[2], num_fds, ret;
@@ -412,7 +418,7 @@ expect_ended_(const char *action, int number, const char *expected)
 		ck_assert_int_eq(read(fds[0], parameter, 1), 0);
 	ck_assert_int_eq(close(fds[0]), 0);
 
-	ck_assert_int_eq(ret, 0);
+	ck_assert_int_eq(ret, status);
 	ck_assert_int_ne(access(PIDFILE, F_OK), 0);
 	if (NULL != expected)
 		ck_assert_str_eq(text, expected);
@@ -460,24 +466,35 @@ START_TEST(test_control_ignores_sigpipe)
 }
 END_TEST
 
+START_TEST(test_control_worker_ends)
+{
+	log_set_verbosity(2);
+	expect_ended_("exit with program", 0, 0, "program: cleaned up\n");
+	expect_ended_("exit with program", 3, 3, "program: cleaned up\n");
+}
+END_TEST
+
 START_TEST(test_control_worker_dies)
 {
-	char	parameter[16], expected[64];
+	expect_ended_("raise with program", SIGKILL, 1,
+	    "program: cleaned up\n"
+	    "error: worker process ended by signal 9\n");
+}
+END_TEST
 
-	(void)snprintf(parameter, sizeof(parameter), "%d", SIGKILL);
-	(void)snprintf(expected, sizeof(expected),
-	    "worker process ended by signal %d", SIGKILL);
-	ck_assert_int_eq(run_(self, "raise", parameter), 1);
-	expect_logged_(expected, LOG_ERR);
+START_TEST(test_control_worker_dies_log_blocked)
+{
+	log_libc.vsyslog = block_log_;
+	expect_ended_("raise", SIGKILL, 1, "");
 }
 END_TEST
 
 START_TEST(test_control_asked)
 {
 	log_set_verbosity(2);
-	expect_ended_("ask with program", SIGTERM,
+	expect_ended_("ask with program", SIGTERM, 0,
 	    "program: cleaned up\n" NOTICE "info: exiting\n");
-	expect_ended_("ask with program", SIGINT,
+	expect_ended_("ask with program", SIGINT, 0,
 	    "program: cleaned up\n" NOTICE "info: exiting\n");
 }
 END_TEST
@@ -485,16 +502,16 @@ END_TEST
 START_TEST(test_control_asked_at_once)
 {
 	log_set_verbosity(1);
-	ck_assert_int_lt(expect_ended_("ask", SIGTERM, NOTICE), AT_ONCE_MS);
+	ck_assert_int_lt(expect_ended_("ask", SIGTERM, 0, NOTICE), AT_ONCE_MS);
 }
 END_TEST
 
 START_TEST(test_control_asked_worker_only)
 {
 	log_set_verbosity(1);
-	expect_ended_("raise with program", SIGTERM,
+	expect_ended_("raise with program", SIGTERM, 0,
 	    "program: cleaned up\n" NOTICE);
-	expect_ended_("raise with program", SIGINT,
+	expect_ended_("raise with program", SIGINT, 0,
 	    "program: cleaned up\n" NOTICE);
 }
 END_TEST
@@ -502,20 +519,20 @@ END_TEST
 START_TEST(test_control_asked_worker_answers)
 {
 	log_set_verbosity(1);
-	expect_ended_("ask and exit", 7, NOTICE);
+	expect_ended_("ask and exit", 7, 0, NOTICE);
 }
 END_TEST
 
 START_TEST(test_control_asked_and_ignored)
 {
 	log_set_verbosity(1);
-	expect_ended_("ask and ignore", SIGTERM, NOTICE);
+	expect_ended_("ask and ignore", SIGTERM, 0, NOTICE);
 }
 END_TEST
 
 START_TEST(test_control_asked_uncollected)
 {
-	expect_ended_("ask uncollected", SIGTERM, NULL);
+	expect_ended_("ask uncollected", SIGTERM, 0, NULL);
 }
 END_TEST
 
@@ -523,7 +540,7 @@ START_TEST(test_control_asked_log_blocked)
 {
 	log_set_verbosity(1);
 	log_libc.vsyslog = block_log_;
-	expect_ended_("ask", SIGTERM, "");
+	expect_ended_("ask", SIGTERM, 0, "");
 }
 END_TEST
 
@@ -577,7 +594,9 @@ control_suite(void)
 	tcase_add_test(tc_control, test_control_signals);
 	tcase_add_test(tc_control, test_control_signal_storm);
 	tcase_add_test(tc_control, test_control_ignores_sigpipe);
+	tcase_add_test(tc_control, test_control_worker_ends);
 	tcase_add_test(tc_control, test_control_worker_dies);
+	tcase_add_test(tc_control, test_control_worker_dies_log_blocked);
 	tcase_add_test(tc_control, test_control_asked);
 	tcase_add_test(tc_control, test_control_asked_at_once);
 	tcase_add_test(tc_control, test_control_asked_worker_only);

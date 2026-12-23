@@ -40,7 +40,7 @@
 #define CONTROL_NUM_SIGNALS	\
 	(sizeof(control_signals) / sizeof(control_signals[0]))
 
-/* Milliseconds after TERM or INT; everything has to end within a second. */
+/* Milliseconds after TERM, INT or the worker's end; all within a second. */
 #define CONTROL_KILL_MS		700
 #define CONTROL_GIVE_UP_MS	850
 #define CONTROL_DEADLINE_MS	950
@@ -50,6 +50,7 @@ static const int		 control_signals[] = {
 	SIGHUP, SIGUSR1, SIGUSR2, SIGTERM, SIGINT, SIGCHLD
 };
 static volatile sig_atomic_t	 control_received[CONTROL_NUM_SIGNALS];
+static volatile sig_atomic_t	 control_status;
 static int			 control_quit;
 
 static void	control_handler_(int);
@@ -60,6 +61,7 @@ static int	control_wait_(pid_t, int);
 static long	control_elapsed_ms_(const struct timespec *);
 static void	control_end_group_(pid_t);
 static int	control_exit_status_(int);
+static void	control_log_end_(int);
 
 static void
 control_handler_(int sig)
@@ -76,7 +78,7 @@ static void
 control_deadline_handler_(int sig)
 {
 	(void)sig;
-	_exit(0);
+	_exit(control_status);
 }
 
 static void
@@ -172,16 +174,21 @@ control_end_group_(pid_t group)
 static int
 control_exit_status_(int status)
 {
+	if (control_quit)
+		return (0);
+
+	return (WIFEXITED(status) ? WEXITSTATUS(status) : 1);
+}
+
+static void
+control_log_end_(int status)
+{
 	if (control_quit) {
 		log_notice("INT or TERM signal received");
 		log_info("exiting");
-		return (0);
-	}
-	if (WIFEXITED(status))
-		return (WEXITSTATUS(status));
-	log_error("worker process ended by signal %d", WTERMSIG(status));
-
-	return (1);
+	} else if (WIFSIGNALED(status))
+		log_error("worker process ended by signal %d",
+		    WTERMSIG(status));
 }
 
 void
@@ -238,17 +245,16 @@ control_run(char *argv[], int cfg_fd)
 	(void)sigfillset(&all);
 	(void)sigprocmask(SIG_SETMASK, &all, &previous);
 	status = control_wait_(worker.pid, signals[1]);
-	if (control_quit) {
-		control_set_deadline_(CONTROL_DEADLINE_MS);
-		control_end_group_(worker.pid);
-		util_remove_pid_file();
-	}
+	control_status = control_exit_status_(status);
+	control_set_deadline_(CONTROL_DEADLINE_MS);
+	control_end_group_(worker.pid);
+	util_remove_pid_file();
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 	process_unwatch(&worker);
 	(void)close(signals[1]);
 
-	ret = control_exit_status_(status);
+	control_log_end_(status);
 	control_set_deadline_(0);
 
-	return (ret);
+	return (control_status);
 }

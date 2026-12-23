@@ -121,11 +121,8 @@ this is the only meaningful signal when streaming from standard input.
 .It Cd SIGINT , SIGTERM
 Ends
 .Nm
-and all programs it has started, including those that these programs have left
-running in the background.
-The programs receive
-.Cd SIGTERM
-and are killed if they are still running shortly afterwards.
+and all programs it has started, see
+.Sx SCRIPTING .
 .El
 .Pp
 .Sh CONFIGURATION FILE SYNTAX
@@ -732,10 +729,12 @@ and must not be writable by others
 .It
 The program must write one line to standard output and exit with status 0.
 .It
-A program that has to clean up must do so promptly when it receives
-.Cd SIGTERM ,
-see
-.Sx Runtime control .
+Programs that are still running when
+.Nm
+ends, including those left running in the background, receive
+.Cd SIGTERM
+and are killed shortly afterwards.
+A program that has to clean up must do so promptly.
 .It
 A background process that has to outlive
 .Nm
