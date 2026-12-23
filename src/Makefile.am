@@ -36,6 +36,7 @@ noinst_HEADERS	 = \
 	stream.h \
 	stream_private.h \
 	streamer.h \
+	streamer_private.h \
 	track.h \
 	util.h \
 	util_private.h \

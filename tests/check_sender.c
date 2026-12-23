@@ -26,8 +26,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <imsg.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +61,9 @@
 Suite * sender_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
+
+static void	model_log_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
 	"?", "?", "?", "connected", "ended", "refused", "lost"
@@ -353,14 +358,14 @@ open_fds_(void)
 
 static const struct script	 other_end = { act_, read_answers_, hang_up_ };
 
-static void
-expect_(const struct script_step *steps, int expected_ret, const char *expected)
+static int
+run_with_(const struct script *s, const struct script_step *steps)
 {
 	struct imsgbuf	channel;
 	stream_t	stream;
-	int		pair[2], num_fds = open_fds_(), ret;
+	int		pair[2], ret;
 
-	script_start(&other_end, steps);
+	script_start(s, steps);
 	feed = -1;
 	num_tracks = 0;
 	num_sends = 0;
@@ -377,13 +382,23 @@ expect_(const struct script_step *steps, int expected_ret, const char *expected)
 	stream_libshout.shout_close = saved_libshout.shout_close;
 	stream_destroy(&stream);
 	stream_libshout.shout_close = close_fake_;
-	read_answers_();
+	s->look();
 	if (0 <= peer.fd)
 		hang_up_();
 	if (0 <= feed)
 		ck_assert_int_eq(close(feed), 0);
 	imsgbuf_clear(&channel);
 	ck_assert_int_eq(close(pair[1]), 0);
+
+	return (ret);
+}
+
+static void
+expect_(const struct script_step *steps, int expected_ret, const char *expected)
+{
+	const int	num_fds = open_fds_();
+	const int	ret = run_with_(&other_end, steps);
+
 	ck_assert_str_eq(script_trace(), expected);
 	ck_assert_int_eq(ret, expected_ret);
 	ck_assert_int_eq(open_fds_(), num_fds);
@@ -879,6 +894,411 @@ START_TEST(test_sender_compose_track_long)
 }
 END_TEST
 
+/*
+ * A model of the intake process and the server, which notes what must not
+ * happen in any order of events.
+ */
+static struct {
+	int		 is_connected;
+	int		 has_input;
+	int		 has_ended;	/* the input */
+	int		 is_deaf;
+	int		 is_stalled;
+	int		 must_skip;
+	int		 must_describe;
+	int		 is_refused;
+	int		 num_updates;
+	char		 title[16];
+	size_t		 given;
+	size_t		 taken;
+	int		 loses;
+	long		 busy_until;
+	long		 down_until;
+	long		 next_open;	/* or -1 */
+	long		 sent_at;
+	long		 hung_up_at;	/* or -1 */
+	const char	*mistake;
+} model;
+
+static const struct {
+	const char	*what;
+	const char	*then;
+	long		 ms;
+} events[] = {
+	{ "skip", NULL, 0 },
+	{ "update", NULL, 0 },
+	{ "again", NULL, 0 },
+	{ "deaf", "hears", 1500 },
+	{ "stall", "go on", 1500 },
+	{ "cut", NULL, 0 },
+	{ "busy", NULL, 0 },
+	{ "lose", NULL, 0 },
+	{ "refuse", NULL, 0 },
+	{ "hang-up", NULL, 0 }
+};
+
+static const struct {
+	const char	*format;
+	int		 has_name;
+	int		 has_file;
+	int		 is_live;
+} setups[] = {
+	{ "ogg", 1, 1, 0 },
+	{ "mp3", 1, 1, 0 },
+	{ "mp3", 1, 1, 1 },
+	{ "ogg", 0, 0, 1 },
+	{ "ogg", 1, 0, 1 }
+};
+
+#define NUM_EVENTS	((int)(sizeof(events) / sizeof(events[0])))
+#define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
+#define NUM_MOMENTS	8
+#define MOMENT_MS	500
+#define BUSY_MS 	1700
+#define DOWN_MS 	3000
+#define RETRY_MS	5000
+#define SETTLE_MS	15000
+#define FEED_MS 	250
+#define TRACK_SIZE	(3 * BYTES_PER_S)
+#define MAX_STEPS	8
+
+static struct script_step	 pair[MAX_STEPS + 1];
+static char			 pair_times[MAX_STEPS][16];
+static int			 pair_len;
+static int			 pair_setup;
+
+static void
+model_expect_(int is_right, const char *mistake)
+{
+	if (!is_right && NULL == model.mistake) {
+		model.mistake = mistake;
+		script_note("MISTAKE: %s", mistake);
+	}
+}
+
+/* Only the latest metadata counts. */
+static void
+model_log_(int priority, const char *fmt, va_list ap)
+{
+	char	title[32];
+
+	script_vsyslog(priority, fmt, ap);
+	if (0 != strncmp(fmt, "stream metadata: artist", 23))
+		return;
+	(void)snprintf(title, sizeof(title), "title=\"%s\"\n", model.title);
+	model_expect_(NULL != strstr(script_trace() +
+	    strlen(script_trace()) - strlen(title), title), "old metadata");
+}
+
+static void
+model_play_(void)
+{
+	const int	is_live = setups[pair_setup].is_live;
+
+	if (0 > peer.fd || !model.is_connected || model.has_input)
+		return;
+	play_(is_live ? 0 : TRACK_SIZE, is_live);
+	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+	model.has_input = 1;
+	model.has_ended = !is_live;
+	model.must_skip = 0;
+	model.must_describe = setups[pair_setup].has_name &&
+	    (!setups[pair_setup].has_file ||
+	    0 == strcmp(setups[pair_setup].format, "mp3"));
+	model.given = is_live ? 0 : TRACK_SIZE;
+	model.taken = 0;
+	(void)snprintf(model.title, sizeof(model.title), "Title");
+}
+
+static void
+model_answer_(uint32_t answer)
+{
+	if (SENDER_CONNECTED == answer) {
+		model_expect_(!model.is_connected, "connected twice");
+		model.is_connected = 1;
+		return;
+	}
+	model_expect_(model.has_input, "an answer about no track");
+	if (SENDER_ENDED == answer && !model.must_skip)
+		model_expect_(model.has_ended && model.given == model.taken,
+		    "a track ended early");
+	if (SENDER_REFUSED == answer)
+		model_expect_(!setups[pair_setup].has_file,
+		    "a track refused");
+	if (SENDER_LOST == answer)
+		model.is_connected = 0;
+	model.has_input = 0;
+	model.must_describe = 0;
+	if (0 <= feed)
+		ck_assert_int_eq(close(feed), 0);
+	feed = -1;
+}
+
+static void
+model_look_(void)
+{
+	struct pollfd	fds;
+	struct imsg	msg;
+
+	if (model.is_deaf || 0 > peer.fd)
+		return;
+	fds.fd = peer.fd;
+	fds.events = POLLIN;
+	while (1 == poll(&fds, 1, 0)) {
+		ck_assert_int_eq(imsgbuf_read(&peer), 1);
+		while (1 == imsgbuf_get(&peer, &msg)) {
+			script_note("< %s", answers[imsg_get_type(&msg)]);
+			model_answer_(imsg_get_type(&msg));
+			imsg_free(&msg);
+		}
+	}
+	model_play_();
+}
+
+/* Nobody reads it any more if the track is over, which an answer tells. */
+static void
+model_feed_(void)
+{
+	char	data[BYTES_PER_S * FEED_MS / 1000];
+
+	script_later(FEED_MS, "feed");
+	if (0 > feed || model.is_stalled)
+		return;
+	memset(data, 'a' + num_tracks - 1, sizeof(data));
+	if (0 < write(feed, data, sizeof(data)))
+		model.given += sizeof(data);
+}
+
+static void
+model_update_(void)
+{
+	mdata_t md;
+
+	if (!model.has_input || !setups[pair_setup].has_name)
+		return;
+	(void)snprintf(model.title, sizeof(model.title), "%d",
+	    ++model.num_updates);
+	md = metadata_(model.title);
+	sender_compose_metadata(&peer, md);
+	mdata_destroy(&md);
+	model.must_describe = 1;
+}
+
+static void
+model_check_(void)
+{
+	model_expect_(model.is_connected && model.has_input &&
+	    !model.must_skip && !model.must_describe, "nothing plays");
+	model_expect_(script_now() - model.sent_at <= 1000 + FEED_MS,
+	    "nothing is sent");
+}
+
+/* What the intake process does. */
+static void
+model_tell_(const char *what)
+{
+	if (0 > peer.fd)
+		return;
+	if (0 == strcmp(what, "skip")) {
+		(void)imsg_compose(&peer, SENDER_SKIP, 0, 0, -1, NULL, 0);
+		model.must_skip = model.has_input;
+	} else if (0 == strcmp(what, "update"))
+		model_update_();
+	else if (0 == strcmp(what, "again")) {
+		if (model.has_input && !setups[pair_setup].has_file) {
+			again_();
+			model.must_describe = setups[pair_setup].has_name;
+			(void)snprintf(model.title, sizeof(model.title),
+			    "Title");
+		}
+	} else {
+		hang_up_();
+		model.hung_up_at = script_now();
+		return;
+	}
+	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+}
+
+static void
+model_act_(const char *what)
+{
+	if (0 == strcmp(what, "feed"))
+		model_feed_();
+	else if (0 == strcmp(what, "deaf"))
+		model.is_deaf = 1;
+	else if (0 == strcmp(what, "hears")) {
+		model.is_deaf = 0;
+		model_look_();
+	} else if (0 == strcmp(what, "stall"))
+		model.is_stalled = 1;
+	else if (0 == strcmp(what, "go on"))
+		model.is_stalled = 0;
+	else if (0 == strcmp(what, "cut")) {
+		if (0 <= feed)
+			ck_assert_int_eq(close(feed), 0);
+		feed = -1;
+		model.has_ended = 1;
+	} else if (0 == strcmp(what, "busy"))
+		model.busy_until = script_now() + BUSY_MS;
+	else if (0 == strcmp(what, "lose"))
+		model.loses = 1;
+	else if (0 == strcmp(what, "refuse"))
+		model.is_refused = 1;
+	else if (0 == strcmp(what, "check"))
+		model_check_();
+	else
+		model_tell_(what);
+}
+
+/* Any call of libshout. The server may take its time. */
+static void
+model_call_(void)
+{
+	model_expect_(0 > model.hung_up_at || script_now() == model.hung_up_at,
+	    "it goes on alone");
+	if (script_now() < model.busy_until)
+		script_pass(model.busy_until - script_now());
+}
+
+static int
+model_open_(shout_t *shout)
+{
+	int	ret;
+
+	if (0 <= model.next_open)
+		model_expect_(script_now() == model.next_open,
+		    "an attempt at the wrong time");
+	model_call_();
+	first_failure = script_now() < model.down_until ? 0 : INT_MAX;
+	ret = open_fake_(shout);
+	model.next_open = SHOUTERR_SUCCESS == ret ? -1 :
+	    script_now() + RETRY_MS;
+
+	return (ret);
+}
+
+static int
+model_set_metadata_(shout_t *shout, shout_metadata_t *md)
+{
+	const int	is_refused = model.is_refused;
+
+	(void)shout;
+	(void)md;
+	script_note("metadata");
+	model_expect_(model.must_describe && !model.must_skip,
+	    "metadata of no track");
+	model.must_describe = 0;
+	model.is_refused = 0;
+	model_call_();
+
+	return (is_refused ? SHOUTERR_SOCKET : SHOUTERR_SUCCESS);
+}
+
+static int
+model_send_(shout_t *shout, const unsigned char *data, size_t len)
+{
+	model_expect_(model.has_input && !model.must_skip &&
+	    'a' + num_tracks - 1 == data[0], "data of an old track");
+	model_expect_(!model.must_describe, "the metadata waits");
+	model_expect_(0 > model.hung_up_at, "data after the end");
+	(void)send_fake_(shout, data, len);
+	model.taken += len;
+	model.sent_at = script_now();
+	if (!model.loses) {
+		model_call_();
+		return (SHOUTERR_SUCCESS);
+	}
+	model.loses = 0;
+	model.down_until = script_now() + DOWN_MS;
+	model.next_open = script_now();
+
+	return (SHOUTERR_SOCKET);
+}
+
+static const struct script	 model_end = {
+	model_act_, model_look_, hang_up_
+};
+
+/* Behind the steps that aren't later. */
+static void
+add_step_(long at, const char *what)
+{
+	int	i = pair_len;
+
+	ck_assert_int_lt(pair_len, MAX_STEPS);
+	(void)snprintf(pair_times[pair_len], sizeof(pair_times[0]), "%ld",
+	    at);
+	for (; 0 < i && at < atol(pair[i - 1].when); i--)
+		pair[i] = pair[i - 1];
+	pair[i].when = pair_times[pair_len];
+	pair[i].what = what;
+	pair_len++;
+}
+
+/* Some moments are those of a piece, and some lie in between. */
+static long
+add_event_(int moment, int event)
+{
+	const long	at = MOMENT_MS + moment * MOMENT_MS;
+
+	add_step_(at, events[event].what);
+	if (NULL != events[event].then)
+		add_step_(at + events[event].ms, events[event].then);
+
+	return (at);
+}
+
+static void
+try_pair_(int first, int second)
+{
+	long	last;
+	int	ret;
+
+	memset(pair, 0, sizeof(pair));
+	pair_len = 0;
+	add_step_(0, "feed");
+	(void)add_event_(first / NUM_EVENTS, first % NUM_EVENTS);
+	last = add_event_(second / NUM_EVENTS, second % NUM_EVENTS);
+	add_step_(last + SETTLE_MS, "check");
+	add_step_(last + SETTLE_MS, "hang-up");
+
+	memset(&model, 0, sizeof(model));
+	model.next_open = model.hung_up_at = -1;
+	ret = run_with_(&model_end, pair);
+	model_expect_(script_now() == (model.hung_up_at < model.busy_until ?
+	    model.busy_until : model.hung_up_at) ||
+	    script_now() == model.hung_up_at, "it ends too late");
+	ck_assert_msg(NULL == model.mistake, "%s:\n%s", model.mistake,
+	    script_trace());
+	ck_assert_int_eq(ret, 0);
+}
+
+/* At the same moment, they come in both orders. */
+START_TEST(test_sender_event_pairs)
+{
+	const int	num = NUM_MOMENTS * NUM_EVENTS;
+	int		first, second, num_fds = open_fds_();
+
+	pair_setup = _i;
+	use_format_(setups[_i].format);
+	if (!setups[_i].has_file)
+		tags[0] = NULL;
+	if (!setups[_i].has_name)
+		tags[1] = NULL;
+	last_failure = INT_MAX;
+	log_libc.vsyslog = model_log_;
+	stream_libshout.shout_open = model_open_;
+	stream_libshout.shout_set_metadata = model_set_metadata_;
+	stream_libshout.shout_send = model_send_;
+	for (first = 0; first < num; first++) {
+		for (second = first - first % NUM_EVENTS; second < num;
+		    second++)
+			try_pair_(first, second);
+	}
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
 Suite *
 sender_suite(void)
 {
@@ -903,6 +1323,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_read_fails);
 	tcase_add_test(tc_sender, test_sender_status);
 	tcase_add_test(tc_sender, test_sender_compose_track_long);
+	tcase_add_loop_test(tc_sender, test_sender_event_pairs, 0, NUM_SETUPS);
 	suite_add_tcase(s, tc_sender);
 
 	return (s);

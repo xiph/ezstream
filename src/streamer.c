@@ -42,10 +42,19 @@
 #include "process.h"
 #include "reencode.h"
 #include "streamer.h"
+#include "streamer_private.h"
 #include "track.h"
 #include "util.h"
 #include "worker.h"
 #include "xalloc.h"
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct streamer_libc	 streamer_libc = {
+	kill,
+	poll
+};
 
 static const struct {
 	const char	*name;
@@ -63,6 +72,7 @@ static int		streamer_ended[2];
 
 static void	streamer_child_ended_(int);
 static void	streamer_handle_children_(void (*)(int));
+static void	streamer_forget_programs_(void);
 static void	streamer_open_(struct imsgbuf *);
 static int	streamer_start_(struct child [], const char *);
 static int	streamer_introduce_(struct child []);
@@ -104,6 +114,15 @@ streamer_handle_children_(void (*handler)(int))
 	memset(&act, 0, sizeof(act));
 	act.sa_handler = handler;
 	(void)sigaction(SIGCHLD, &act, NULL);
+}
+
+static void
+streamer_forget_programs_(void)
+{
+	memset(streamer_programs, 0, sizeof(streamer_programs));
+	xfree(streamer_let_go);
+	streamer_let_go = NULL;
+	streamer_num_let_go = 0;
 }
 
 static void
@@ -380,10 +399,10 @@ streamer_wait_(struct child c[])
 	ended->fd = streamer_ended[0];
 	ended->events = POLLIN;
 	while (0 < left && 0 == status) {
-		if (0 >= poll(fds, STREAMER_NONE + 2, -1))
+		if (0 >= streamer_libc.poll(fds, STREAMER_NONE + 2, -1))
 			continue;
 		if (control->revents & POLLHUP)
-			(void)kill(0, SIGKILL);
+			(void)streamer_libc.kill(0, SIGKILL);
 		if (0 != ended->revents)
 			streamer_collect_(&c[STREAMER_INTAKE].channel);
 		for (i = 0; i < STREAMER_NONE && 0 == status; i++) {
@@ -482,6 +501,7 @@ streamer_run(const char *path)
 	streamer_handle_children_(streamer_child_ended_);
 	ret = streamer_supervise_(path);
 	streamer_handle_children_(SIG_DFL);
+	streamer_forget_programs_();
 	(void)close(streamer_ended[0]);
 	(void)close(streamer_ended[1]);
 
