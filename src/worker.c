@@ -29,10 +29,18 @@
 
 #include "log.h"
 #include "worker.h"
+#include "worker_private.h"
 #include "xalloc.h"
 
 #define WORKER_OPTION		"-W"
 #define WORKER_NUM_ARGS 	4
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct worker_libc	 worker_libc = {
+	write
+};
 
 static char	worker_name[] = "ezstream: worker";
 static int	worker_signals = -1;
@@ -131,14 +139,12 @@ worker_pipe(int fds[2])
 	return (0);
 }
 
-void
+int
 worker_send_signal(int fd, int sig)
 {
 	unsigned char	c = (unsigned char)sig;
-	ssize_t 	written;
 
-	written = write(fd, &c, sizeof(c));
-	(void)written;
+	return (1 == worker_libc.write(fd, &c, sizeof(c)) ? 0 : -1);
 }
 
 int

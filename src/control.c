@@ -45,23 +45,43 @@
 #define CONTROL_GIVE_UP_MS	850
 #define CONTROL_DEADLINE_MS	950
 #define CONTROL_POLL_MS		5
+#define CONTROL_TICK_MS		50
+
+enum control_end {
+	CONTROL_ENDED,
+	CONTROL_KILLED,
+	CONTROL_LEFT
+};
 
 static const int		 control_signals[] = {
 	SIGHUP, SIGUSR1, SIGUSR2, SIGTERM, SIGINT, SIGCHLD
 };
 static volatile sig_atomic_t	 control_received[CONTROL_NUM_SIGNALS];
 static volatile sig_atomic_t	 control_status;
+static volatile sig_atomic_t	 control_ticks;
+static pid_t			 control_worker;
 static int			 control_quit;
+static int			 control_watch_error;
 
 static void	control_handler_(int);
 static void	control_deadline_handler_(int);
-static void	control_set_deadline_(int);
-static void	control_pass_on_(pid_t, int);
-static int	control_wait_(pid_t, int);
+static void	control_cut_off_handler_(int);
+static void	control_start_timer_(void (*)(int), int, int);
+static void	control_stop_timer_(void);
+static int	control_asked_(void);
+static int	control_received_any_(void);
+static int	control_ended_as_asked_(int);
+static void	control_before_log_(void);
+static void	control_after_log_(void);
+static void	control_pass_on_(int, int);
+static void	control_handle_signals_(int);
+static int	control_worker_ended_(int *);
+static int	control_watcher_lost_(struct process *, const char *);
+static int	control_wait_(struct process *, const char *, int);
 static long	control_elapsed_ms_(const struct timespec *);
-static void	control_end_group_(pid_t);
+static enum control_end	control_end_group_(pid_t);
 static int	control_exit_status_(int);
-static void	control_log_end_(int);
+static void	control_log_end_(int, enum control_end);
 
 static void
 control_handler_(int sig)
@@ -74,6 +94,33 @@ control_handler_(int sig)
 	}
 }
 
+static int
+control_asked_(void)
+{
+	size_t	i;
+
+	for (i = 0; i < CONTROL_NUM_SIGNALS; i++) {
+		if (control_received[i] && (SIGTERM == control_signals[i] ||
+		    SIGINT == control_signals[i]))
+			return (1);
+	}
+
+	return (0);
+}
+
+static int
+control_received_any_(void)
+{
+	size_t	i;
+
+	for (i = 0; i < CONTROL_NUM_SIGNALS; i++) {
+		if (control_received[i])
+			return (1);
+	}
+
+	return (0);
+}
+
 static void
 control_deadline_handler_(int sig)
 {
@@ -81,22 +128,114 @@ control_deadline_handler_(int sig)
 	_exit(control_status);
 }
 
+/* TERM and INT may reach the worker first, e.g. from killall(1). */
+static int
+control_ended_as_asked_(int status)
+{
+	return (WIFSIGNALED(status) &&
+	    (SIGTERM == WTERMSIG(status) || SIGINT == WTERMSIG(status)));
+}
+
+/*
+ * A log write that blocks while ezstream is streaming must not keep it from
+ * ending.  Here, only async-signal-safe functions are allowed.  The watcher
+ * kills what is left as soon as control has ended.
+ */
 static void
-control_set_deadline_(int ms)
+control_cut_off_handler_(int sig)
+{
+	const int	saved_errno = errno;
+	sigset_t	none;
+	int		status = 0;
+
+	(void)sig;
+	if (0 < control_ticks) {
+		control_ticks++;
+		return;
+	}
+	if (!control_asked_() &&
+	    control_worker != waitpid(control_worker, &status, WNOHANG)) {
+		errno = saved_errno;
+		return;
+	}
+
+	control_ticks = 1;
+	(void)sigemptyset(&none);
+	(void)kill(-control_worker, SIGTERM);
+	do {
+		(void)sigsuspend(&none);
+		while (0 < waitpid(-control_worker, NULL, WNOHANG))
+			;
+	} while (process_group_exists(control_worker) &&
+	    CONTROL_KILL_MS / CONTROL_TICK_MS >= control_ticks);
+	util_unlink_pid_file();
+	_exit(control_asked_() ? 0 : control_exit_status_(status));
+}
+
+static void
+control_start_timer_(void (*handler)(int), int ms, int interval_ms)
 {
 	struct sigaction	act;
 	struct itimerval	timer;
 
 	memset(&act, 0, sizeof(act));
-	act.sa_handler = control_deadline_handler_;
+	act.sa_flags = SA_RESTART;
+	act.sa_handler = handler;
 	(void)sigaction(SIGALRM, &act, NULL);
 	memset(&timer, 0, sizeof(timer));
 	timer.it_value.tv_usec = ms * 1000;
+	timer.it_interval.tv_usec = interval_ms * 1000;
 	(void)setitimer(ITIMER_REAL, &timer, NULL);
 }
 
+/* Ignoring a signal discards one that is pending. */
 static void
-control_pass_on_(pid_t worker, int fd)
+control_stop_timer_(void)
+{
+	struct itimerval	timer;
+
+	memset(&timer, 0, sizeof(timer));
+	(void)setitimer(ITIMER_REAL, &timer, NULL);
+	(void)signal(SIGALRM, SIG_IGN);
+	(void)signal(SIGALRM, SIG_DFL);
+}
+
+static void
+control_before_log_(void)
+{
+	sigset_t	none;
+
+	control_ticks = 0;
+	control_start_timer_(control_cut_off_handler_, CONTROL_TICK_MS,
+	    CONTROL_TICK_MS);
+	(void)sigemptyset(&none);
+	(void)sigprocmask(SIG_SETMASK, &none, NULL);
+}
+
+static void
+control_after_log_(void)
+{
+	sigset_t	all;
+
+	(void)sigfillset(&all);
+	(void)sigprocmask(SIG_SETMASK, &all, NULL);
+	control_stop_timer_();
+}
+
+static void
+control_pass_on_(int fd, int sig)
+{
+	if (0 > worker_send_signal(fd, sig) && EAGAIN == errno) {
+		control_before_log_();
+		log_warning("signal %d lost: the worker process does not respond",
+		    sig);
+		control_after_log_();
+	}
+	(void)kill(control_worker, sig);
+}
+
+static void
+control_handle_signals_(int fd)
 {
 	size_t	i;
 
@@ -112,29 +251,70 @@ control_pass_on_(pid_t worker, int fd)
 			control_quit = 1;
 			break;
 		default:
-			worker_send_signal(fd, control_signals[i]);
-			(void)kill(worker, control_signals[i]);
+			control_pass_on_(fd, control_signals[i]);
 			break;
 		}
 	}
 }
 
 static int
-control_wait_(pid_t worker, int fd)
+control_worker_ended_(int *status)
+{
+	int	now;
+
+	if (control_worker != waitpid(control_worker, &now,
+	    WNOHANG | WUNTRACED))
+		return (0);
+	if (!WIFSTOPPED(now)) {
+		*status = now;
+		return (1);
+	}
+	control_before_log_();
+	log_warning("worker process %ld stopped by signal %d; nothing is streamed until it continues",
+	    (long)control_worker, WSTOPSIG(now));
+	control_after_log_();
+
+	return (0);
+}
+
+static int
+control_watcher_lost_(struct process *worker, const char *path)
+{
+	const pid_t	watcher = worker->watcher;
+	int		ret;
+
+	ret = process_rewatch(worker, path);
+	if (0 > ret) {
+		control_watch_error = errno;
+		return (1);
+	}
+	if (0 < ret) {
+		control_before_log_();
+		log_warning("watcher process %ld ended or stopped; started a new one",
+		    (long)watcher);
+		control_after_log_();
+	}
+
+	return (0);
+}
+
+static int
+control_wait_(struct process *worker, const char *path, int fd)
 {
 	sigset_t	none;
 	int		status = 0;
 
 	(void)sigemptyset(&none);
 	for (;;) {
-		control_pass_on_(worker, fd);
+		control_handle_signals_(fd);
 		if (control_quit ||
-		    worker == waitpid(worker, &status, WNOHANG))
+		    control_worker_ended_(&status) ||
+		    control_watcher_lost_(worker, path))
 			break;
-		(void)sigsuspend(&none);
+		if (!control_received_any_())
+			(void)sigsuspend(&none);
 	}
-	if (WIFSIGNALED(status) &&
-	    (SIGTERM == WTERMSIG(status) || SIGINT == WTERMSIG(status)))
+	if (control_ended_as_asked_(status))
 		control_quit = 1;
 
 	return (status);
@@ -151,13 +331,14 @@ control_elapsed_ms_(const struct timespec *start)
 	    (now.tv_nsec - start->tv_nsec) / 1000000);
 }
 
-static void
+static enum control_end
 control_end_group_(pid_t group)
 {
 	static const struct timespec	interval = {
 		0, CONTROL_POLL_MS * 1000000L
 	};
 	struct timespec 		start;
+	enum control_end		end = CONTROL_ENDED;
 
 	(void)clock_gettime(CLOCK_MONOTONIC, &start);
 	(void)kill(-group, SIGTERM);
@@ -165,30 +346,45 @@ control_end_group_(pid_t group)
 		(void)nanosleep(&interval, NULL);
 		while (0 < waitpid(-group, NULL, WNOHANG))
 			;
-		if (CONTROL_KILL_MS <= control_elapsed_ms_(&start))
-			(void)kill(-group, SIGKILL);
-	} while (0 == kill(-group, 0) &&
-	    CONTROL_GIVE_UP_MS > control_elapsed_ms_(&start));
+		if (CONTROL_KILL_MS <= control_elapsed_ms_(&start) &&
+		    0 == kill(-group, SIGKILL))
+			end = CONTROL_KILLED;
+		if (!process_group_exists(group))
+			return (end);
+	} while (CONTROL_GIVE_UP_MS > control_elapsed_ms_(&start));
+
+	return (CONTROL_LEFT);
 }
 
 static int
 control_exit_status_(int status)
 {
-	if (control_quit)
+	if (control_quit || control_ended_as_asked_(status))
 		return (0);
+	if (0 != control_watch_error)
+		return (1);
 
 	return (WIFEXITED(status) ? WEXITSTATUS(status) : 1);
 }
 
 static void
-control_log_end_(int status)
+control_log_end_(int status, enum control_end end)
 {
-	if (control_quit) {
+	if (control_quit)
 		log_notice("INT or TERM signal received");
-		log_info("exiting");
-	} else if (WIFSIGNALED(status))
+	else if (0 != control_watch_error)
+		log_syserr(ERROR, control_watch_error,
+		    "cannot start a new watcher process");
+	else if (WIFSIGNALED(status))
 		log_error("worker process ended by signal %d",
 		    WTERMSIG(status));
+
+	if (CONTROL_KILLED == end)
+		log_warning("some processes did not end on SIGTERM and were killed");
+	if (CONTROL_LEFT == end)
+		log_error("some processes may still be running");
+	if (control_quit)
+		log_info("exiting");
 }
 
 void
@@ -198,6 +394,7 @@ control_init(void)
 	size_t			i;
 
 	control_quit = 0;
+	control_watch_error = 0;
 	memset(&act, 0, sizeof(act));
 	act.sa_flags = SA_RESTART;
 	act.sa_handler = control_handler_;
@@ -211,6 +408,7 @@ int
 control_run(char *argv[], int cfg_fd)
 {
 	struct process	  worker;
+	enum control_end  end;
 	sigset_t	  all, previous;
 	char		 *path, **args;
 	int		  signals[2], ret, status;
@@ -234,27 +432,31 @@ control_run(char *argv[], int cfg_fd)
 	if (0 > ret)
 		log_syserr(ERROR, errno, path);
 	worker_argv_destroy(args);
-	xfree(path);
 	(void)close(cfg_fd);
 	(void)close(signals[0]);
 	if (0 > ret) {
+		xfree(path);
 		(void)close(signals[1]);
 		return (1);
 	}
+	control_worker = worker.pid;
 
 	(void)sigfillset(&all);
 	(void)sigprocmask(SIG_SETMASK, &all, &previous);
-	status = control_wait_(worker.pid, signals[1]);
+	status = control_wait_(&worker, path, signals[1]);
 	control_status = control_exit_status_(status);
-	control_set_deadline_(CONTROL_DEADLINE_MS);
-	control_end_group_(worker.pid);
+	control_start_timer_(control_deadline_handler_, CONTROL_DEADLINE_MS, 0);
+	end = control_end_group_(worker.pid);
+	if (CONTROL_LEFT == end)
+		control_status = 1;
 	util_remove_pid_file();
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 	process_unwatch(&worker);
+	xfree(path);
 	(void)close(signals[1]);
 
-	control_log_end_(status);
-	control_set_deadline_(0);
+	control_log_end_(status, end);
+	control_stop_timer_();
 
 	return (control_status);
 }

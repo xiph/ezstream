@@ -296,10 +296,17 @@ error:
 }
 
 void
+util_unlink_pid_file(void)
+{
+	if (NULL != pidfile_path && getpid() == pidfile_pid)
+		(void)unlink(pidfile_path);
+}
+
+void
 util_remove_pid_file(void)
 {
 	if (NULL != pidfile_path && getpid() == pidfile_pid) {
-		(void)unlink(pidfile_path);
+		util_unlink_pid_file();
 		xfree(pidfile_path);
 		pidfile_path = NULL;
 		(void)fclose(pidfile_file);

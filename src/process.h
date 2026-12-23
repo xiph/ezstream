@@ -28,7 +28,9 @@ struct process {
 char *	process_path(const char *);
 int	process_start(struct process *, const char *, const char *,
 	    char *const []);
+int	process_rewatch(struct process *, const char *);
 void	process_unwatch(struct process *);
+int	process_group_exists(pid_t);
 
 int	process_is_watcher(int, char *[]);
 int	process_watch(void);

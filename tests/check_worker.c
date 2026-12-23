@@ -3,6 +3,7 @@
 #endif /* HAVE_CONFIG_H */
 
 #include <check.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
@@ -60,8 +61,8 @@ START_TEST(test_worker_argv)
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 
 	ck_assert_int_eq(worker_next_signal(), 0);
-	worker_send_signal(signals[1], SIGUSR1);
-	worker_send_signal(signals[1], SIGHUP);
+	ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR1), 0);
+	ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
 	ck_assert_int_eq(worker_next_signal(), SIGUSR1);
 	ck_assert_int_eq(worker_next_signal(), SIGHUP);
 	ck_assert_int_eq(worker_next_signal(), 0);
@@ -163,13 +164,15 @@ START_TEST(test_worker_send_signal_full)
 	for (num = 0; 1 == write(fds[1], "x", 1); num++)
 		;
 	ck_assert_int_gt(num, 0);
-	worker_send_signal(fds[1], SIGHUP);
-	ck_assert_int_eq(read(fds[0], &c, 1), 1);
-	worker_send_signal(fds[1], SIGHUP);
-	while (0 < --num) {
+	ck_assert_int_eq(worker_send_signal(fds[1], SIGHUP), -1);
+	ck_assert_int_eq(errno, EAGAIN);
+	while (0 < num--) {
 		ck_assert_int_eq(read(fds[0], &c, 1), 1);
 		ck_assert_int_eq(c, 'x');
 	}
+	ck_assert_int_eq(worker_send_signal(fds[1], SIGHUP), 0);
+	ck_assert_int_eq(read(fds[0], &c, 1), 1);
+	ck_assert_int_eq(c, SIGHUP);
 	ck_assert_int_eq(close(fds[0]), 0);
 	ck_assert_int_eq(close(fds[1]), 0);
 }

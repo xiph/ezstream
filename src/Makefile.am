@@ -28,6 +28,7 @@ noinst_HEADERS	 = \
 	util.h \
 	util_private.h \
 	worker.h \
+	worker_private.h \
 	xalloc.h
 
 libcommon_la_SOURCES = \

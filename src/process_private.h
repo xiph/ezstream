@@ -22,6 +22,7 @@
 struct process_libc {
 	int	(*pipe)(int [2]);
 	pid_t	(*fork)(void);
+	int	(*kill)(pid_t, int);
 };
 
 #ifdef EZ_TEST_HOOKS

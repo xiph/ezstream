@@ -37,6 +37,9 @@
 #include "process_private.h"
 #include "xalloc.h"
 
+#define PROCESS_GIVE_UP_S	2
+#define PROCESS_LOG_S		1
+
 extern char	**environ;
 
 #ifndef EZ_TEST_HOOKS
@@ -44,7 +47,8 @@ static const
 #endif
 struct process_libc	 process_libc = {
 	pipe,
-	fork
+	fork,
+	kill
 };
 
 static char	 process_watcher_name[] = "ezstream: watcher";
@@ -54,7 +58,8 @@ static int	process_executable_(const char *);
 static void	process_hold_signals_(sigset_t *);
 static int	process_pipe_(int [2]);
 static void	process_end_(pid_t);
-static void	process_kill_group_(pid_t);
+static void	process_limit_time_(unsigned int);
+static int	process_kill_group_(pid_t);
 static void	process_fail_(int);
 static void	process_exec_watcher_(const char *, const int [2], int);
 static void	process_exec_program_(const char *, char *const [], int, int,
@@ -62,6 +67,7 @@ static void	process_exec_program_(const char *, char *const [], int, int,
 static int	process_started_(pid_t, const int [2], int);
 static int	process_start_watcher_(struct process *, const char *,
 		    const int [2]);
+static int	process_add_watcher_(struct process *, const char *);
 static int	process_start_program_(struct process *, const char *,
 		    char *const [], const sigset_t *);
 
@@ -106,19 +112,37 @@ process_end_(pid_t pid)
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 }
 
+/* Ends this process after some time, even if something blocks it. */
+static void
+process_limit_time_(unsigned int seconds)
+{
+	sigset_t	set;
+
+	(void)signal(SIGALRM, SIG_DFL);
+	(void)sigemptyset(&set);
+	(void)sigaddset(&set, SIGALRM);
+	(void)sigprocmask(SIG_UNBLOCK, &set, NULL);
+	(void)alarm(seconds);
+}
+
 /*
  * On some systems, a process that is just being created misses a signal to its
  * group.  It joins the group before its parent can leave it, so an empty group
  * means that nobody was missed.  Ended processes stay in their group until
  * they are collected, and nobody has to collect orphans, hence the limit.
  */
-static void
+static int
 process_kill_group_(pid_t group)
 {
-	const time_t	end = time(NULL) + 2;
+	const time_t	end = time(NULL) + PROCESS_GIVE_UP_S;
 
-	while (0 == kill(-group, SIGKILL) && time(NULL) < end)
-		;
+	do {
+		(void)process_libc.kill(-group, SIGKILL);
+		if (!process_group_exists(group))
+			return (0);
+	} while (time(NULL) < end);
+
+	return (-1);
 }
 
 /*
@@ -201,6 +225,27 @@ process_start_watcher_(struct process *p, const char *path,
 	return (process_started_(p->watcher, report, ENOEXEC));
 }
 
+/* Expects every signal to be held.  The watcher keeps it that way. */
+static int
+process_add_watcher_(struct process *p, const char *path)
+{
+	int	lifeline[2], error;
+
+	if (0 > process_pipe_(lifeline))
+		error = errno;
+	else {
+		error = process_start_watcher_(p, path, lifeline);
+		(void)close(lifeline[0]);
+		p->lifeline = lifeline[1];
+		if (0 != error)
+			(void)close(p->lifeline);
+	}
+	if (0 != error)
+		p->watcher = 0;
+
+	return (error);
+}
+
 static int
 process_start_program_(struct process *p, const char *path,
     char *const argv[], const sigset_t *mask)
@@ -249,18 +294,11 @@ process_start(struct process *p, const char *self, const char *path,
     char *const argv[])
 {
 	sigset_t	previous;
-	int		lifeline[2], error;
-
-	if (0 > process_pipe_(lifeline))
-		return (-1);
-	p->lifeline = lifeline[1];
+	int		error;
 
 	process_hold_signals_(&previous);
-	error = process_start_watcher_(p, self, lifeline);
-	(void)close(lifeline[0]);
-	if (0 != error)
-		(void)close(p->lifeline);
-	else {
+	error = process_add_watcher_(p, self);
+	if (0 == error) {
 		error = process_start_program_(p, path, argv, &previous);
 		if (0 != error)
 			process_unwatch(p);
@@ -274,11 +312,46 @@ process_start(struct process *p, const char *self, const char *path,
 	return (-1);
 }
 
+int
+process_rewatch(struct process *p, const char *self)
+{
+	sigset_t	previous;
+	int		status, error;
+	ssize_t 	written;
+
+	if (p->watcher != waitpid(p->watcher, &status, WNOHANG | WUNTRACED))
+		return (0);
+	if (WIFSTOPPED(status))
+		process_end_(p->watcher);
+	(void)close(p->lifeline);
+
+	process_hold_signals_(&previous);
+	error = process_add_watcher_(p, self);
+	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
+	if (0 != error) {
+		errno = error;
+		return (-1);
+	}
+	written = write(p->lifeline, &p->pid, sizeof(p->pid));
+	(void)written;
+
+	return (1);
+}
+
 void
 process_unwatch(struct process *p)
 {
+	if (0 == p->watcher)
+		return;
 	process_end_(p->watcher);
 	(void)close(p->lifeline);
+}
+
+/* Members that may not be signalled exist, too. */
+int
+process_group_exists(pid_t group)
+{
+	return (0 == process_libc.kill(-group, 0) || ESRCH != errno);
 }
 
 int
@@ -305,8 +378,11 @@ process_watch(void)
 	(void)written;
 	while (0 < read(STDIN_FILENO, &pid, sizeof(pid)))
 		;
-	if (0 != pid)
-		process_kill_group_(pid);
+	if (1 < pid && 0 > process_kill_group_(pid)) {
+		process_limit_time_(PROCESS_LOG_S);
+		log_error("some processes may still be running");
+		return (1);
+	}
 
 	return (0);
 }

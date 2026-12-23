@@ -22,7 +22,7 @@ void	worker_argv_destroy(char *[]);
 int	worker_init(int *, char **[], int *);
 
 int	worker_pipe(int [2]);
-void	worker_send_signal(int, int);
+int	worker_send_signal(int, int);
 int	worker_next_signal(void);
 
 #endif /* EZ_WORKER_H */

@@ -577,8 +577,12 @@ scenarios:
           dec.sh: |
             #!/bin/sh
             trap "" INT TERM
-            while cat "$1"; do :; done
-        expect: {exit_after_s: "below 1"}
+            while :; do cat "$1" 2>/dev/null || sleep 0.1; done
+        expect:
+          exit_after_s: "below 1"
+          log_contains: ["some processes did not end on SIGTERM and were
+            killed"]
+          notes: "no other variant logs this"
       - id: decoder-ignores-write-errors
         config: "as programs-running"
         files:
@@ -740,6 +744,73 @@ scenarios:
       - id: decoder-stalls
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
+
+  - id: worker-stopped
+    title: ezstream warns when the process that streams is stopped
+    refs: ["multi-output story 3"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run:
+      args: "-p {dir}/ezstream.pid"
+      signals: "STOP to 'ezstream: worker' once data flows; TERM to the
+        pidfile's process after the warning"
+    expect:
+      exit: 0
+      exit_after_s: "below 1"
+      log_count: {"worker process \\d+ stopped by signal": 1}
+      log_contains: ["some processes did not end on SIGTERM and were killed"]
+      processes_left: none
+    variants:
+      - id: continued
+        run: {signals: "STOP; CONT after the warning; TERM once data flows
+          again"}
+        expect:
+          exit_after_s: "well under 1"
+          log_absent: ["were killed"]
+      - id: log-blocked
+        run: {stderr: "a pipe that is full and never read", signals: "STOP;
+          TERM 0.3 s later"}
+        expect:
+          log_count: {}
+          log_contains: []
+          notes: "nobody can read the messages; the pidfile is gone"
+
+  - id: watcher-replaced
+    title: A watcher that dies or is stopped is replaced
+    refs: ["multi-output story 3"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run:
+      args: "-p {dir}/ezstream.pid"
+      signals: "KILL to 'ezstream: watcher' once data flows; KILL to the
+        pidfile's process after the warning"
+    expect:
+      killed_by: KILL
+      log_count: {"watcher process \\d+ ended or stopped; started a new one": 1,
+        "streaming: ": 1}
+      processes_left: "none, 1 s after the exit"
+    variants:
+      - id: stopped
+        run: {signals: "STOP to the watcher instead of KILL"}
+
+  - id: something-left
+    title: ezstream ends with an error if something may still be running
+    refs: ["multi-output story 3, R11.1"]
+    status: expected
+    config: "as shutdown/programs-running"
+    files: "as shutdown/programs-running"
+    run:
+      command: "ezstream started by a process that inherits its orphans
+        (PR_SET_CHILD_SUBREAPER) and collects none of them, as process 1 of
+        a container may do"
+      signals: "TERM once data flows"
+    expect:
+      exit: 1
+      exit_after_s: "below 1"
+      log_contains: ["INT or TERM signal received", "some processes may still
+        be running"]
+      notes: "ended processes that nobody collects can't be told from running
+        ones"
 
   - id: program-file
     title: ezstream finds its own program file by the name it was started with

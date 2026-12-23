@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 
 #include "log.h"
+#include "log_private.h"
 #include "process.h"
 #include "process_private.h"
 #include "xalloc.h"
@@ -53,10 +55,23 @@ static pid_t	fork_watcher_dies_(void);
 static void	expect_failure_(const char *, const char *, int);
 static void	create_no_watcher_(const char *);
 static void	expect_watch_refused_(int);
+static pid_t	start_member_(void);
+static int	start_watch_(struct process *);
+static int	kill_nobody_leaves_(pid_t, int);
+static int	kill_not_permitted_(pid_t, int);
+static void	report_log_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
+static void	ignore_log_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
+static void	block_log_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
+static void	expect_given_up_(int (*)(pid_t, int));
+static void	expect_replaced_(int);
 static void	interrupt_(int);
 static void	report_joined_(void);
 static int	stand_in_(void);
 
+static struct log_libc		saved_log;
 static struct process_libc	saved_libc;
 static char			*saved_path;
 static char			*self;
@@ -434,6 +449,7 @@ START_TEST(test_process_watcher_signals)
 }
 END_TEST
 
+/* An ended program that nobody collects stays in its group. */
 START_TEST(test_process_watcher_waits_for_the_end)
 {
 	struct process	p;
@@ -445,7 +461,8 @@ START_TEST(test_process_watcher_waits_for_the_end)
 	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
 	ck_assert_int_eq(close(p.lifeline), 0);
 	ck_assert_int_eq(waitpid(p.watcher, &status, 0), p.watcher);
-	ck_assert_int_eq(status, 0);
+	ck_assert(WIFEXITED(status));
+	ck_assert_int_eq(WEXITSTATUS(status), 1);
 	ck_assert_int_eq(waitpid(p.pid, &status, 0), p.pid);
 	ck_assert(WIFSIGNALED(status));
 	ck_assert_int_eq(WTERMSIG(status), SIGKILL);
@@ -704,22 +721,48 @@ expect_watch_refused_(int input)
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 }
 
-/* Control has died before it could start a program. */
-START_TEST(test_process_watch_nothing_to_end)
+/* The only member of a new group. */
+static pid_t
+start_member_(void)
 {
-	int	input[2], output[2], ready = -1, status;
 	pid_t	pid;
 
-	ck_assert_int_eq(pipe(input), 0);
-	ck_assert_int_eq(pipe(output), 0);
 	(void)fflush(NULL);
 	pid = fork();
 	ck_assert_int_ge(pid, 0);
 	if (0 == pid) {
+		(void)alarm(STAND_IN_TIMEOUT_S);
+		for (;;)
+			(void)pause();
+	}
+	ck_assert_int_eq(setpgid(pid, pid), 0);
+
+	return (pid);
+}
+
+/*
+ * Watches in a process of its own, with every signal blocked as control does
+ * it.  Whatever that process logs goes to the returned descriptor.
+ */
+static int
+start_watch_(struct process *p)
+{
+	sigset_t	all;
+	int		input[2], output[2], ready = -1;
+
+	ck_assert_int_eq(pipe(input), 0);
+	ck_assert_int_eq(pipe(output), 0);
+	(void)fflush(NULL);
+	p->watcher = fork();
+	ck_assert_int_ge(p->watcher, 0);
+	if (0 == p->watcher) {
 		(void)setsid();
+		(void)sigfillset(&all);
+		(void)sigprocmask(SIG_SETMASK, &all, NULL);
 		(void)dup2(input[0], STDIN_FILENO);
 		(void)dup2(output[1], STDOUT_FILENO);
 		(void)close(input[1]);
+		(void)close(output[1]);
 		exit(process_watch());
 	}
 	ck_assert_int_eq(close(input[0]), 0);
@@ -727,9 +770,197 @@ START_TEST(test_process_watch_nothing_to_end)
 	ck_assert_int_eq(read(output[0], &ready, sizeof(ready)),
 	    (int)sizeof(ready));
 	ck_assert_int_eq(ready, 0);
-	ck_assert_int_eq(close(input[1]), 0);
-	ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+	p->lifeline = input[1];
+
+	return (output[0]);
+}
+
+/* Control has died before it could start a program. */
+START_TEST(test_process_watch_nothing_to_end)
+{
+	struct process	p;
+	int		output, status;
+
+	output = start_watch_(&p);
+	ck_assert_int_eq(close(p.lifeline), 0);
+	ck_assert_int_eq(waitpid(p.watcher, &status, 0), p.watcher);
 	ck_assert_int_eq(status, 0);
+	expect_output_(output, "");
+}
+END_TEST
+
+static int
+kill_nobody_leaves_(pid_t pid, int sig)
+{
+	(void)pid;
+	(void)sig;
+
+	return (0);
+}
+
+static int
+kill_not_permitted_(pid_t pid, int sig)
+{
+	(void)pid;
+	(void)sig;
+	errno = EPERM;
+
+	return (-1);
+}
+
+static void
+report_log_(int priority, const char *format, va_list ap)
+{
+	char	message[128], line[256];
+	int	len;
+
+	(void)vsnprintf(message, sizeof(message), format, ap);
+	len = snprintf(line, sizeof(line), "%s: %s\n",
+	    LOG_ERR == priority ? "error" : "other", message);
+	if (len != write(STDOUT_FILENO, line, (size_t)len))
+		_exit(1);
+}
+
+static void
+ignore_log_(int priority, const char *format, va_list ap)
+{
+	(void)priority;
+	(void)format;
+	(void)ap;
+}
+
+static void
+block_log_(int priority, const char *format, va_list ap)
+{
+	(void)priority;
+	(void)format;
+	(void)ap;
+	for (;;)
+		(void)pause();
+}
+
+static void
+expect_given_up_(int (*fake)(pid_t, int))
+{
+	const pid_t	member = start_member_();
+	struct process	p;
+	int		output, status;
+
+	process_libc.kill = fake;
+	output = start_watch_(&p);
+	ck_assert_int_eq(write(p.lifeline, &member, sizeof(member)),
+	    (int)sizeof(member));
+	ck_assert_int_eq(close(p.lifeline), 0);
+	ck_assert_int_eq(waitpid(p.watcher, &status, 0), p.watcher);
+	if (block_log_ == log_libc.vsyslog) {
+		ck_assert(WIFSIGNALED(status));
+		ck_assert_int_eq(WTERMSIG(status), SIGALRM);
+		expect_output_(output, "");
+	} else {
+		ck_assert(WIFEXITED(status));
+		ck_assert_int_eq(WEXITSTATUS(status), 1);
+		expect_output_(output,
+		    "error: some processes may still be running\n");
+	}
+	ck_assert_int_eq(kill(member, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(member, NULL, 0), member);
+}
+
+START_TEST(test_process_watch_gives_up)
+{
+	log_libc.vsyslog = report_log_;
+	expect_given_up_(kill_nobody_leaves_);
+	expect_given_up_(kill_not_permitted_);
+}
+END_TEST
+
+START_TEST(test_process_watch_log_blocked)
+{
+	log_libc.vsyslog = block_log_;
+	ck_assert(SIG_ERR != signal(SIGALRM, SIG_IGN));
+	expect_given_up_(kill_nobody_leaves_);
+	ck_assert(SIG_ERR != signal(SIGALRM, SIG_DFL));
+}
+END_TEST
+
+START_TEST(test_process_group_exists)
+{
+	const pid_t	member = start_member_();
+
+	ck_assert(process_group_exists(member));
+	process_libc.kill = kill_not_permitted_;
+	ck_assert(process_group_exists(member));
+	process_libc = saved_libc;
+	ck_assert_int_eq(kill(member, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(member, NULL, 0), member);
+	ck_assert(!process_group_exists(member));
+}
+END_TEST
+
+static void
+expect_replaced_(int sig)
+{
+	struct process	p;
+	int		output[2], num_fds, ret;
+	pid_t		first;
+
+	num_fds = open_fds_();
+	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
+	first = p.watcher;
+	ck_assert_int_eq(process_rewatch(&p, self), 0);
+	ck_assert_int_eq(p.watcher, first);
+
+	ck_assert_int_eq(kill(first, sig), 0);
+	while (0 == (ret = process_rewatch(&p, self)))
+		(void)poll(NULL, 0, 1);
+	ck_assert_int_eq(ret, 1);
+	ck_assert_int_ne(p.watcher, first);
+	ck_assert_int_eq(waitpid(first, NULL, WNOHANG), -1);
+	ck_assert_int_eq(errno, ECHILD);
+	ck_assert_int_eq(kill(p.watcher, SIGTERM), 0);
+	(void)poll(NULL, 0, 100);
+	ck_assert_int_eq(process_rewatch(&p, self), 0);
+
+	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(close(p.lifeline), 0);
+	expect_killed_(&p);
+	expect_output_(output[0], "");
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+
+START_TEST(test_process_rewatch)
+{
+	expect_replaced_(SIGKILL);
+	expect_replaced_(SIGSTOP);
+}
+END_TEST
+
+/* Without a watcher, process_unwatch() has nothing to do. */
+START_TEST(test_process_rewatch_fails)
+{
+	struct process	p;
+	sigset_t	mask;
+	int		output[2], num_fds, ret;
+
+	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
+	num_fds = open_fds_();
+	ck_assert_int_eq(kill(p.watcher, SIGSTOP), 0);
+	process_libc.pipe = pipe_fail_;
+	calls_left = 0;
+	while (0 == (ret = process_rewatch(&p, self)))
+		(void)poll(NULL, 0, 1);
+	ck_assert_int_eq(errno, EMFILE);
+	ck_assert_int_eq(ret, -1);
+	ck_assert_int_eq(p.watcher, 0);
+	ck_assert_int_eq(open_fds_(), num_fds - 1);
+	process_unwatch(&p);
+	ck_assert_int_eq(open_fds_(), num_fds - 1);
+	ck_assert_int_eq(sigprocmask(SIG_SETMASK, NULL, &mask), 0);
+	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
+
+	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(kill(p.pid, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(p.pid, NULL, 0), p.pid);
 	ck_assert_int_eq(close(output[0]), 0);
 }
 END_TEST
@@ -800,6 +1031,11 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_is_watcher);
 	tcase_add_test(tc_process, test_process_watch_nothing_to_end);
 	tcase_add_test(tc_process, test_process_watch_refused);
+	tcase_add_test(tc_process, test_process_watch_gives_up);
+	tcase_add_test(tc_process, test_process_watch_log_blocked);
+	tcase_add_test(tc_process, test_process_group_exists);
+	tcase_add_test(tc_process, test_process_rewatch);
+	tcase_add_test(tc_process, test_process_rewatch_fails);
 	suite_add_tcase(s, tc_process);
 
 	return (s);
@@ -810,6 +1046,7 @@ setup_checked(void)
 {
 	if (0 < log_init("check_process"))
 		ck_abort_msg("setup_checked failed");
+	saved_log = log_libc;
 	hooks_capture_log();
 	saved_libc = process_libc;
 	saved_path = xstrdup(getenv("PATH"));
@@ -822,6 +1059,7 @@ teardown_checked(void)
 	(void)setenv("PATH", saved_path, 1);
 	xfree(saved_path);
 	hooks_restore();
+	log_libc = saved_log;
 	log_exit();
 }
 
@@ -832,9 +1070,11 @@ main(int argc, char *argv[])
 	Suite	*s;
 	SRunner *sr;
 
-	if (process_is_watcher(argc, argv))
+	if (process_is_watcher(argc, argv)) {
+		log_libc.vsyslog = ignore_log_;
 		return (0 == strcmp(argv[0], "ezstream: watcher") ?
 		    process_watch() : 1);
+	}
 	if (1 < argc)
 		return (stand_in_());
 
