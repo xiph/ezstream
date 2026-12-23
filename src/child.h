@@ -20,6 +20,7 @@
 #include <sys/types.h>
 
 #include <imsg.h>
+#include <stdint.h>
 
 struct child {
 	const char	*name;
@@ -33,5 +34,8 @@ int	child_end(struct child *);
 void	child_kill(struct child *);
 
 int	child_init(char *[], struct imsgbuf *);
+
+void	child_send(struct imsgbuf *, uint32_t, uint32_t, int, const void *,
+	    size_t);
 
 #endif /* EZ_CHILD_H */

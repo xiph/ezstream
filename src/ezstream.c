@@ -31,7 +31,6 @@
 #include "parser.h"
 #include "playlist.h"
 #include "process.h"
-#include "reencode.h"
 #include "stream.h"
 #include "streamer.h"
 #include "track.h"
@@ -113,7 +112,6 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 {
 	FILE		*filep = NULL;
 	char		*extension;
-	char		*pCommandString = NULL;
 	mdata_t 	 md;
 	cfg_stream_t	 cfg_stream = stream_get_cfg_stream(stream);
 
@@ -146,62 +144,14 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 	}
 
 	*popenFlag = 0;
-	if (cfg_stream_get_encoder(cfg_stream)) {
-		int	stderr_fd = -1;
-
-		pCommandString = reencode_build_cmd(extension, filename,
-		    cfg_stream, md);
-		xfree(extension);
-		if (NULL == pCommandString) {
-			mdata_destroy(&md);
-			return (NULL);
-		}
-		*md_p = md;
-		log_info("running command: %s", pCommandString);
-
-		if (cfg_get_program_quiet_stderr()) {
-			int fd;
-
-			stderr_fd = dup(fileno(stderr));
-			if (0 > stderr_fd) {
-				log_alert("dup: %s", strerror(errno));
-				exit(1);
-			}
-			if ((fd = open("/dev/null", O_RDWR, 0)) == -1) {
-				log_alert("/dev/null: %s", strerror(errno));
-				exit(1);
-			}
-
-			dup2(fd, fileno(stderr));
-			close(fd);
-		}
-
-		fflush(NULL);
-		errno = 0;
-		if ((filep = popen(pCommandString, "r")) == NULL) {
-			/* popen() does not set errno reliably ... */
-			if (errno)
-				log_error("execution error: %s: %s",
-				    pCommandString, strerror(errno));
-			else
-				log_error("execution error: %s",
-				    pCommandString);
-		} else {
-			*popenFlag = 1;
-		}
-		xfree(pCommandString);
-
-		if (cfg_get_program_quiet_stderr())
-			dup2(stderr_fd, fileno(stderr));
-
-		if (stderr_fd != -1)
-			close(stderr_fd);
-
-		return (filep);
-	}
-
 	xfree(extension);
 	*md_p = md;
+
+	if (cfg_stream_get_encoder(cfg_stream)) {
+		filep = streamer_reencode(md);
+		*popenFlag = (NULL != filep);
+		return (filep);
+	}
 
 	if ((filep = fopen(filename, "rb")) == NULL) {
 		log_error("%s: %s", filename, strerror(errno));
@@ -483,7 +433,7 @@ streamFile(stream_t stream, const char *fileName)
 	} while (ret != STREAM_DONE);
 
 	if (popenFlag)
-		pclose(filepstream);
+		streamer_reencode_end(filepstream);
 	else if (!isStdin)
 		fclose(filepstream);
 

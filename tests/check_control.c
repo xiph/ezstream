@@ -829,8 +829,8 @@ START_TEST(test_control_worker_stopped)
 	char	expected[128];
 
 	(void)snprintf(expected, sizeof(expected), "warning: worker process N"
-	    " stopped by signal %d; HUP, USR1 and USR2 wait until it"
-	    " continues\n", SIGSTOP);
+	    " stopped by signal %d; HUP, USR1, USR2 and new programs wait"
+	    " until it continues\n", SIGSTOP);
 	logger = continue_log_;
 	expect_ended_("stop", 3, 3, expected);
 	logger = slow_log_;
@@ -856,8 +856,8 @@ START_TEST(test_control_asked_while_logging)
 	char	expected[256];
 
 	(void)snprintf(expected, sizeof(expected), "warning: worker process N"
-	    " stopped by signal %d; HUP, USR1 and USR2 wait until it"
-	    " continues\n" NOTICE KILLED, SIGSTOP);
+	    " stopped by signal %d; HUP, USR1, USR2 and new programs wait"
+	    " until it continues\n" NOTICE KILLED, SIGSTOP);
 	log_set_verbosity(1);
 	logger = ask_log_;
 	expect_ended_("stop", 3, 0, expected);

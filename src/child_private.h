@@ -17,10 +17,16 @@
 #ifndef EZ_CHILD_PRIVATE_H
 #define EZ_CHILD_PRIVATE_H
 
+#include <sys/types.h>
+
+#include <stdint.h>
+
 struct imsgbuf;
 
 struct child_libc {
 	int	(*imsgbuf_init)(struct imsgbuf *, int);
+	int	(*imsg_compose)(struct imsgbuf *, uint32_t, uint32_t, pid_t,
+		    int, const void *, size_t);
 };
 
 #ifdef EZ_TEST_HOOKS

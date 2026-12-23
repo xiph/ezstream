@@ -17,9 +17,15 @@
 #ifndef EZ_STREAMER_H
 #define EZ_STREAMER_H
 
+#include <stdio.h>
+
+#include "mdata.h"
+
 int	streamer_run(const char *);
 
 int	streamer_is_requested(int, char *[]);
 int	streamer_init(char *[]);
+FILE *	streamer_reencode(mdata_t);
+void	streamer_reencode_end(FILE *);
 
 #endif /* EZ_STREAMER_H */

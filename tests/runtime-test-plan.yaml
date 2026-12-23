@@ -914,6 +914,27 @@ scenarios:
           log_count: {"still waiting for parser process \\d+ to read": 1,
             "waited \\d+ seconds for parser process": 1}
 
+  - id: program-environment
+    title: Decoders and encoders get nothing else than popen(3) would give them
+    refs: ["multi-output story 4"]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders><encoder><name>E</name><format>Ogg</format><program>{dir}/enc.sh</program></encoder></encoders>
+    files: "dec.sh and enc.sh note their signals and descriptors from /proc
+      and copy their input"
+    expect:
+      exit: 0
+      notes: "both ignore SIGPIPE only, block no signal, and have descriptors
+        0 to 2 only; the decoder's standard input is ezstream's"
+    variants:
+      - id: quiet
+        run: {args: "-q"}
+        expect: {notes: "standard error is /dev/null"}
+
   - id: signals-to-every-process
     title: A signal to every ezstream process counts once
     refs: ["multi-output story 3, R6.3"]

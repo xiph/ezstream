@@ -42,6 +42,9 @@ const char *
 
 int	mdata_get_length(mdata_t);
 
+char *	mdata_pack(mdata_t, size_t *);
+mdata_t mdata_unpack(const char *, size_t);
+
 char *	mdata_format(mdata_t, const char *);
 
 #endif /* EZ_MDATA_H */

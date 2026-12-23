@@ -40,6 +40,7 @@
 
 #define PROCESS_GIVE_UP_S	2
 #define PROCESS_LOG_S		1
+#define PROCESS_SHELL		"/bin/sh"
 
 extern char	**environ;
 
@@ -55,6 +56,8 @@ struct process_libc	 process_libc = {
 
 static char	 process_watcher_name[] = "ezstream: watcher";
 static char	 process_watcher_option[] = "-L";
+static char	 process_shell_name[] = "sh";
+static char	 process_shell_option[] = "-c";
 
 static int	process_executable_(const char *);
 static void	process_hold_signals_(sigset_t *);
@@ -69,6 +72,7 @@ static void	process_exec_program_(const char *, char *const [], int, int,
 		    const sigset_t *);
 static void	process_exec_child_(const char *, char *const [], int, int,
 		    int, const sigset_t *);
+static void	process_exec_shell_(char *const [], int, int);
 static int	process_started_(pid_t, const int [2], int);
 static int	process_start_watcher_(struct process *, const char *,
 		    const int [2]);
@@ -224,6 +228,21 @@ process_exec_child_(const char *path, char *const argv[], int in,
 	(void)sigprocmask(SIG_SETMASK, mask, NULL);
 	(void)execve(path, argv, environ);
 	process_fail_(report);
+}
+
+static void
+process_exec_shell_(char *const argv[], int quiet, int output)
+{
+	int	fd;
+
+	(void)dup2(output, STDOUT_FILENO);
+	if (quiet) {
+		fd = open("/dev/null", O_RDWR);
+		(void)dup2(fd, STDERR_FILENO);
+		(void)close(fd);
+	}
+	(void)execve(PROCESS_SHELL, argv, environ);
+	_exit(127);
 }
 
 static int
@@ -390,6 +409,36 @@ process_start_child(struct process_child *c, const char *path,
 	errno = error;
 
 	return (-1);
+}
+
+/* Does what popen(3) does, and returns the descriptor of the output. */
+int
+process_start_shell(const char *command, int quiet, pid_t *pid)
+{
+	char	*argv[4];
+	int	 output[2], error;
+	pid_t	 shell;
+
+	if (0 > process_pipe_(output))
+		return (-1);
+	argv[0] = process_shell_name;
+	argv[1] = process_shell_option;
+	argv[2] = xstrdup(command);
+	argv[3] = NULL;
+	shell = process_libc.fork();
+	if (0 == shell)
+		process_exec_shell_(argv, quiet, output[1]);
+	error = errno;
+	xfree(argv[2]);
+	(void)close(output[1]);
+	if (0 > shell) {
+		(void)close(output[0]);
+		errno = error;
+		return (-1);
+	}
+	*pid = shell;
+
+	return (output[0]);
 }
 
 int

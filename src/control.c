@@ -270,7 +270,7 @@ control_worker_ended_(int *status)
 		return (1);
 	}
 	control_before_log_();
-	log_warning("worker process %ld stopped by signal %d; HUP, USR1 and USR2 wait until it continues",
+	log_warning("worker process %ld stopped by signal %d; HUP, USR1, USR2 and new programs wait until it continues",
 	    (long)control_worker, WSTOPSIG(now));
 	control_after_log_();
 

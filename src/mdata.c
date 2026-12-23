@@ -35,6 +35,8 @@
 #include "util.h"
 #include "xalloc.h"
 
+#define MDATA_NUM_PACKED	5
+
 struct mdata {
 	char	*filename;
 	char	*name;
@@ -442,6 +444,59 @@ int
 mdata_get_length(struct mdata *md)
 {
 	return (md->length);
+}
+
+/* What a command can contain, for another process.  Unset is empty there. */
+char *
+mdata_pack(struct mdata *md, size_t *len)
+{
+	const char *const	 strings[MDATA_NUM_PACKED] = {
+		md->filename, md->artist, md->album, md->title, md->songinfo
+	};
+	char			*data, *p;
+	int			 i;
+
+	*len = MDATA_NUM_PACKED;
+	for (i = 0; i < MDATA_NUM_PACKED; i++)
+		*len += NULL != strings[i] ? strlen(strings[i]) : 0;
+	data = p = xcalloc(*len, sizeof(*data));
+	for (i = 0; i < MDATA_NUM_PACKED; i++) {
+		if (NULL != strings[i]) {
+			memcpy(p, strings[i], strlen(strings[i]));
+			p += strlen(strings[i]);
+		}
+		p++;
+	}
+
+	return (data);
+}
+
+/* Returns NULL for anything else than mdata_pack() has made. */
+struct mdata *
+mdata_unpack(const char *data, size_t len)
+{
+	const char	*strings[MDATA_NUM_PACKED], *end;
+	struct mdata	*md;
+	int		 i;
+
+	for (i = 0; i < MDATA_NUM_PACKED; i++) {
+		if (0 == len || NULL == (end = memchr(data, '\0', len)))
+			return (NULL);
+		strings[i] = data;
+		len -= (size_t)(end + 1 - data);
+		data = end + 1;
+	}
+	if (0 < len)
+		return (NULL);
+
+	md = mdata_create();
+	md->filename = xstrdup(strings[0]);
+	md->artist = xstrdup(strings[1]);
+	md->album = xstrdup(strings[2]);
+	md->title = xstrdup(strings[3]);
+	md->songinfo = xstrdup(strings[4]);
+
+	return (md);
 }
 
 char *

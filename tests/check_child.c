@@ -38,6 +38,8 @@ void	teardown_checked(void);
 static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static int	no_memory_(struct imsgbuf *, int);
+static int	no_message_(struct imsgbuf *, uint32_t, uint32_t, pid_t, int,
+		    const void *, size_t);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
 static void	start_(struct child *, const char *, const char *);
@@ -72,6 +74,19 @@ no_memory_(struct imsgbuf *buf, int fd)
 	errno = ENOMEM;
 
 	return (-1);
+}
+
+static int
+no_message_(struct imsgbuf *buf, uint32_t type, uint32_t id, pid_t pid, int fd,
+    const void *data, size_t len)
+{
+	(void)type;
+	(void)id;
+	(void)pid;
+	(void)data;
+	(void)len;
+
+	return (no_memory_(buf, fd));
 }
 
 /* The suite's own program is the child. */
@@ -112,8 +127,9 @@ stand_in_(int argc, char *argv[])
 	(void)snprintf(text, sizeof(text), "%d, %s, %s, %s, %s, %s, %d", argc,
 	    argv[0], argv[1], argv[2], 3 < argc ? argv[3] : "", input,
 	    FD_CLOEXEC == fcntl(channel.fd, F_GETFD));
-	(void)imsg_compose(&channel, 1, 0, 0, -1, text, strlen(text) + 1);
-	(void)imsgbuf_flush(&channel);
+	if (0 == strcmp(what, "no message"))
+		child_libc.imsg_compose = no_message_;
+	child_send(&channel, 1, 2, -1, text, strlen(text) + 1);
 	(void)signal(SIGTERM, SIG_IGN);
 	for (;;)
 		(void)pause();
@@ -155,6 +171,8 @@ expect_message_(struct child *c, const char *expected)
 
 	ck_assert_int_eq(imsgbuf_read(&c->channel), 1);
 	ck_assert_int_eq(imsgbuf_get(&c->channel, &msg), 1);
+	ck_assert_uint_eq(imsg_get_type(&msg), 1);
+	ck_assert_uint_eq(imsg_get_id(&msg), 2);
 	ck_assert_uint_eq(imsg_get_len(&msg), strlen(expected) + 1);
 	ck_assert_int_eq(imsg_get_data(&msg, text, imsg_get_len(&msg)), 0);
 	ck_assert_str_eq(text, expected);
@@ -289,6 +307,9 @@ START_TEST(test_child_init_fails)
 	(void)snprintf(expected, sizeof(expected),
 	    "child: 1: imsgbuf_init: %s\n", strerror(ENOMEM));
 	expect_end_("no memory", 1, expected);
+	(void)snprintf(expected, sizeof(expected),
+	    "child: 1: imsg_compose: %s\n", strerror(ENOMEM));
+	expect_end_("no message", 1, expected);
 }
 END_TEST
 

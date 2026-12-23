@@ -44,7 +44,8 @@
 static const
 #endif
 struct child_libc	 child_libc = {
-	imsgbuf_init
+	imsgbuf_init,
+	imsg_compose
 };
 
 static void	child_open_(struct imsgbuf *, int);
@@ -143,4 +144,17 @@ child_init(char *argv[], struct imsgbuf *channel)
 	child_open_(channel, PROCESS_PARENT_CHANNEL);
 
 	return (0);
+}
+
+/* If nobody is at the other end, reading from the channel tells. */
+void
+child_send(struct imsgbuf *channel, uint32_t type, uint32_t id, int fd,
+    const void *data, size_t len)
+{
+	if (1 != child_libc.imsg_compose(channel, type, id, 0, fd, data,
+	    len)) {
+		log_syserr(ALERT, errno, "imsg_compose");
+		exit(1);
+	}
+	(void)imsgbuf_flush(channel);
 }

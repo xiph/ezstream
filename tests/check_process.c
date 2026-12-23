@@ -1010,6 +1010,73 @@ START_TEST(test_process_start_fails)
 }
 END_TEST
 
+/* A program gets what popen(3) would give it. */
+START_TEST(test_process_start_shell)
+{
+	const char	script[] = "read line; echo $line; echo noise $line >&2;"
+			    " kill -PIPE $$; kill -USR1 $$; echo alive";
+	int		in[2], err[2], saved[2], num_fds, fds[2], status[2];
+	pid_t		pid[2];
+	ssize_t 	n;
+	void		(*previous)(int);
+
+	previous = signal(SIGPIPE, SIG_IGN);
+	num_fds = open_fds_();
+	ck_assert_int_eq(pipe(in), 0);
+	ck_assert_int_eq(pipe(err), 0);
+	ck_assert_int_eq(write(in[1], "one\n", 4), 4);
+	(void)fflush(NULL);
+	saved[0] = dup(STDIN_FILENO);
+	saved[1] = dup(STDERR_FILENO);
+	(void)dup2(in[0], STDIN_FILENO);
+	(void)dup2(err[1], STDERR_FILENO);
+	fds[0] = process_start_shell(script, 0, &pid[0]);
+	(void)waitpid(pid[0], &status[0], 0);
+	n = write(in[1], "two\n", 4);
+	fds[1] = process_start_shell(script, 1, &pid[1]);
+	(void)waitpid(pid[1], &status[1], 0);
+	(void)dup2(saved[0], STDIN_FILENO);
+	(void)dup2(saved[1], STDERR_FILENO);
+	ck_assert_int_eq(close(saved[0]), 0);
+	ck_assert_int_eq(close(saved[1]), 0);
+	ck_assert_int_eq(close(err[1]), 0);
+
+	ck_assert_int_eq(n, 4);
+	ck_assert_int_ge(fds[0], 0);
+	ck_assert_int_ge(fds[1], 0);
+	ck_assert_int_eq(fcntl(fds[0], F_GETFD), FD_CLOEXEC);
+	expect_output_(fds[0], "one\n");
+	expect_output_(fds[1], "two\n");
+	expect_output_(err[0], "noise one\n");
+	ck_assert_int_ne(status[0], 0);
+	ck_assert_int_ne(status[1], 0);
+	ck_assert_int_eq(close(in[0]), 0);
+	ck_assert_int_eq(close(in[1]), 0);
+	ck_assert_int_eq(open_fds_(), num_fds);
+	(void)signal(SIGPIPE, previous);
+}
+END_TEST
+
+START_TEST(test_process_start_shell_fails)
+{
+	int	num_fds;
+	pid_t	pid = 7;
+
+	num_fds = open_fds_();
+	calls_left = 0;
+	process_libc.pipe = pipe_fail_;
+	ck_assert_int_eq(process_start_shell("exit", 0, &pid), -1);
+	ck_assert_int_eq(errno, EMFILE);
+	process_libc = saved_libc;
+	calls_left = 0;
+	process_libc.fork = fork_fail_;
+	ck_assert_int_eq(process_start_shell("exit", 0, &pid), -1);
+	ck_assert_int_eq(errno, EAGAIN);
+	ck_assert_int_eq(pid, 7);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
 static int
 start_child_(struct process_child *c, const char *script)
 {
@@ -1322,6 +1389,8 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_group_exists);
 	tcase_add_test(tc_process, test_process_rewatch);
 	tcase_add_test(tc_process, test_process_rewatch_fails);
+	tcase_add_test(tc_process, test_process_start_shell);
+	tcase_add_test(tc_process, test_process_start_shell_fails);
 	tcase_add_test(tc_process, test_process_start_child);
 	tcase_add_test(tc_process, test_process_start_child_channel_ends);
 	tcase_add_test(tc_process, test_process_start_child_input);
