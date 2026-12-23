@@ -50,8 +50,17 @@
 
 #define STREAMER_OPTION 	"-S"
 #define STREAMER_NUM_ARGS	4
+#define STREAMER_PATIENCE_MS	2000
 
-/* One program of each kind may run. */
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct streamer_libc	 streamer_libc = {
+	clock_gettime,
+	poll
+};
+
+/* One program of each kind may run, besides those that were let go. */
 enum streamer_kind {
 	STREAMER_CODEC,
 	STREAMER_QUERY,
@@ -60,10 +69,13 @@ enum streamer_kind {
 
 static pid_t		streamer_pid;
 static pid_t		streamer_programs[STREAMER_NUM_KINDS];
+static pid_t		*streamer_let_go;
+static size_t		streamer_num_let_go;
 static int		streamer_ended[2];
 static struct imsgbuf	streamer_channel;
 static int		streamer_running[STREAMER_NUM_KINDS];
 static int		streamer_status[STREAMER_NUM_KINDS];
+static char		*streamer_codec;
 
 static void	streamer_wake_(int);
 static void	streamer_child_ended_(int);
@@ -78,18 +90,20 @@ static int	streamer_build_playlist_(char **);
 static int	streamer_build_(struct imsg *, char **);
 static void	streamer_start_program_(struct imsgbuf *, enum streamer_kind,
 		    const char *);
+static void	streamer_let_go_(void);
 static int	streamer_answer_(struct imsgbuf *, struct imsg *);
 static int	streamer_read_(struct imsgbuf *);
 static void	streamer_collect_(struct imsgbuf *);
 static int	streamer_wait_(struct child *);
 static int	streamer_supervise_(const char *);
-static int	streamer_next_(struct imsg *);
+static int	streamer_wait_until_(const struct timespec *);
+static int	streamer_next_(struct imsg *, const struct timespec *);
 static int	streamer_receive_(void);
 static void	streamer_give_up_(void);
-static void	streamer_await_(struct imsg *);
+static int	streamer_await_(struct imsg *, const struct timespec *);
 static void	streamer_note_end_(struct imsg *);
 static void	streamer_await_answer_(struct imsg *);
-static int	streamer_end_(enum streamer_kind, FILE *);
+static int	streamer_end_(enum streamer_kind, const struct timespec *);
 static FILE *	streamer_request_(enum streamer_msg, uint32_t, const char *,
 		    size_t);
 
@@ -267,6 +281,19 @@ streamer_start_program_(struct imsgbuf *channel, enum streamer_kind kind,
 		child_send(channel, STREAMER_STARTED, 0, output, command, len);
 }
 
+/* The process that streams doesn't wait for its last decoder any more. */
+static void
+streamer_let_go_(void)
+{
+	if (0 == streamer_programs[STREAMER_CODEC])
+		return;
+	streamer_let_go = xreallocarray(streamer_let_go,
+	    streamer_num_let_go + 1, sizeof(*streamer_let_go));
+	streamer_let_go[streamer_num_let_go++] =
+	    streamer_programs[STREAMER_CODEC];
+	streamer_programs[STREAMER_CODEC] = 0;
+}
+
 static int
 streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 {
@@ -275,6 +302,8 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 	    STREAMER_QUERY;
 	char				*command = NULL;
 
+	if (STREAMER_CODEC == kind)
+		streamer_let_go_();
 	if (0 != streamer_programs[kind] ||
 	    0 > streamer_build_(msg, &command))
 		return (-1);
@@ -309,6 +338,7 @@ static void
 streamer_collect_(struct imsgbuf *channel)
 {
 	char	buf[64];
+	size_t	i = 0;
 	ssize_t n;
 	int	kind, status;
 
@@ -322,6 +352,14 @@ streamer_collect_(struct imsgbuf *channel)
 		streamer_programs[kind] = 0;
 		child_send(channel, STREAMER_ENDED, (uint32_t)kind, -1,
 		    &status, sizeof(status));
+	}
+	while (i < streamer_num_let_go) {
+		if (streamer_let_go[i] == waitpid(streamer_let_go[i], NULL,
+		    WNOHANG))
+			streamer_let_go[i] =
+			    streamer_let_go[--streamer_num_let_go];
+		else
+			i++;
 	}
 }
 
@@ -356,16 +394,43 @@ streamer_wait_(struct child *c)
 	return (ret);
 }
 
-/* Returns -1 if the worker has gone. */
+/* Returns 1 when there is something to read, or 0 some time after `start`. */
 static int
-streamer_next_(struct imsg *msg)
+streamer_wait_until_(const struct timespec *start)
+{
+	struct pollfd	fds;
+	struct timespec now;
+	long		left;
+	int		ret;
+
+	fds.fd = streamer_channel.fd;
+	fds.events = POLLIN;
+	do {
+		(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC, &now);
+		left = STREAMER_PATIENCE_MS -
+		    (long)(now.tv_sec - start->tv_sec) * 1000 -
+		    (now.tv_nsec - start->tv_nsec) / 1000000;
+		ret = streamer_libc.poll(&fds, 1, 0 < left ? (int)left : 0);
+	} while (0 > ret);
+
+	return (0 < ret);
+}
+
+/*
+ * Returns 1 with a message, or -1 if the worker has gone.  With a start time,
+ * returns 0 if no message comes in time.
+ */
+static int
+streamer_next_(struct imsg *msg, const struct timespec *start)
 {
 	while (1 != imsgbuf_get(&streamer_channel, msg)) {
+		if (NULL != start && !streamer_wait_until_(start))
+			return (0);
 		if (1 != imsgbuf_read(&streamer_channel))
 			return (-1);
 	}
 
-	return (0);
+	return (1);
 }
 
 static int
@@ -375,7 +440,7 @@ streamer_receive_(void)
 	int		ret;
 
 	do {
-		if (0 > streamer_next_(&msg))
+		if (0 > streamer_next_(&msg, NULL))
 			return (-1);
 		ret = cfg_msg_receive(&msg);
 		imsg_free(&msg);
@@ -391,11 +456,15 @@ streamer_give_up_(void)
 	exit(1);
 }
 
-static void
-streamer_await_(struct imsg *msg)
+static int
+streamer_await_(struct imsg *msg, const struct timespec *start)
 {
-	if (0 > streamer_next_(msg))
+	const int	ret = streamer_next_(msg, start);
+
+	if (0 > ret)
 		streamer_give_up_();
+
+	return (ret);
 }
 
 static void
@@ -413,10 +482,10 @@ streamer_note_end_(struct imsg *msg)
 static void
 streamer_await_answer_(struct imsg *msg)
 {
-	streamer_await_(msg);
+	(void)streamer_await_(msg, NULL);
 	while (STREAMER_ENDED == imsg_get_type(msg)) {
 		streamer_note_end_(msg);
-		streamer_await_(msg);
+		(void)streamer_await_(msg, NULL);
 	}
 }
 
@@ -451,25 +520,29 @@ streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
 			streamer_give_up_();
 		(void)fcntl(fileno(output), F_SETFD, FD_CLOEXEC);
 		streamer_running[kind] = 1;
+		if (STREAMER_CODEC == kind) {
+			xfree(streamer_codec);
+			streamer_codec = xstrdup(ibuf_data(&command));
+		}
 	}
 	imsg_free(&msg);
 
 	return (output);
 }
 
-/* Returns what wait(2) said to the worker. */
+/* Returns 1 when the program has ended, or 0 if it doesn't in time. */
 static int
-streamer_end_(enum streamer_kind kind, FILE *output)
+streamer_end_(enum streamer_kind kind, const struct timespec *start)
 {
 	struct imsg	msg;
 
-	(void)fclose(output);
 	while (streamer_running[kind]) {
-		streamer_await_(&msg);
+		if (0 == streamer_await_(&msg, start))
+			return (0);
 		streamer_note_end_(&msg);
 	}
 
-	return (streamer_status[kind]);
+	return (1);
 }
 
 static int
@@ -538,7 +611,13 @@ streamer_reencode(mdata_t md)
 void
 streamer_reencode_end(FILE *output)
 {
-	(void)streamer_end_(STREAMER_CODEC, output);
+	struct timespec start;
+
+	(void)fclose(output);
+	(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC, &start);
+	if (!streamer_end_(STREAMER_CODEC, &start))
+		log_warning("program still running after its track: %s",
+		    streamer_codec);
 }
 
 /* Which programs these are is up to the worker's configuration. */
@@ -561,8 +640,10 @@ streamer_playlist(const char *not_used)
 int
 streamer_query_end(FILE *output, const char *name)
 {
-	return (util_check_status(name, streamer_end_(STREAMER_QUERY,
-	    output)));
+	(void)fclose(output);
+	(void)streamer_end_(STREAMER_QUERY, NULL);
+
+	return (util_check_status(name, streamer_status[STREAMER_QUERY]));
 }
 
 int

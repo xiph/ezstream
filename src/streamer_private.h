@@ -17,6 +17,11 @@
 #ifndef EZ_STREAMER_PRIVATE_H
 #define EZ_STREAMER_PRIVATE_H
 
+#include <sys/types.h>
+
+#include <poll.h>
+#include <time.h>
+
 /* Far more than any command that a system runs. */
 #define STREAMER_MSG_MAX	(1024 * 1024)
 
@@ -29,5 +34,14 @@ enum streamer_msg {
 	STREAMER_STARTED,
 	STREAMER_ENDED
 };
+
+struct streamer_libc {
+	int	(*clock_gettime)(clockid_t, struct timespec *);
+	int	(*poll)(struct pollfd *, nfds_t, int);
+};
+
+#ifdef EZ_TEST_HOOKS
+extern struct streamer_libc	streamer_libc;
+#endif
 
 #endif /* EZ_STREAMER_PRIVATE_H */

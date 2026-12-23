@@ -945,6 +945,28 @@ scenarios:
         run: {args: "-q"}
         expect: {notes: "standard error is ezstream's, too"}
 
+  - id: old-programs
+    title: ezstream waits up to 2 s for the programs of the last track
+    refs: ["multi-output story 4"]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders><encoder><name>E</name><format>Ogg</format><program>cat</program></encoder></encoders>
+    files:
+      list.m3u: "{media:tone60.ogg}\n{media:tone60.ogg}\n"
+      dec.sh: |
+        #!/bin/sh
+        while :; do cat "$1" 2>/dev/null || sleep 0.1; done
+    run: {signals: "USR1 once the first track plays; TERM once the second does"}
+    expect:
+      exit: 0
+      log_count: {"program still running after its track: .*/dec.sh ": 1}
+      processes_left: none
+      notes: "the second track starts about 2 s after the skip"
+
   - id: signals-to-every-process
     title: A signal to every ezstream process counts once
     refs: ["multi-output story 3, R6.3"]

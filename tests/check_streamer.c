@@ -48,6 +48,10 @@
 #define NOISE		BUILDDIR "/check_streamer-noise"
 #define METADATA	BUILDDIR "/check_streamer-meta.sh"
 #define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
+#define PIDS		BUILDDIR "/check_streamer-pids"
+#define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
+#define LET_GO		"stream: 4: program still running after its track:" \
+			    " cat '" TRACK "' | " LINGERS "\n"
 #define RUNNING 	"stream: 6: running command: cat '" TRACK "' | "
 #define INVALID 	"worker: 3: stream process sent an invalid message\n"
 
@@ -66,6 +70,13 @@ static int	query_(FILE *, const char *);
 static int	queries_(void);
 static int	queries_meanwhile_(void);
 static void	wait_for_message_(void);
+static int	clock_fake_(clockid_t, struct timespec *);
+static int	poll_fake_(struct pollfd *, nfds_t, int);
+static int	poll_nothing_(struct pollfd *, nfds_t, int);
+static pid_t	lingering_(int);
+static void	end_lingering_(int);
+static int	let_go_(void);
+static int	patience_(void);
 static void	request_(const char *);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
@@ -87,6 +98,8 @@ static char		**worker_args;
 static int		control[2];
 static struct process_libc	saved_process;
 static int		num_forks;
+static int		num_clocks;
+static char		timeouts[64];
 
 static void
 report_log_(int priority, const char *fmt, va_list ap)
@@ -253,6 +266,114 @@ queries_meanwhile_(void)
 	return (0);
 }
 
+/* 0, 0, 1.5 and 2.5 seconds after the start. */
+static int
+clock_fake_(clockid_t id, struct timespec *now)
+{
+	static const long	ms[] = { 0, 0, 1500, 2500 };
+
+	if (CLOCK_MONOTONIC != id)
+		return (-1);
+	now->tv_sec = 100 + ms[num_clocks] / 1000;
+	now->tv_nsec = ms[num_clocks++] % 1000 * 1000000L;
+
+	return (0);
+}
+
+static int
+poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	const size_t	len = strlen(timeouts);
+
+	(void)snprintf(&timeouts[len], sizeof(timeouts) - len, " %d", timeout);
+	if (PROCESS_PARENT_CHANNEL != fds->fd || POLLIN != fds->events ||
+	    1 != num || 0 == timeout)
+		return (0);
+	errno = EINTR;
+
+	return (-1);
+}
+
+static int
+poll_nothing_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	(void)fds;
+	(void)num;
+	(void)timeout;
+
+	return (0);
+}
+
+/* The process ID of a program that LINGERS, counted from 0. */
+static pid_t
+lingering_(int number)
+{
+	FILE	*file;
+	long	 pid;
+	int	 i;
+
+	for (;;) {
+		pid = 0;
+		file = fopen(PIDS, "r");
+		for (i = 0; NULL != file && i <= number; i++) {
+			if (1 != fscanf(file, "%ld\n", &pid))
+				pid = 0;
+		}
+		if (NULL != file)
+			(void)fclose(file);
+		if (0 < pid)
+			return ((pid_t)pid);
+	}
+}
+
+/* Returns once the worker has collected it. */
+static void
+end_lingering_(int number)
+{
+	const pid_t	pid = lingering_(number);
+
+	(void)kill(pid, SIGKILL);
+	while (0 == kill(pid, 0))
+		;
+}
+
+/* The first three don't end in time, and later not in order. */
+static int
+let_go_(void)
+{
+	mdata_t 	 md = metadata_(TRACK, 0);
+	FILE		*output;
+
+	streamer_libc.poll = poll_nothing_;
+	(void)track_(TRACK, 0);
+	(void)track_(TRACK, 0);
+	(void)track_(TRACK, 0);
+	output = streamer_reencode(md);
+	mdata_destroy(&md);
+	if (NULL == output)
+		return (7);
+	end_lingering_(1);
+	end_lingering_(2);
+	end_lingering_(0);
+	streamer_libc.poll = poll;
+	(void)kill(lingering_(3), SIGKILL);
+	streamer_reencode_end(output);
+
+	return (0);
+}
+
+static int
+patience_(void)
+{
+	streamer_libc.clock_gettime = clock_fake_;
+	streamer_libc.poll = poll_fake_;
+	(void)track_(TRACK, 0);
+	log_error("timeouts%s", timeouts);
+	end_lingering_(0);
+
+	return (0);
+}
+
 /* What a process that streams should never ask for. */
 static void
 request_(const char *what)
@@ -325,6 +446,10 @@ stand_in_(int argc, char *argv[])
 		return (-1 == track_(TRACK, STREAMER_MSG_MAX) &&
 		    0 == track_(TRACK, STREAMER_MSG_MAX - strlen(TRACK) - 5) ?
 		    0 : 1);
+	if (0 == strcmp(what, "let go"))
+		return (let_go_());
+	if (0 == strcmp(what, "patience"))
+		return (patience_());
 	if (0 == strcmp(what, "query"))
 		return (query_(streamer_metadata("", MDATA_ARTIST), "a"));
 	if (0 == strcmp(what, "queries"))
@@ -392,7 +517,7 @@ run_(const char *what)
 static void
 expect_logged_(const char *expected)
 {
-	char	 text[1024];
+	char	 text[4096];
 	size_t	 len = 0;
 	FILE	*file = fopen(LOG, "r");
 
@@ -643,6 +768,32 @@ START_TEST(test_streamer_sleeps)
 }
 END_TEST
 
+START_TEST(test_streamer_reencode_let_go)
+{
+	configure_(LINGERS);
+	(void)unlink(PIDS);
+	expect_end_("let go", 0,
+	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    " running\n"
+	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    " running\n"
+	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    " running\n"
+	    RUNNING LINGERS "\n");
+}
+END_TEST
+
+START_TEST(test_streamer_reencode_patience)
+{
+	configure_(LINGERS);
+	(void)unlink(PIDS);
+	expect_end_("patience", 0,
+	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    " running\n"
+	    "stream: 3: timeouts 2000 500 0\n");
+}
+END_TEST
+
 /* Programs end when nobody reads their output any more, as after a skip. */
 START_TEST(test_streamer_reencode_skipped)
 {
@@ -732,6 +883,9 @@ START_TEST(test_streamer_queries)
 	    "stream: 3: c: exited with error code 3\nstream: 3: text, -1\n"
 	    "stream: 3: d: exited with error code 3\nstream: 3: text, -1\n"
 	    "stream: 3: e: exited with error code 3\nstream: 3: text, -1\n");
+
+	configure_queries_("echo text; cat /dev/zero 2>/dev/null; exit 0");
+	expect_end_("query", 0, "stream: 3: text, 0\n");
 }
 END_TEST
 
@@ -863,30 +1017,24 @@ END_TEST
 /* Control ends a program that is still running then. */
 START_TEST(test_streamer_requests_too_soon)
 {
-	int	i, status;
+	int	status;
 	pid_t	pid;
 
 	configure_queries_("sleep 60");
-	ck_assert_int_eq(cfg_encoder_set_program(cfg_encoder_list_find(
-	    cfg_get_encoders(), "E"), cfg_get_encoders(), "sleep 60", NULL),
-	    0);
-	for (i = 0; i < 2; i++) {
-		(void)unlink(LOG);
-		(void)fflush(NULL);
-		pid = fork();
-		ck_assert_int_ge(pid, 0);
-		if (0 == pid) {
-			(void)setpgid(0, 0);
-			(void)setenv(ROLE_ENV, 0 == i ? "request twice" :
-			    "request metadata twice", 1);
-			_exit(streamer_run(self));
-		}
-		ck_assert_int_eq(waitpid(pid, &status, 0), pid);
-		ck_assert_int_eq(kill(-pid, SIGKILL), 0);
-		ck_assert(WIFEXITED(status));
-		ck_assert_int_eq(WEXITSTATUS(status), 1);
-		expect_logged_(INVALID);
+	(void)unlink(LOG);
+	(void)fflush(NULL);
+	pid = fork();
+	ck_assert_int_ge(pid, 0);
+	if (0 == pid) {
+		(void)setpgid(0, 0);
+		(void)setenv(ROLE_ENV, "request metadata twice", 1);
+		_exit(streamer_run(self));
 	}
+	ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+	ck_assert_int_eq(kill(-pid, SIGKILL), 0);
+	ck_assert(WIFEXITED(status));
+	ck_assert_int_eq(WEXITSTATUS(status), 1);
+	expect_logged_(INVALID);
 }
 END_TEST
 
@@ -974,6 +1122,8 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_invalid);
 	tcase_add_test(tc_streamer, test_streamer_reencode);
 	tcase_add_test(tc_streamer, test_streamer_sleeps);
+	tcase_add_test(tc_streamer, test_streamer_reencode_let_go);
+	tcase_add_test(tc_streamer, test_streamer_reencode_patience);
 	tcase_add_test(tc_streamer, test_streamer_reencode_skipped);
 	tcase_add_test(tc_streamer, test_streamer_reencode_refused);
 	tcase_add_test(tc_streamer, test_streamer_reencode_fails);
@@ -1040,6 +1190,7 @@ teardown_checked(void)
 	(void)unlink(NOISE);
 	(void)unlink(METADATA);
 	(void)unlink(PLAYLIST);
+	(void)unlink(PIDS);
 	worker_argv_destroy(worker_args);
 	(void)close(control[0]);
 	(void)close(control[1]);
