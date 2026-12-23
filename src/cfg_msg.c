@@ -192,6 +192,11 @@ cfg_msg_begin_(uint32_t type)
 		cfg_msg_in.fields = &cfg_metadata_fields;
 		return (0);
 	}
+	if (CFG_MSG_PROGRAM == type) {
+		cfg_msg_in.block = cfg_program_settings();
+		cfg_msg_in.fields = &cfg_program_fields;
+		return (0);
+	}
 	if (NULL == name)
 		return (-1);
 
@@ -291,6 +296,14 @@ cfg_msg_compose(struct imsgbuf *buf)
 	cfg_msg_send_(buf, CFG_MSG_METADATA, 0, NULL, 0);
 	cfg_msg_send_fields_(buf, cfg_metadata(), &cfg_metadata_fields);
 	cfg_msg_send_(buf, CFG_MSG_DONE, 0, NULL, 0);
+}
+
+void
+cfg_msg_compose_program(struct imsgbuf *buf)
+{
+	cfg_msg_send_(buf, CFG_MSG_PROGRAM, 0, NULL, 0);
+	cfg_msg_send_fields_(buf, cfg_program_settings(),
+	    &cfg_program_fields);
 }
 
 int

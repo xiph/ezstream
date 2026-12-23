@@ -83,6 +83,33 @@ START_TEST(test_cfg_msg_nothing_set)
 }
 END_TEST
 
+START_TEST(test_cfg_msg_program)
+{
+	struct imsg	msg;
+
+	ck_assert_int_eq(cfg_set_program_quiet_stderr(1, NULL), 0);
+	ck_assert_int_eq(cfg_set_program_rtstatus_output(1, NULL), 0);
+	ck_assert_int_eq(cfg_set_program_verbosity(3, NULL), 0);
+	cfg_msg_compose_program(&from);
+	ck_assert_int_eq(imsgbuf_flush(&from), 0);
+	ck_assert_int_eq(cfg_set_program_quiet_stderr(0, NULL), 0);
+	ck_assert_int_eq(cfg_set_program_rtstatus_output(0, NULL), 0);
+	ck_assert_int_eq(cfg_set_program_verbosity(0, NULL), 0);
+
+	ck_assert_int_eq(shutdown(from.fd, SHUT_WR), 0);
+	while (1 == imsgbuf_read(&to)) {
+		while (1 == imsgbuf_get(&to, &msg)) {
+			ck_assert_int_eq(cfg_msg_receive(&msg), 0);
+			imsg_free(&msg);
+		}
+	}
+	ck_assert_int_eq(cfg_get_program_quiet_stderr(), 1);
+	ck_assert_int_eq(cfg_get_program_rtstatus_output(), 1);
+	ck_assert_uint_eq(cfg_get_program_verbosity(), 3);
+	(void)cfg_set_program_verbosity(0, NULL);
+}
+END_TEST
+
 START_TEST(test_cfg_msg_unset_values)
 {
 	cfg_server_t	s;
@@ -279,6 +306,7 @@ cfg_msg_suite(void)
 	tc_msg = tcase_create("Messages");
 	tcase_add_checked_fixture(tc_msg, setup_checked, teardown_checked);
 	tcase_add_test(tc_msg, test_cfg_msg_nothing_set);
+	tcase_add_test(tc_msg, test_cfg_msg_program);
 	tcase_add_test(tc_msg, test_cfg_msg_unset_values);
 	tcase_add_test(tc_msg, test_cfg_msg_long_values);
 	tcase_add_test(tc_msg, test_cfg_msg_invalid);

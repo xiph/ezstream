@@ -20,6 +20,7 @@ TESTS		 = \
 	check_process \
 	check_reencode \
 	check_stream \
+	check_streamer \
 	check_track \
 	check_util \
 	check_worker \
@@ -115,6 +116,11 @@ check_stream_SOURCES = check_stream.c hooks.c hooks.h
 check_stream_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_stream_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_stream_LDADD = $(check_stream_DEPENDENCIES) @CHECK_LIBS@
+
+check_streamer_SOURCES = check_streamer.c hooks.c hooks.h
+check_streamer_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_streamer_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_streamer_LDADD = $(check_streamer_DEPENDENCIES) @CHECK_LIBS@
 
 check_track_SOURCES = check_track.c hooks.c hooks.h
 check_track_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS

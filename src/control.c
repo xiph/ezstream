@@ -227,7 +227,7 @@ control_pass_on_(int fd, int sig)
 {
 	if (0 > worker_send_signal(fd, sig) && EAGAIN == errno) {
 		control_before_log_();
-		log_warning("signal %d lost: the worker process does not respond",
+		log_warning("signal %d lost: the stream process does not respond",
 		    sig);
 		control_after_log_();
 	}
@@ -270,7 +270,7 @@ control_worker_ended_(int *status)
 		return (1);
 	}
 	control_before_log_();
-	log_warning("worker process %ld stopped by signal %d; nothing is streamed until it continues",
+	log_warning("worker process %ld stopped by signal %d; HUP, USR1 and USR2 wait until it continues",
 	    (long)control_worker, WSTOPSIG(now));
 	control_after_log_();
 

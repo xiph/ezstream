@@ -30,6 +30,7 @@ noinst_HEADERS	 = \
 	reencode.h \
 	stream.h \
 	stream_private.h \
+	streamer.h \
 	track.h \
 	util.h \
 	util_private.h \
@@ -67,6 +68,7 @@ libezstream_la_SOURCES = \
 	process.c \
 	reencode.c \
 	stream.c \
+	streamer.c \
 	track.c \
 	worker.c
 libezstream_la_DEPENDENCIES = \

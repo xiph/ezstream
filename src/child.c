@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <imsg.h>
 #include <signal.h>
 #include <stdio.h>
@@ -138,6 +139,7 @@ child_init(char *argv[], struct imsgbuf *channel)
 		    PACKAGE_VERSION, argv[2]);
 		return (-1);
 	}
+	(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, FD_CLOEXEC);
 	child_open_(channel, PROCESS_PARENT_CHANNEL);
 
 	return (0);

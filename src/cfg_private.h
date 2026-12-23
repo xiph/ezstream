@@ -80,11 +80,14 @@ extern const struct cfg_fields	cfg_decoder_fields;
 extern const struct cfg_fields	cfg_encoder_fields;
 extern const struct cfg_fields	cfg_intake_fields;
 extern const struct cfg_fields	cfg_metadata_fields;
+extern const struct cfg_fields	cfg_program_fields;
 extern const struct cfg_fields	cfg_server_fields;
 extern const struct cfg_fields	cfg_stream_fields;
 
 struct metadata *
 	cfg_metadata(void);
+struct cfg_program *
+	cfg_program_settings(void);
 
 #define SET_STRLCPY(t, s, e)	do {		\
 	if (!(s) || !(s)[0]) {			\

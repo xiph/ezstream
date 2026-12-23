@@ -24,5 +24,7 @@ int	worker_init(int *, char **[], const char **, int *);
 int	worker_pipe(int [2]);
 int	worker_send_signal(int, int);
 int	worker_next_signal(void);
+int	worker_signals_fd(void);
+int	worker_take_signals(const char *);
 
 #endif /* EZ_WORKER_H */

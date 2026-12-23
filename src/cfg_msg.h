@@ -21,6 +21,7 @@ struct imsg;
 struct imsgbuf;
 
 void	cfg_msg_compose(struct imsgbuf *);
+void	cfg_msg_compose_program(struct imsgbuf *);
 int	cfg_msg_receive(struct imsg *);
 
 #endif /* EZ_CFG_MSG_H */

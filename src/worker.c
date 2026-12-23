@@ -154,6 +154,22 @@ worker_send_signal(int fd, int sig)
 }
 
 int
+worker_signals_fd(void)
+{
+	return (worker_signals);
+}
+
+int
+worker_take_signals(const char *str)
+{
+	if (0 > worker_str2fd_(str, &worker_signals))
+		return (-1);
+	(void)fcntl(worker_signals, F_SETFD, FD_CLOEXEC);
+
+	return (0);
+}
+
+int
 worker_next_signal(void)
 {
 	unsigned char	c;

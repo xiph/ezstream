@@ -81,6 +81,38 @@ START_TEST(test_worker_argv)
 }
 END_TEST
 
+START_TEST(test_worker_signals_for_a_child)
+{
+	char	*argv[2], **created, **args, number[16];
+	int	 signals[2], argc = 6, cfg_fd, other;
+
+	argv[0] = name;
+	argv[1] = NULL;
+	ck_assert_int_eq(worker_pipe(signals), 0);
+	created = args = worker_argv_create(argv, "/path/ezstream", signals[0],
+	    signals[0]);
+	ck_assert_int_eq(worker_init(&argc, &args, &path, &cfg_fd), 1);
+	ck_assert_int_eq(worker_signals_fd(), signals[0]);
+
+	other = dup(signals[0]);
+	ck_assert_int_ge(other, 0);
+	(void)snprintf(number, sizeof(number), "%d", other);
+	ck_assert_int_eq(worker_take_signals(number), 0);
+	ck_assert_int_eq(worker_signals_fd(), other);
+	ck_assert_int_eq(fcntl(other, F_GETFD), FD_CLOEXEC);
+	ck_assert_int_eq(close(signals[0]), 0);
+	ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR2), 0);
+	ck_assert_int_eq(worker_next_signal(), SIGUSR2);
+	ck_assert_int_eq(close(other), 0);
+
+	ck_assert_int_eq(worker_take_signals(number), -1);
+	ck_assert_int_eq(worker_take_signals("x"), -1);
+
+	worker_argv_destroy(created);
+	ck_assert_int_eq(close(signals[1]), 0);
+}
+END_TEST
+
 START_TEST(test_worker_not_requested)
 {
 	char	 worker[] = "-W", version[] = PACKAGE_VERSION, fd[] = "0";
@@ -197,6 +229,7 @@ worker_suite(void)
 	tc_worker = tcase_create("Worker");
 	tcase_add_checked_fixture(tc_worker, setup_checked, teardown_checked);
 	tcase_add_test(tc_worker, test_worker_argv);
+	tcase_add_test(tc_worker, test_worker_signals_for_a_child);
 	tcase_add_test(tc_worker, test_worker_not_requested);
 	tcase_add_test(tc_worker, test_worker_refused);
 	tcase_add_test(tc_worker, test_worker_send_signal_full);

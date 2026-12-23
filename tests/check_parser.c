@@ -341,7 +341,9 @@ START_TEST(test_parser_settings)
 	char		*config;
 	cfg_server_t	 server;
 
+	ck_assert_int_eq(cfg_set_program_verbosity(2, NULL), 0);
 	expect_("", SERVER, 0, "");
+	ck_assert_uint_eq(cfg_get_program_verbosity(), 2);
 	ck_assert_uint_eq(cfg_server_list_nentries(cfg_get_servers()), 1);
 	server = cfg_server_list_find(cfg_get_servers(), CFG_DEFAULT);
 	ck_assert_ptr_ne(server, NULL);

@@ -109,8 +109,9 @@ stand_in_(int argc, char *argv[])
 
 	n = read(STDIN_FILENO, input, sizeof(input) - 1);
 	input[0 < n ? n : 0] = '\0';
-	(void)snprintf(text, sizeof(text), "%d, %s, %s, %s, %s, %s", argc,
-	    argv[0], argv[1], argv[2], 3 < argc ? argv[3] : "", input);
+	(void)snprintf(text, sizeof(text), "%d, %s, %s, %s, %s, %s, %d", argc,
+	    argv[0], argv[1], argv[2], 3 < argc ? argv[3] : "", input,
+	    FD_CLOEXEC == fcntl(channel.fd, F_GETFD));
 	(void)imsg_compose(&channel, 1, 0, 0, -1, text, strlen(text) + 1);
 	(void)imsgbuf_flush(&channel);
 	(void)signal(SIGTERM, SIG_IGN);
@@ -200,13 +201,13 @@ START_TEST(test_child_start)
 
 	start_(&c, "", "argument");
 	expect_message_(&c, "4, ezstream: test, -t, " PACKAGE_VERSION
-	    ", argument, input");
+	    ", argument, input, 1");
 	child_kill(&c);
 	expect_nothing_left_();
 
 	start_(&c, "", NULL);
 	expect_message_(&c, "3, ezstream: test, -t, " PACKAGE_VERSION
-	    ", , input");
+	    ", , input, 1");
 	child_kill(&c);
 	expect_nothing_left_();
 	expect_logged_("");

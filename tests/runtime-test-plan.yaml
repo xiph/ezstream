@@ -562,7 +562,11 @@ scenarios:
       - id: worker-only
         config: "as programs-running"
         files: "as programs-running"
-        run: {signals: "only to the process that streams"}
+        run: {signals: "only to 'ezstream: worker'"}
+      - id: stream-only
+        config: "as programs-running"
+        files: "as programs-running"
+        run: {signals: "only to 'ezstream: stream'"}
       - id: program-cleans-up
         config: "as programs-running"
         files:
@@ -722,6 +726,10 @@ scenarios:
       - id: decoder-stalls
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
+      - id: watcher-too
+        run: {signals: "STOP to the pidfile's process, KILL to 'ezstream:
+          watcher', then KILL to the pidfile's process"}
+        expect: {notes: "the worker ends everything"}
       - id: restart-at-once
         run: {signals: "KILL; then start ezstream again at once, with the same
           pidfile"}
@@ -729,12 +737,11 @@ scenarios:
           pidfile"}
 
   - id: worker-dies
-    title: ezstream ends with an error when the process that streams dies
+    title: ezstream ends with an error when its worker dies
     refs: ["multi-output story 3"]
     status: expected
     config: {intake: "<filename>{media:tone60.ogg}</filename>"}
-    run: {signals: "KILL to the ezstream process that isn't in the pidfile and
-      has \"-W\" in its arguments, once data flows"}
+    run: {signals: "KILL to 'ezstream: worker' once data flows"}
     expect:
       exit: 1
       log_contains: ["worker process ended by signal 9"]
@@ -745,8 +752,25 @@ scenarios:
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
 
+  - id: stream-dies
+    title: ezstream ends with an error when the process that streams dies
+    refs: ["multi-output story 4"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run: {signals: "KILL to 'ezstream: stream' once data flows"}
+    expect:
+      exit: 1
+      log_contains: ["stream process ended by signal 9"]
+      log_absent: ["worker process"]
+      processes_left: none
+      notes: "the pidfile is gone"
+    variants:
+      - id: decoder-stalls
+        config: "as shutdown/programs-running"
+        files: {dec.sh: "sleeps 30 s, then prints the file"}
+
   - id: worker-stopped
-    title: ezstream warns when the process that streams is stopped
+    title: ezstream warns when its worker is stopped
     refs: ["multi-output story 3"]
     status: expected
     config: {intake: "<filename>{media:tone60.ogg}</filename>"}
@@ -762,11 +786,13 @@ scenarios:
       processes_left: none
     variants:
       - id: continued
-        run: {signals: "STOP; CONT after the warning; TERM once data flows
-          again"}
+        run: {signals: "STOP; USR1 after the warning; CONT once more data has
+          arrived; TERM after the message about USR1"}
         expect:
           exit_after_s: "well under 1"
+          log_contains: ["USR1 signal received: skipping current track"]
           log_absent: ["were killed"]
+          notes: "data flows meanwhile; USR1 waits for CONT"
       - id: log-blocked
         run: {stderr: "a pipe that is full and never read", signals: "STOP;
           TERM 0.3 s later"}
@@ -838,9 +864,10 @@ scenarios:
     run: {signals: "TERM 1 s after the track starts"}
     expect:
       exit: 0
-      processes: "while streaming, three run the program file ezstream, which
+      processes: "while streaming, four run the program file ezstream, which
         killall and pkill go by; their arguments start with the full path
-        ezstream was started with, 'ezstream: worker' and 'ezstream: watcher'"
+        ezstream was started with, 'ezstream: worker', 'ezstream: stream' and
+        'ezstream: watcher'"
 
   - id: parser-process
     title: The process that reads the configuration gets into trouble

@@ -33,6 +33,7 @@
 #include "process.h"
 #include "reencode.h"
 #include "stream.h"
+#include "streamer.h"
 #include "track.h"
 #include "util.h"
 #include "worker.h"
@@ -71,6 +72,7 @@ int		streamPlaylist(stream_t);
 int		ez_shutdown(int);
 static int	run_control(char *[]);
 static int	run_worker(const char *, int);
+static int	run_stream(char *[]);
 
 void
 sig_handler(int sig)
@@ -603,17 +605,9 @@ run_control(char *argv[])
 static int
 run_worker(const char *path, int cfg_fd)
 {
-	int		 cont, stdinMode;
 	const char	*errstr;
-	struct sigaction act;
-	unsigned int	 i;
-	cfg_server_t	 cfg_server;
-	cfg_stream_t	 cfg_stream;
-	cfg_intake_t	 cfg_intake;
 
-	if (0 > playlist_init() ||
-	    0 > parser_load(path, cfg_fd) ||
-	    0 > stream_init())
+	if (0 > parser_load(path, cfg_fd))
 		return (ez_shutdown(1));
 
 	log_set_verbosity(cfg_get_program_verbosity());
@@ -622,6 +616,26 @@ run_worker(const char *path, int cfg_fd)
 		log_error("%s: %s", cfg_get_program_config_file(), errstr);
 		return (ez_shutdown(2));
 	}
+
+	return (ez_shutdown(streamer_run(path)));
+}
+
+static int
+run_stream(char *argv[])
+{
+	int		 cont, stdinMode;
+	struct sigaction act;
+	unsigned int	 i;
+	cfg_server_t	 cfg_server;
+	cfg_stream_t	 cfg_stream;
+	cfg_intake_t	 cfg_intake;
+
+	if (0 > playlist_init() ||
+	    0 > streamer_init(argv) ||
+	    0 > stream_init())
+		return (ez_shutdown(1));
+
+	log_set_verbosity(cfg_get_program_verbosity());
 
 	main_stream = stream_create(CFG_DEFAULT);
 	if (0 > stream_configure(main_stream)) {
@@ -712,6 +726,8 @@ main(int argc, char *argv[])
 		return (ez_shutdown(process_watch()));
 	if (parser_is_requested(argc, argv))
 		return (ez_shutdown(parser_run(argv)));
+	if (streamer_is_requested(argc, argv))
+		return (run_stream(argv));
 
 	if (0 > (is_worker = worker_init(&argc, &argv, &path, &cfg_fd)) ||
 	    0 > cmdline_parse(argc, argv, &ret))
