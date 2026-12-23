@@ -33,6 +33,15 @@
 #include "util.h"
 #include "xalloc.h"
 
+static const struct cfg_field	 cfg_metadata_field[] = {
+	CFG_FIELD(CFG_FIELD_ARRAY, metadata, program),
+	CFG_FIELD(CFG_FIELD_STRING, metadata, format_str),
+	CFG_FIELD(CFG_FIELD_NUMBER, metadata, refresh_interval),
+	CFG_FIELD(CFG_FIELD_NUMBER, metadata, normalize_strings),
+	CFG_FIELD(CFG_FIELD_NUMBER, metadata, no_updates)
+};
+const struct cfg_fields	 cfg_metadata_fields = CFG_FIELDS(cfg_metadata_field);
+
 static struct cfg_program	cfg_program;
 static struct cfg		cfg;
 
@@ -145,6 +154,12 @@ cfg_placeholders_overlap(const char *str)
 	}
 
 	return (0);
+}
+
+struct metadata *
+cfg_metadata(void)
+{
+	return (&cfg.metadata);
 }
 
 cfg_decoder_list_t

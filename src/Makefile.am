@@ -7,6 +7,8 @@ noinst_HEADERS	 = \
 	cfg_decoder.h \
 	cfg_encoder.h \
 	cfg_intake.h \
+	cfg_msg.h \
+	cfg_msg_private.h \
 	cfg_private.h \
 	cfg_server.h \
 	cfg_stream.h \
@@ -36,6 +38,7 @@ libcommon_la_SOURCES = \
 	cfg_decoder.c \
 	cfg_encoder.c \
 	cfg_intake.c \
+	cfg_msg.c \
 	cfg_server.c \
 	cfg_stream.c \
 	cfgfile_xml.c \
@@ -88,7 +91,10 @@ ezstream_cfgmigrate_DEPENDENCIES = \
 ezstream_cfgmigrate_LDADD = @EZ_LIBS@ \
 	$(ezstream_cfgmigrate_DEPENDENCIES)
 
-AM_CPPFLAGS	 = @EZ_CPPFLAGS@ -I$(top_srcdir)/compat
+if BUNDLED_IMSG
+IMSG_CPPFLAGS	 = -I$(top_srcdir)/compat/imsg
+endif
+AM_CPPFLAGS	 = @EZ_CPPFLAGS@ $(IMSG_CPPFLAGS) -I$(top_srcdir)/compat
 AM_CFLAGS	 = @EZ_CFLAGS@
 AM_LDFLAGS	 = @EZ_LDFLAGS@ -avoid-version
 

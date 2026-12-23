@@ -439,6 +439,14 @@ START_TEST(test_full)
 }
 END_TEST
 
+START_TEST(test_full_as_messages)
+{
+	ck_assert_int_eq(reload_text_(full_xml), 0);
+	ck_assert_int_eq(hooks_exchange_settings(), 1);
+	expect_printed_(full_xml);
+}
+END_TEST
+
 START_TEST(test_defaults)
 {
 	char	text[BUFSIZ];
@@ -986,6 +994,7 @@ cfgfile_xml_suite(void)
 	tcase_add_test(tc_xmlcfg, test_reload);
 	tcase_add_test(tc_xmlcfg, test_unknown_elements);
 	tcase_add_test(tc_xmlcfg, test_full);
+	tcase_add_test(tc_xmlcfg, test_full_as_messages);
 	tcase_add_test(tc_xmlcfg, test_defaults);
 	tcase_add_test(tc_xmlcfg, test_default_first);
 	tcase_add_test(tc_xmlcfg, test_sole_unnamed);

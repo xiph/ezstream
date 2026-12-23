@@ -43,6 +43,12 @@ struct cfg_encoder {
 
 TAILQ_HEAD(cfg_encoder_list, cfg_encoder);
 
+static const struct cfg_field	 cfg_encoder_field[] = {
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_encoder, format),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_encoder, program)
+};
+const struct cfg_fields	 cfg_encoder_fields = CFG_FIELDS(cfg_encoder_field);
+
 struct cfg_encoder_list *
 cfg_encoder_list_create(void)
 {

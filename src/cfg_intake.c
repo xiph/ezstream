@@ -41,6 +41,15 @@ struct cfg_intake {
 
 TAILQ_HEAD(cfg_intake_list, cfg_intake);
 
+static const struct cfg_field	 cfg_intake_field[] = {
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_intake, type),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_intake, filename),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_intake, shuffle),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_intake, stream_once),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_intake, rel_to_list)
+};
+const struct cfg_fields	 cfg_intake_fields = CFG_FIELDS(cfg_intake_field);
+
 struct cfg_intake_list *
 cfg_intake_list_create(void)
 {

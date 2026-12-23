@@ -42,6 +42,11 @@ struct cfg_decoder {
 
 TAILQ_HEAD(cfg_decoder_list, cfg_decoder);
 
+static const struct cfg_field	 cfg_decoder_field[] = {
+	CFG_FIELD(CFG_FIELD_STRING, cfg_decoder, program)
+};
+const struct cfg_fields	 cfg_decoder_fields = CFG_FIELDS(cfg_decoder_field);
+
 struct cfg_decoder_list *
 cfg_decoder_list_create(void)
 {

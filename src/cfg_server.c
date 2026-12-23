@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 - 2020 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2017 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -46,6 +46,21 @@ struct cfg_server {
 };
 
 TAILQ_HEAD(cfg_server_list, cfg_server);
+
+static const struct cfg_field	 cfg_server_field[] = {
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_server, protocol),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, hostname),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_server, port),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, user),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, password),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_server, tls),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, tls_cipher_suite),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, ca_dir),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, ca_file),
+	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, client_cert),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_server, reconnect_attempts)
+};
+const struct cfg_fields	 cfg_server_fields = CFG_FIELDS(cfg_server_field);
 
 struct cfg_server_list *
 cfg_server_list_create(void)

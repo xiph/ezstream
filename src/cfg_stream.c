@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 - 2020 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2017 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -46,6 +46,24 @@ struct cfg_stream {
 };
 
 TAILQ_HEAD(cfg_stream_list, cfg_stream);
+
+static const struct cfg_field	 cfg_stream_field[] = {
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, mountpoint),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, intake),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, server),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_stream, public),
+	CFG_FIELD(CFG_FIELD_NUMBER, cfg_stream, format),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, encoder),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_name),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_url),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_genre),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_description),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_quality),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_bitrate),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_samplerate),
+	CFG_FIELD(CFG_FIELD_STRING, cfg_stream, stream_channels)
+};
+const struct cfg_fields	 cfg_stream_fields = CFG_FIELDS(cfg_stream_field);
 
 struct cfg_stream_list *
 cfg_stream_list_create(void)

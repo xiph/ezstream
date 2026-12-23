@@ -1,7 +1,15 @@
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif /* HAVE_CONFIG_H */
+
+#include "compat.h"
+
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #include <check.h>
 #include <fcntl.h>
+#include <imsg.h>
 #include <langinfo.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -10,6 +18,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "cfg.h"
+#include "cfg_msg.h"
 #include "log_private.h"
 #include "util_private.h"
 
@@ -191,4 +201,38 @@ int
 hooks_pclose_fclose(FILE *fp)
 {
 	return (fclose(fp));
+}
+
+int
+hooks_exchange_settings(void)
+{
+	struct imsgbuf	from, to;
+	struct imsg	msg;
+	int		fds[2], ret = 0, more;
+
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+	ck_assert_int_eq(fcntl(fds[0], F_SETFL, O_NONBLOCK), 0);
+	ck_assert_int_eq(fcntl(fds[1], F_SETFL, O_NONBLOCK), 0);
+	ck_assert_int_eq(imsgbuf_init(&from, fds[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(&to, fds[1]), 0);
+
+	cfg_msg_compose(&from);
+	ck_assert_int_eq(cfg_init(), 0);
+	do {
+		ck_assert_int_eq(imsgbuf_write(&from), 0);
+		if (0 == imsgbuf_queuelen(&from))
+			(void)shutdown(from.fd, SHUT_WR);
+		more = imsgbuf_read(&to);
+		while (0 == ret && 1 == imsgbuf_get(&to, &msg)) {
+			ret = cfg_msg_receive(&msg);
+			imsg_free(&msg);
+		}
+	} while (0 == ret && 1 == more);
+
+	imsgbuf_clear(&from);
+	imsgbuf_clear(&to);
+	ck_assert_int_eq(close(fds[0]), 0);
+	ck_assert_int_eq(close(fds[1]), 0);
+
+	return (ret);
 }

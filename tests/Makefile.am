@@ -5,6 +5,7 @@ TESTS		 = \
 	check_cfg_decoder \
 	check_cfg_encoder \
 	check_cfg_intake \
+	check_cfg_msg \
 	check_cfg_server \
 	check_cfg_stream \
 	check_cfgfile_xml \
@@ -41,6 +42,11 @@ check_cfg_encoder_LDADD = $(check_cfg_encoder_DEPENDENCIES) @CHECK_LIBS@
 check_cfg_intake_SOURCES = check_cfg_intake.c
 check_cfg_intake_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_cfg_intake_LDADD = $(check_cfg_intake_DEPENDENCIES) @CHECK_LIBS@
+
+check_cfg_msg_SOURCES = check_cfg_msg.c hooks.c hooks.h
+check_cfg_msg_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_cfg_msg_DEPENDENCIES = $(top_builddir)/src/libcommon_test.la
+check_cfg_msg_LDADD = $(check_cfg_msg_DEPENDENCIES) @CHECK_LIBS@
 
 check_cfg_server_SOURCES = check_cfg_server.c
 check_cfg_server_DEPENDENCIES = $(top_builddir)/src/libezstream.la

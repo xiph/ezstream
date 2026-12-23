@@ -23,6 +23,7 @@
 
 #include <limits.h>
 #include <netdb.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -53,6 +54,37 @@ struct cfg {
 		int			 no_updates;
 	} metadata;
 };
+
+enum cfg_field_type {
+	CFG_FIELD_NUMBER,
+	CFG_FIELD_ARRAY,
+	CFG_FIELD_STRING
+};
+
+struct cfg_field {
+	enum cfg_field_type	type;
+	size_t			offset;
+	size_t			size;
+};
+
+struct cfg_fields {
+	const struct cfg_field	*field;
+	size_t			 num;
+};
+
+#define CFG_FIELD(t, s, m)	\
+	{ (t), offsetof(struct s, m), sizeof(((struct s *)0)->m) }
+#define CFG_FIELDS(f)	{ (f), sizeof((f)) / sizeof((f)[0]) }
+
+extern const struct cfg_fields	cfg_decoder_fields;
+extern const struct cfg_fields	cfg_encoder_fields;
+extern const struct cfg_fields	cfg_intake_fields;
+extern const struct cfg_fields	cfg_metadata_fields;
+extern const struct cfg_fields	cfg_server_fields;
+extern const struct cfg_fields	cfg_stream_fields;
+
+struct metadata *
+	cfg_metadata(void);
 
 #define SET_STRLCPY(t, s, e)	do {		\
 	if (!(s) || !(s)[0]) {			\
