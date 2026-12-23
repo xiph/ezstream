@@ -52,12 +52,11 @@ static int	process_pipe_(int [2]);
 static void	process_close_(const int [2]);
 static void	process_reap_(pid_t);
 static void	process_kill_group_(pid_t);
-static void	process_exec_(const char *, char *const [], int,
+static void	process_exec_(const char *, char *const [], int, int,
 		    const sigset_t *);
-static void	process_watch_(const int [2], pid_t);
+static void	process_watch_(const int [2]);
 static int	process_launch_(struct process *, const char *,
 		    char *const [], const sigset_t *);
-static int	process_guard_(struct process *, const int [2]);
 
 static int
 process_executable_(const char *path)
@@ -118,7 +117,7 @@ process_kill_group_(pid_t group)
 	const time_t	end = time(NULL) + 2;
 
 	while (0 == kill(-group, SIGKILL) && time(NULL) < end)
-		(void)waitpid(-group, NULL, WNOHANG);
+		;
 }
 
 /*
@@ -126,18 +125,20 @@ process_kill_group_(pid_t group)
  * async-signal-safe functions are sure to work on every platform.
  */
 static void
-process_exec_(const char *path, char *const argv[], int report,
+process_exec_(const char *path, char *const argv[], int lifeline, int report,
     const sigset_t *mask)
 {
-	int	error;
-	ssize_t	written;
+	const pid_t	pid = getpid();
+	int		error;
+	ssize_t		written;
 
 	(void)signal(SIGHUP, SIG_IGN);
 	(void)signal(SIGUSR1, SIG_IGN);
 	(void)signal(SIGUSR2, SIG_IGN);
 	(void)setsid();
 	(void)sigprocmask(SIG_SETMASK, mask, NULL);
-	(void)execve(path, argv, environ);
+	if ((ssize_t)sizeof(pid) == write(lifeline, &pid, sizeof(pid)))
+		(void)execve(path, argv, environ);
 	error = errno;
 	written = write(report, &error, sizeof(error));
 	(void)written;
@@ -145,18 +146,19 @@ process_exec_(const char *path, char *const argv[], int report,
 }
 
 static void
-process_watch_(const int lifeline[2], pid_t pid)
+process_watch_(const int lifeline[2])
 {
-	char	c;
+	pid_t	pid = 0;
 	int	fd;
 
 	(void)setsid();
 	(void)close(lifeline[1]);
 	for (fd = 0; fd < lifeline[0]; fd++)
 		(void)close(fd);
-	while (0 < read(lifeline[0], &c, sizeof(c)))
+	while (0 < read(lifeline[0], &pid, sizeof(pid)))
 		;
-	process_kill_group_(pid);
+	if (0 != pid)
+		process_kill_group_(pid);
 	_exit(0);
 }
 
@@ -170,7 +172,7 @@ process_launch_(struct process *p, const char *path, char *const argv[],
 		return (errno);
 	p->pid = process_libc.fork();
 	if (0 == p->pid)
-		process_exec_(path, argv, report[1], mask);
+		process_exec_(path, argv, p->lifeline, report[1], mask);
 	if (0 > p->pid) {
 		error = errno;
 		process_close_(report);
@@ -183,24 +185,6 @@ process_launch_(struct process *p, const char *path, char *const argv[],
 	(void)close(report[0]);
 
 	return (error);
-}
-
-static int
-process_guard_(struct process *p, const int lifeline[2])
-{
-	int	error;
-
-	p->watcher = process_libc.fork();
-	if (0 == p->watcher)
-		process_watch_(lifeline, p->pid);
-	if (0 > p->watcher) {
-		error = errno;
-		process_kill_group_(p->pid);
-		process_reap_(p->pid);
-		return (error);
-	}
-
-	return (0);
 }
 
 char *
@@ -238,22 +222,25 @@ process_start(struct process *p, const char *path, char *const argv[])
 
 	if (0 > process_pipe_(lifeline))
 		return (-1);
-
-	process_hold_signals_(&previous);
-	error = process_launch_(p, path, argv, &previous);
-	if (0 == error)
-		error = process_guard_(p, lifeline);
-	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
-
-	if (0 != error) {
-		process_close_(lifeline);
-		errno = error;
-		return (-1);
-	}
-	(void)close(lifeline[0]);
 	p->lifeline = lifeline[1];
 
-	return (0);
+	process_hold_signals_(&previous);
+	p->watcher = process_libc.fork();
+	if (0 == p->watcher)
+		process_watch_(lifeline);
+	error = errno;
+	(void)close(lifeline[0]);
+	if (0 > p->watcher)
+		(void)close(p->lifeline);
+	else if (0 != (error = process_launch_(p, path, argv, &previous)))
+		process_unwatch(p);
+	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
+
+	if (0 == error)
+		return (0);
+	errno = error;
+
+	return (-1);
 }
 
 void

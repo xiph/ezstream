@@ -42,7 +42,9 @@ static pid_t	start_control_(struct process *, int [2]);
 static int	pipe_numbered_(int [2]);
 static int	pipe_fail_(int [2]);
 static pid_t	fork_fail_(void);
-static pid_t	fork_fail_late_(void);
+static pid_t	fork_die_before_(void);
+static pid_t	fork_die_after_(void);
+static pid_t	fork_child_dies_(void);
 static void	expect_failure_(const char *, int);
 static void	interrupt_(int);
 static void	report_joined_(void);
@@ -53,7 +55,6 @@ static char			*saved_path;
 static char			*self;
 static int			calls_left;
 static int			next_fd;
-static int			started_fd;
 
 static void
 create_file_(const char *path, mode_t mode)
@@ -116,7 +117,6 @@ start_(struct process *p, const char *script, int output[2])
 	argv[5] = NULL;
 	ck_assert_int_eq(pipe(output), 0);
 	ck_assert_int_eq(fcntl(output[0], F_SETFD, FD_CLOEXEC), 0);
-	started_fd = output[0];
 	(void)fflush(NULL);
 	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
 		saved[fd] = fcntl(fd, F_DUPFD, 3);
@@ -434,7 +434,6 @@ START_TEST(test_process_watcher_waits_for_the_end)
 	int		output[2], status;
 
 	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
-	ck_assert_int_eq(write(p.lifeline, "x", 1), 1);
 	(void)poll(NULL, 0, 100);
 	ck_assert_int_eq(waitpid(p.watcher, NULL, WNOHANG), 0);
 	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
@@ -533,15 +532,54 @@ fork_fail_(void)
 }
 
 static pid_t
-fork_fail_late_(void)
+fork_die_before_(void)
 {
-	char	line[sizeof("started\n") - 1];
-
-	if (0 == calls_left)
-		ck_assert_int_eq(read(started_fd, line, sizeof(line)),
-		    (int)sizeof(line));
-	return (fork_fail_());
+	if (0 == calls_left--)
+		(void)raise(SIGKILL);
+	return (fork());
 }
+
+static pid_t
+fork_die_after_(void)
+{
+	pid_t	pid = fork();
+
+	if (0 != pid && 0 == calls_left--)
+		(void)raise(SIGKILL);
+	return (pid);
+}
+
+/* Control dies before or after each fork() in process_start(). */
+START_TEST(test_process_start_control_dies)
+{
+	static pid_t	(*const when[])(void) = {
+		fork_die_before_, fork_die_after_
+	};
+	struct process	p;
+	int		alive[2], output[2], status, i, call;
+	pid_t		control;
+
+	for (i = 0; i < 2; i++) {
+		for (call = 0; call < 2; call++) {
+			ck_assert_int_eq(pipe(alive), 0);
+			(void)fflush(NULL);
+			control = fork();
+			if (0 == control) {
+				process_libc.fork = when[i];
+				calls_left = call;
+				(void)start_(&p, "exec sleep 60", output);
+				_exit(0);
+			}
+			ck_assert_int_eq(close(alive[1]), 0);
+			ck_assert_int_eq(waitpid(control, &status, 0),
+			    control);
+			ck_assert(WIFSIGNALED(status));
+			ck_assert_int_eq(WTERMSIG(status), SIGKILL);
+			expect_output_(alive[0], "");
+		}
+	}
+}
+END_TEST
 
 static void
 expect_failure_(const char *path, int error)
@@ -567,6 +605,29 @@ expect_failure_(const char *path, int error)
 	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
 }
 
+static pid_t
+fork_child_dies_(void)
+{
+	pid_t	pid = fork();
+
+	if (0 != calls_left--)
+		return (pid);
+	if (0 == pid)
+		_exit(0);
+	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
+	return (pid);
+}
+
+START_TEST(test_process_start_watcher_dies)
+{
+	ck_assert(SIG_ERR != signal(SIGPIPE, SIG_IGN));
+	process_libc.fork = fork_child_dies_;
+	calls_left = 0;
+	expect_failure_("/bin/sh", EPIPE);
+	ck_assert(SIG_ERR != signal(SIGPIPE, SIG_DFL));
+}
+END_TEST
+
 START_TEST(test_process_start_fails)
 {
 	int	i;
@@ -587,20 +648,6 @@ START_TEST(test_process_start_fails)
 		calls_left = i;
 		expect_failure_("/bin/sh", EAGAIN);
 	}
-}
-END_TEST
-
-START_TEST(test_process_start_fails_late)
-{
-	struct process	p;
-	int		output[2];
-
-	process_libc.fork = fork_fail_late_;
-	calls_left = 1;
-	ck_assert_int_eq(start_(&p, "sleep 60 & echo started; wait",
-	    output), -1);
-	ck_assert_int_eq(errno, EAGAIN);
-	expect_output_(output[0], "");
 }
 END_TEST
 
@@ -627,7 +674,8 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_watcher_descriptors);
 	tcase_add_test(tc_process, test_process_watcher_late_member);
 	tcase_add_test(tc_process, test_process_start_fails);
-	tcase_add_test(tc_process, test_process_start_fails_late);
+	tcase_add_test(tc_process, test_process_start_control_dies);
+	tcase_add_test(tc_process, test_process_start_watcher_dies);
 	suite_add_tcase(s, tc_process);
 
 	return (s);
