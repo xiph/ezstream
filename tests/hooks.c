@@ -38,6 +38,7 @@ static char		*hooks_logged_msg;
 static int		 hooks_logged_prio;
 static char		 hooks_fixtures[PATH_MAX];
 static char		 hooks_codeset_name[32];
+static int		 hooks_saved_stdout;
 
 /*
  * Everything the tests create is named BUILDDIR "/check_*"; everything else
@@ -203,4 +204,71 @@ hooks_exchange_settings(void)
 	ck_assert_int_eq(close(fds[1]), 0);
 
 	return (ret);
+}
+
+/*
+ * What mdata_pack() makes: the length, then each string after whether it is
+ * set.  Child processes use this, too, and must not reach Check's assertions.
+ */
+char *
+hooks_pack(size_t *len, int length, const char *const strings[6])
+{
+	char	*data;
+	size_t	 size = sizeof(length);
+	int	 i;
+
+	for (i = 0; i < 6; i++)
+		size += 1 + (NULL != strings[i] ? strlen(strings[i]) + 1 : 0);
+	data = calloc(size, 1);
+	if (NULL == data)
+		abort();
+	memcpy(data, &length, sizeof(length));
+	*len = sizeof(length);
+	for (i = 0; i < 6; i++) {
+		if (NULL == strings[i]) {
+			(*len)++;
+			continue;
+		}
+		data[(*len)++] = 1;
+		memcpy(&data[*len], strings[i], strlen(strings[i]));
+		*len += strlen(strings[i]) + 1;
+	}
+
+	return (data);
+}
+
+void
+hooks_capture_stdout(const char *path)
+{
+	int	fd;
+
+	(void)fflush(stdout);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	ck_assert_int_ge(fd, 0);
+	hooks_saved_stdout = dup(STDOUT_FILENO);
+	ck_assert_int_ge(hooks_saved_stdout, 0);
+	ck_assert_int_eq(dup2(fd, STDOUT_FILENO), STDOUT_FILENO);
+	ck_assert_int_eq(close(fd), 0);
+}
+
+/* Ends the capture, too.  The code under test has to flush its output. */
+char *
+hooks_stdout(const char *path)
+{
+	static char	text[BUFSIZ];
+	ssize_t 	n;
+	int		fd;
+
+	ck_assert_int_eq(dup2(hooks_saved_stdout, STDOUT_FILENO),
+	    STDOUT_FILENO);
+	ck_assert_int_eq(close(hooks_saved_stdout), 0);
+	fd = open(path, O_RDONLY);
+	ck_assert_int_ge(fd, 0);
+	n = read(fd, text, sizeof(text) - 1);
+	ck_assert_int_ge(n, 0);
+	text[n] = '\0';
+	ck_assert_int_eq(close(fd), 0);
+	ck_assert_int_eq(unlink(path), 0);
+
+	return (text);
 }

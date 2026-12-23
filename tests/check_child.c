@@ -4,11 +4,13 @@
 
 #include "compat.h"
 
+#include <sys/socket.h>
 #include <sys/wait.h>
 
 #include <check.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -344,6 +346,40 @@ START_TEST(test_child_init_fails)
 }
 END_TEST
 
+START_TEST(test_child_compose)
+{
+	struct imsgbuf	from, to;
+	struct imsg	msg;
+	struct pollfd	fds;
+	int		pair[2];
+
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	ck_assert_int_eq(imsgbuf_init(&from, pair[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(&to, pair[1]), 0);
+	fds.fd = pair[1];
+	fds.events = POLLIN;
+
+	child_compose(&from, 1, 2, -1, "a", 2);
+	ck_assert_int_eq(poll(&fds, 1, 0), 0);
+	child_send(&from, 3, 4, -1, NULL, 0);
+	ck_assert_uint_eq(imsgbuf_queuelen(&from), 0);
+	ck_assert_int_eq(imsgbuf_read(&to), 1);
+	ck_assert_int_eq(imsgbuf_get(&to, &msg), 1);
+	ck_assert_uint_eq(imsg_get_type(&msg), 1);
+	ck_assert_uint_eq(imsg_get_id(&msg), 2);
+	ck_assert_uint_eq(imsg_get_len(&msg), 2);
+	imsg_free(&msg);
+	ck_assert_int_eq(imsgbuf_get(&to, &msg), 1);
+	ck_assert_uint_eq(imsg_get_type(&msg), 3);
+	imsg_free(&msg);
+
+	imsgbuf_clear(&from);
+	imsgbuf_clear(&to);
+	ck_assert_int_eq(close(pair[0]), 0);
+	ck_assert_int_eq(close(pair[1]), 0);
+}
+END_TEST
+
 Suite *
 child_suite(void)
 {
@@ -362,6 +398,7 @@ child_suite(void)
 	tcase_add_test(tc_child, test_child_end_asked);
 	tcase_add_test(tc_child, test_child_end_status_unknown);
 	tcase_add_test(tc_child, test_child_init_fails);
+	tcase_add_test(tc_child, test_child_compose);
 	suite_add_tcase(s, tc_child);
 
 	return (s);

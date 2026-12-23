@@ -1,0 +1,45 @@
+/*
+ * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifndef EZ_SENDER_H
+#define EZ_SENDER_H
+
+#include "mdata.h"
+#include "stream.h"
+
+struct imsgbuf;
+
+/*
+ * Every track that comes with a descriptor gets one answer: it has ended, the
+ * server has refused its metadata, or the connection was lost.  A track
+ * without one goes on with the same data.
+ */
+enum sender_msg {
+	SENDER_TRACK,
+	SENDER_METADATA,
+	SENDER_SKIP,
+	SENDER_CONNECTED,
+	SENDER_ENDED,
+	SENDER_REFUSED,
+	SENDER_LOST
+};
+
+int	sender_compose_track(struct imsgbuf *, int, const char *, mdata_t);
+void	sender_compose_metadata(struct imsgbuf *, mdata_t);
+
+int	sender_run(stream_t, struct imsgbuf *);
+
+#endif /* EZ_SENDER_H */

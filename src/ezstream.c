@@ -31,6 +31,7 @@
 #include "parser.h"
 #include "playlist.h"
 #include "process.h"
+#include "status.h"
 #include "stream.h"
 #include "streamer.h"
 #include "track.h"
@@ -63,8 +64,8 @@ static void	receive_signals(void);
 
 static FILE *	openResource(stream_t, const char *, int *, mdata_t *, int);
 int		reconnect(stream_t);
-const char *	getTimeString(long);
-int		sendStream(stream_t, FILE *, const char *, int, const char *,
+static void	describe_position(char *, size_t, cfg_intake_t);
+int		sendStream(stream_t, FILE *, const char *, int, long,
 			   struct timespec *);
 int		streamFile(stream_t, const char *);
 int		streamPlaylist(stream_t);
@@ -196,44 +197,42 @@ reconnect(stream_t stream)
 	return (-1);
 }
 
-const char *
-getTimeString(long seconds)
+static void
+describe_position(char *buf, size_t size, cfg_intake_t cfg_intake)
 {
-	static char	str[25];
-	long		secs, mins, hours;
+	char	*path;
 
-	if (seconds < 0)
-		return (NULL);
-
-	secs = seconds;
-	hours = secs / 3600;
-	secs %= 3600;
-	mins = secs / 60;
-	secs %= 60;
-
-	snprintf(str, sizeof(str), "%ldh%02ldm%02lds", hours, mins, secs);
-	return ((const char *)str);
+	buf[0] = '\0';
+	if (!playlistMode)
+		return;
+	if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(cfg_intake)) {
+		path = xstrdup(cfg_intake_get_filename(cfg_intake));
+		(void)snprintf(buf, size, "%s", basename(path));
+		xfree(path);
+	} else
+		(void)snprintf(buf, size, "%4lu/%-4lu",
+		    playlist_get_position(playlist),
+		    playlist_get_num_items(playlist));
 }
 
 int
 sendStream(stream_t stream, FILE *filepstream, const char *fileName,
-	   int isStdin, const char *songLenStr, struct timespec *tv)
+	   int isStdin, long songLen, struct timespec *startTime)
 {
 	char		  buff[4096];
-	size_t		  bytes_read, total, oldTotal;
+	char		  position[PATH_MAX];
+	size_t		  bytes_read;
 	int		  ret;
-	double		  kbps = -1.0;
-	struct timespec	  timeStamp, *startTime = tv;
+	struct status	  status;
 	struct timespec	  callTime, currentTime;
 	cfg_server_t	  cfg_server = stream_get_cfg_server(stream);
 	cfg_intake_t	  cfg_intake = stream_get_cfg_intake(stream);
 
 	clock_gettime(CLOCK_MONOTONIC, &callTime);
 
-	timeStamp.tv_sec = startTime->tv_sec;
-	timeStamp.tv_nsec = startTime->tv_nsec;
-
-	total = oldTotal = 0;
+	describe_position(position, sizeof(position), cfg_intake);
+	memset(&status, 0, sizeof(status));
+	status_start(&status, position, songLen, startTime);
 	ret = STREAM_DONE;
 	while ((bytes_read = fread(buff, 1, sizeof(buff), filepstream)) > 0) {
 		if (!stream_get_connected(stream)) {
@@ -276,49 +275,8 @@ sendStream(stream_t stream, FILE *filepstream, const char *fileName,
 			}
 		}
 
-		total += bytes_read;
-		if (cfg_get_program_rtstatus_output()) {
-			double	oldTime, newTime;
-
-			if (playlistMode) {
-				if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(cfg_intake)) {
-					char *tmp = xstrdup(cfg_intake_get_filename(cfg_intake));
-					printf("  [%s]", basename(tmp));
-					xfree(tmp);
-				} else
-					printf("  [%4lu/%-4lu]",
-					    playlist_get_position(playlist),
-					    playlist_get_num_items(playlist));
-			}
-
-			oldTime = (double)timeStamp.tv_sec
-			    + (double)timeStamp.tv_nsec / 1000000000.0;
-			newTime = (double)currentTime.tv_sec
-			    + (double)currentTime.tv_nsec / 1000000000.0;
-			if (songLenStr == NULL)
-				printf("  [ %s]",
-				    getTimeString(currentTime.tv_sec -
-					startTime->tv_sec));
-			else
-				printf("  [ %s/%s]",
-				    getTimeString(currentTime.tv_sec -
-					startTime->tv_sec),
-				    songLenStr);
-			if (newTime - oldTime >= 1.0) {
-				kbps = (((double)(total - oldTotal)
-				    / (newTime - oldTime)) * 8.0) / 1000.0;
-				timeStamp.tv_sec = currentTime.tv_sec;
-				timeStamp.tv_nsec = currentTime.tv_nsec;
-				oldTotal = total;
-			}
-			if (kbps < 0)
-				printf("                 ");
-			else
-				printf("  [%8.2f kbps]", kbps);
-
-			printf("  \r");
-			fflush(stdout);
-		}
+		if (cfg_get_program_rtstatus_output())
+			status_sent(&status, bytes_read, &currentTime);
 	}
 	if (ferror(filepstream)) {
 		if (errno == EINTR) {
@@ -330,6 +288,7 @@ sendStream(stream_t stream, FILE *filepstream, const char *fileName,
 			log_error("sendStream: %s: %s", fileName,
 			    strerror(errno));
 	}
+	status_clear(&status);
 
 	return (ret);
 }
@@ -339,7 +298,6 @@ streamFile(stream_t stream, const char *fileName)
 {
 	FILE		*filepstream = NULL;
 	int		 isReencoded = 0;
-	char		*songLenStr = NULL;
 	int		 ret, retval = 0;
 	long		 songLen = 0;
 	mdata_t 	 md = NULL;
@@ -381,12 +339,10 @@ streamFile(stream_t stream, const char *fileName)
 	} else if (isStdin)
 		log_notice("streaming: standard input");
 
-	if (songLen > 0)
-		songLenStr = xstrdup(getTimeString(songLen));
 	clock_gettime(CLOCK_MONOTONIC, &startTime);
 	do {
 		ret = sendStream(stream, filepstream, fileName, isStdin,
-		    songLenStr, &startTime);
+		    songLen, &startTime);
 		if (ret != STREAM_DONE) {
 			if ((skipTrack && rereadPlaylist) ||
 			    (skipTrack && queryMetadata)) {
@@ -436,9 +392,6 @@ streamFile(stream_t stream, const char *fileName)
 		streamer_reencode_end(filepstream);
 	else if (!isStdin)
 		fclose(filepstream);
-
-	if (songLenStr != NULL)
-		xfree(songLenStr);
 
 	return (retval);
 }

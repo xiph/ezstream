@@ -163,15 +163,19 @@ report_settings_(void)
 static mdata_t
 metadata_(const char *filename, size_t title_len)
 {
-	const size_t	 len = strlen(filename) + 1;
-	char		*data;
+	const char	*strings[6] = { NULL };
+	char		*data, *title;
+	size_t		 len;
 	mdata_t 	 md;
 
-	data = xcalloc(len + title_len + 4, 1);
-	memcpy(data, filename, len);
-	memset(&data[len + 2], 't', title_len);
-	md = mdata_unpack(data, len + title_len + 4);
-	xfree(data);
+	title = xcalloc(title_len + 1, 1);
+	memset(title, 't', title_len);
+	strings[0] = filename;
+	strings[4] = title;
+	data = hooks_pack(&len, -1, strings);
+	md = mdata_unpack(data, len);
+	free(data);
+	xfree(title);
 
 	return (md);
 }
@@ -378,10 +382,16 @@ patience_(void)
 static void
 request_(const char *what)
 {
-	const char	valid[] = TRACK "\0\0\0\0";
-	struct imsgbuf	channel;
-	uint32_t	type = STREAMER_REENCODE, id = 0;
-	int		i, num = NULL != strstr(what, "twice") ? 2 : 1;
+	const char	*strings[6] = { NULL };
+	char		*valid;
+	size_t		 len;
+	struct imsgbuf	 channel;
+	uint32_t	 type = STREAMER_REENCODE, id = 0;
+	int		 i, num = NULL != strstr(what, "twice") ? 2 : 1;
+
+	if (0 != strcmp(what, "nameless"))
+		strings[0] = TRACK;
+	valid = hooks_pack(&len, -1, strings);
 
 	(void)imsgbuf_init(&channel, PROCESS_PARENT_CHANNEL);
 	if (0 == strncmp(what, "metadata", 8))
@@ -393,15 +403,16 @@ request_(const char *what)
 	for (i = 0; i < num; i++) {
 		if (0 == strcmp(what, "type"))
 			(void)imsg_compose(&channel, STREAMER_ENDED, 0, 0, -1,
-			    valid, sizeof(valid));
+			    valid, len);
 		else if (0 == strcmp(what, "empty"))
 			(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0,
 			    -1, NULL, 0);
 		else
 			(void)imsg_compose(&channel, type, id, 0,
-			    -1, valid, sizeof(valid) -
+			    -1, valid, len -
 			    (0 == strcmp(what, "damaged") ? 2 : 0));
 	}
+	free(valid);
 	(void)imsgbuf_flush(&channel);
 }
 
@@ -444,7 +455,8 @@ stand_in_(int argc, char *argv[])
 		return (-1 == track_(TRACK, 0) ? 0 : 1);
 	if (0 == strcmp(what, "long"))
 		return (-1 == track_(TRACK, STREAMER_MSG_MAX) &&
-		    0 == track_(TRACK, STREAMER_MSG_MAX - strlen(TRACK) - 5) ?
+		    0 == track_(TRACK, STREAMER_MSG_MAX - strlen(TRACK) - 8 -
+		    sizeof(int)) ?
 		    0 : 1);
 	if (0 == strcmp(what, "let go"))
 		return (let_go_());
@@ -1002,6 +1014,7 @@ START_TEST(test_streamer_requests_invalid)
 	expect_end_("request type", 1, INVALID);
 	expect_end_("request empty", 1, INVALID);
 	expect_end_("request damaged", 1, INVALID);
+	expect_end_("request nameless", 1, INVALID);
 
 	s = cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT);
 	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(),

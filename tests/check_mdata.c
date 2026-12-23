@@ -613,48 +613,82 @@ START_TEST(test_mdata_format_name)
 }
 END_TEST
 
+static mdata_t
+unpack_(int length, const char *const strings[6])
+{
+	size_t	 len, again_len;
+	char	*data = hooks_pack(&len, length, strings), *again;
+	mdata_t  copy = mdata_unpack(data, len);
+
+	ck_assert_ptr_ne(copy, NULL);
+	ck_assert_int_eq(mdata_get_length(copy), length);
+	again = mdata_pack(copy, &again_len);
+	ck_assert_uint_eq(again_len, len);
+	ck_assert_int_eq(memcmp(again, data, len), 0);
+	xfree(again);
+	free(data);
+
+	return (copy);
+}
+
 START_TEST(test_mdata_pack)
 {
-	const char	 packed[] = "/dir/file.ogg\0Artist\0Album\0Title\0Info";
-	const char	 without_tags[] = "file.ogg\0\0\0\0";
-	mdata_t 	 parsed, copy;
-	char		*data;
-	size_t		 len, i;
+	const char *const	 all[] = {
+		"/dir/file.ogg", "Name", "Artist", "Album", "Title", "Info"
+	};
+	const char *const	 empty[] = { "", "", "", "", "", "" };
+	const char *const	 none[] = {
+		NULL, NULL, NULL, NULL, NULL, NULL
+	};
+	mdata_t 		 copy;
 
-	copy = mdata_unpack(packed, sizeof(packed));
-	ck_assert_ptr_ne(copy, NULL);
+	copy = unpack_(42, all);
 	ck_assert_str_eq(mdata_get_filename(copy), "/dir/file.ogg");
+	ck_assert_str_eq(mdata_get_name(copy), "Name");
 	ck_assert_str_eq(mdata_get_artist(copy), "Artist");
 	ck_assert_str_eq(mdata_get_album(copy), "Album");
 	ck_assert_str_eq(mdata_get_title(copy), "Title");
 	ck_assert_str_eq(mdata_get_songinfo(copy), "Info");
-	data = mdata_pack(copy, &len);
-	ck_assert_uint_eq(len, sizeof(packed));
-	ck_assert_int_eq(memcmp(data, packed, len), 0);
-	xfree(data);
 	mdata_destroy(&copy);
 
-	for (i = 0; i < sizeof(packed); i++)
-		ck_assert_ptr_eq(mdata_unpack(packed, i), NULL);
-	ck_assert_ptr_eq(mdata_unpack("a\0b\0c\0d\0e\0f", 12), NULL);
-
-	parsed = mdata_create();
-	ck_assert_int_eq(mdata_parse_file(parsed,
-	    SRCDIR "/test16-nometa.ogg"), 0);
-	ck_assert_ptr_eq(mdata_get_artist(parsed), NULL);
-	data = mdata_pack(parsed, &len);
-	mdata_destroy(&parsed);
-	copy = mdata_unpack(data, len);
-	xfree(data);
-	ck_assert_ptr_ne(copy, NULL);
-	ck_assert_str_eq(mdata_get_filename(copy), SRCDIR "/test16-nometa.ogg");
-	ck_assert_str_eq(mdata_get_artist(copy), "");
-	ck_assert_str_eq(mdata_get_title(copy), "");
-	mdata_destroy(&copy);
-	copy = mdata_unpack(without_tags, sizeof(without_tags));
-	ck_assert_ptr_ne(copy, NULL);
+	copy = unpack_(0, empty);
+	ck_assert_str_eq(mdata_get_filename(copy), "");
 	ck_assert_str_eq(mdata_get_songinfo(copy), "");
 	mdata_destroy(&copy);
+
+	copy = unpack_(-1, none);
+	ck_assert_ptr_eq(mdata_get_filename(copy), NULL);
+	ck_assert_ptr_eq(mdata_get_name(copy), NULL);
+	ck_assert_ptr_eq(mdata_get_artist(copy), NULL);
+	ck_assert_ptr_eq(mdata_get_album(copy), NULL);
+	ck_assert_ptr_eq(mdata_get_title(copy), NULL);
+	ck_assert_ptr_eq(mdata_get_songinfo(copy), NULL);
+	mdata_destroy(&copy);
+}
+END_TEST
+
+START_TEST(test_mdata_unpack_damaged)
+{
+	const char *const	 strings[] = {
+		"/dir/file.ogg", NULL, "Artist", "Album", "Title", "Info"
+	};
+	char			*data, *start;
+	size_t			 len, i;
+
+	data = hooks_pack(&len, 1, strings);
+	ck_assert_ptr_eq(mdata_unpack(data, 0), NULL);
+	for (i = 1; i < len; i++) {
+		start = xmalloc(i);
+		memcpy(start, data, i);
+		ck_assert_ptr_eq(mdata_unpack(start, i), NULL);
+		xfree(start);
+	}
+	data = xreallocarray(data, len + 1, 1);
+	data[len] = '\0';
+	ck_assert_ptr_eq(mdata_unpack(data, len + 1), NULL);
+	data[sizeof(int)] = 2;
+	ck_assert_ptr_eq(mdata_unpack(data, len), NULL);
+	xfree(data);
 }
 END_TEST
 
@@ -669,6 +703,7 @@ mdata_suite(void)
 	tc_mdata = tcase_create("MData");
 	tcase_add_checked_fixture(tc_mdata, setup_checked, teardown_checked);
 	tcase_add_test(tc_mdata, test_mdata_pack);
+	tcase_add_test(tc_mdata, test_mdata_unpack_damaged);
 	tcase_add_test(tc_mdata, test_mdata_md);
 	tcase_add_test(tc_mdata, test_mdata_parse_file);
 	tcase_add_test(tc_mdata, test_mdata_parse_file_unreadable);

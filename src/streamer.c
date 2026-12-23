@@ -203,6 +203,10 @@ streamer_build_reencode_(struct imsg *msg, char **command)
 	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 	if (NULL == md)
 		return (-1);
+	if (NULL == mdata_get_filename(md)) {
+		mdata_destroy(&md);
+		return (-1);
+	}
 
 	extension = track_ext(mdata_get_filename(md));
 	if (NULL != extension)

@@ -48,6 +48,7 @@ cfg_server_t
 int	stream_connect(stream_t);
 void	stream_disconnect(stream_t);
 void	stream_sync(stream_t);
+int	stream_delay(stream_t);
 int	stream_send(stream_t, const char *, size_t);
 
 #endif /* EZ_STREAM_H */

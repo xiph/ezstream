@@ -37,7 +37,7 @@
 #include "util.h"
 #include "xalloc.h"
 
-#define MDATA_NUM_PACKED	5
+#define MDATA_NUM_PACKED	6
 
 struct mdata {
 	char	*filename;
@@ -436,26 +436,29 @@ mdata_get_length(struct mdata *md)
 	return (md->length);
 }
 
-/* What a command can contain, for another process.  Unset is empty there. */
+/* For another process: the length, then each string if it is set. */
 char *
 mdata_pack(struct mdata *md, size_t *len)
 {
 	const char *const	 strings[MDATA_NUM_PACKED] = {
-		md->filename, md->artist, md->album, md->title, md->songinfo
+		md->filename, md->name, md->artist, md->album, md->title,
+		md->songinfo
 	};
 	char			*data, *p;
 	int			 i;
 
-	*len = MDATA_NUM_PACKED;
+	*len = sizeof(md->length) + MDATA_NUM_PACKED;
 	for (i = 0; i < MDATA_NUM_PACKED; i++)
-		*len += NULL != strings[i] ? strlen(strings[i]) : 0;
+		*len += NULL != strings[i] ? strlen(strings[i]) + 1 : 0;
 	data = p = xcalloc(*len, sizeof(*data));
+	memcpy(p, &md->length, sizeof(md->length));
+	p += sizeof(md->length);
 	for (i = 0; i < MDATA_NUM_PACKED; i++) {
+		*p++ = NULL != strings[i];
 		if (NULL != strings[i]) {
-			memcpy(p, strings[i], strlen(strings[i]));
-			p += strlen(strings[i]);
+			memcpy(p, strings[i], strlen(strings[i]) + 1);
+			p += strlen(strings[i]) + 1;
 		}
-		p++;
 	}
 
 	return (data);
@@ -465,28 +468,39 @@ mdata_pack(struct mdata *md, size_t *len)
 struct mdata *
 mdata_unpack(const char *data, size_t len)
 {
-	const char	*strings[MDATA_NUM_PACKED], *end;
-	struct mdata	*md;
+	const char	*end = data + len, *terminator;
+	struct mdata	*md = mdata_create();
+	char		**strings[MDATA_NUM_PACKED];
 	int		 i;
 
+	strings[0] = &md->filename;
+	strings[1] = &md->name;
+	strings[2] = &md->artist;
+	strings[3] = &md->album;
+	strings[4] = &md->title;
+	strings[5] = &md->songinfo;
+	if (sizeof(md->length) > len)
+		goto invalid;
+	memcpy(&md->length, data, sizeof(md->length));
+	data += sizeof(md->length);
 	for (i = 0; i < MDATA_NUM_PACKED; i++) {
-		if (0 == len || NULL == (end = memchr(data, '\0', len)))
-			return (NULL);
-		strings[i] = data;
-		len -= (size_t)(end + 1 - data);
-		data = end + 1;
+		if (data == end || 1 < (unsigned char)*data)
+			goto invalid;
+		if ('\0' == *data++)
+			continue;
+		terminator = memchr(data, '\0', (size_t)(end - data));
+		if (NULL == terminator)
+			goto invalid;
+		*strings[i] = xstrdup(data);
+		data = terminator + 1;
 	}
-	if (0 < len)
-		return (NULL);
+	if (data == end)
+		return (md);
 
-	md = mdata_create();
-	md->filename = xstrdup(strings[0]);
-	md->artist = xstrdup(strings[1]);
-	md->album = xstrdup(strings[2]);
-	md->title = xstrdup(strings[3]);
-	md->songinfo = xstrdup(strings[4]);
+invalid:
+	mdata_destroy(&md);
 
-	return (md);
+	return (NULL);
 }
 
 char *

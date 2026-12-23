@@ -54,7 +54,9 @@ static const
 struct stream_libshout	 stream_libshout = {
 	shout_open,
 	shout_close,
-	shout_set_metadata
+	shout_set_metadata,
+	shout_send,
+	shout_delay
 };
 
 static void	stream_hold_signals_(sigset_t *);
@@ -700,10 +702,18 @@ stream_sync(struct stream *s)
 }
 
 int
+stream_delay(struct stream *s)
+{
+	const int	ms = stream_libshout.shout_delay(s->shout);
+
+	return (0 < ms ? ms : 0);
+}
+
+int
 stream_send(struct stream *s, const char *data, size_t len)
 {
-	if (shout_send(s->shout, (const unsigned char *)data, len)
-	    == SHOUTERR_SUCCESS)
+	if (SHOUTERR_SUCCESS == stream_libshout.shout_send(s->shout,
+	    (const unsigned char *)data, len))
 		return (0);
 
 	log_warning("stream: %s: send: %s: error %d: %s", s->name,

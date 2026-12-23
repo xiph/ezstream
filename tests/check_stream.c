@@ -54,6 +54,7 @@ static shout_t			*conf_shout;
 static volatile sig_atomic_t	signals_handled;
 static int			signal_raised;
 static int			handled_during_call;
+static int			delay;
 
 static void
 count_signal_(int sig)
@@ -629,6 +630,42 @@ START_TEST(test_send_error)
 }
 END_TEST
 
+static int
+send_record_(shout_t *shout, const unsigned char *data, size_t len)
+{
+	(void)shout;
+	ck_assert_uint_eq(len, 4);
+	ck_assert_int_eq(memcmp(data, "data", 4), 0);
+	return (SHOUTERR_SUCCESS);
+}
+
+START_TEST(test_send)
+{
+	hooks_capture_log();
+	stream_libshout.shout_send = send_record_;
+	ck_assert_int_eq(stream_send(conf_stream, "data", 4), 0);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+}
+END_TEST
+
+static int
+delay_fake_(shout_t *shout)
+{
+	(void)shout;
+	return (delay);
+}
+
+START_TEST(test_delay)
+{
+	ck_assert_int_eq(stream_delay(conf_stream), 0);
+	stream_libshout.shout_delay = delay_fake_;
+	delay = 250;
+	ck_assert_int_eq(stream_delay(conf_stream), 250);
+	delay = -1;
+	ck_assert_int_eq(stream_delay(conf_stream), 0);
+}
+END_TEST
+
 START_TEST(test_stream_encoder_format)
 {
 	stream_t		 s;
@@ -930,6 +967,8 @@ stream_suite(void)
 	tcase_add_test(tc_configure, test_connect_error);
 	tcase_add_test(tc_configure, test_disconnect);
 	tcase_add_test(tc_configure, test_send_error);
+	tcase_add_test(tc_configure, test_send);
+	tcase_add_test(tc_configure, test_delay);
 	suite_add_tcase(s, tc_configure);
 
 	tc_metadata = tcase_create("Metadata");
