@@ -18,7 +18,6 @@ noinst_HEADERS	 = \
 	cmdline.h \
 	control.h \
 	ezconfig0.h \
-	ezstream.h \
 	intake.h \
 	intake_private.h \
 	log.h \

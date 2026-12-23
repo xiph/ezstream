@@ -57,6 +57,7 @@ static void	report_(const char *);
 static void	noop_(int);
 static void	catch_(int);
 static int	wait_signal_(int);
+static int	wait_relayed_(int);
 static int	stand_in_config_(int);
 static int	stand_in_relayed_(void);
 static int	stand_in_storm_(int);
@@ -164,6 +165,21 @@ wait_signal_(int sig)
 	return (EINTR == errno ? 0 : 1);
 }
 
+/* HUP, USR1 and USR2 only travel through the pipe. */
+static int
+wait_relayed_(int sig)
+{
+	struct pollfd	fds;
+
+	(void)kill(getppid(), sig);
+	fds.fd = worker_signals_fd();
+	fds.events = POLLIN;
+	while (1 != poll(&fds, 1, -1))
+		;
+
+	return (sig == worker_next_signal() ? 0 : 1);
+}
+
 static int
 stand_in_config_(int cfg_fd)
 {
@@ -180,8 +196,7 @@ stand_in_relayed_(void)
 	size_t			i;
 
 	for (i = 0; i < sizeof(relayed) / sizeof(relayed[0]); i++) {
-		if (0 != wait_signal_(relayed[i]) ||
-		    relayed[i] != worker_next_signal() ||
+		if (0 != wait_relayed_(relayed[i]) ||
 		    0 != worker_next_signal())
 			return (1);
 		(void)raise(relayed[i]);
@@ -196,8 +211,7 @@ static int
 stand_in_storm_(int num)
 {
 	while (0 < num--) {
-		if (0 != wait_signal_(SIGUSR1) ||
-		    SIGUSR1 != worker_next_signal())
+		if (0 != wait_relayed_(SIGUSR1))
 			return (1);
 	}
 
@@ -301,7 +315,7 @@ stand_in_end_watcher_(int sig)
 	while (0 != access(WATCHER, F_OK))
 		sleep_ms_(1);
 
-	return (wait_signal_(SIGUSR1));
+	return (wait_relayed_(SIGUSR1));
 }
 
 /* The watcher, but it leaves its process ID in a file first. */
@@ -372,14 +386,14 @@ stand_in_(int argc, char *argv[])
 	}
 	if (0 == strcmp(argv[1], "stop and signal")) {
 		(void)stand_in_stop_(0);
-		(void)wait_signal_(SIGUSR1);
+		(void)wait_relayed_(SIGUSR1);
 		return (atoi(argv[2]));
 	}
 	if (0 == strcmp(argv[1], "stop and raise"))
 		(void)raise(stand_in_stop_(atoi(argv[2])));
 	if (0 == strcmp(argv[1], "signal and exit")) {
-		(void)wait_signal_(SIGUSR1);
-		(void)wait_signal_(SIGUSR2);
+		(void)kill(getppid(), SIGUSR1);
+		(void)wait_relayed_(SIGUSR2);
 		return (atoi(argv[2]));
 	}
 	if (0 == strcmp(argv[1], "signal and wait")) {
@@ -606,6 +620,7 @@ write_broken_(int fd, const void *data, size_t len)
 	(void)fd;
 	(void)data;
 	(void)len;
+	worker_libc.write = write;
 	errno = EPIPE;
 
 	return (-1);

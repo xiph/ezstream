@@ -37,7 +37,6 @@ void	stream_forget_metadata(stream_t);
 
 const char *
 	stream_get_name(stream_t);
-int	stream_get_connected(stream_t);
 cfg_stream_t
 	stream_get_cfg_stream(stream_t);
 cfg_intake_t
@@ -47,7 +46,6 @@ cfg_server_t
 
 int	stream_connect(stream_t);
 void	stream_disconnect(stream_t);
-void	stream_sync(stream_t);
 int	stream_delay(stream_t);
 int	stream_send(stream_t, const char *, size_t);
 

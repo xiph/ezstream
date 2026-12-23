@@ -19,13 +19,11 @@
 
 #include "compat.h"
 
-#include "ezstream.h"
-
 #include <sys/types.h>
 
-#include <stdint.h>
-
+#include <errno.h>
 #include <imsg.h>
+#include <stdint.h>
 
 #include "cfg.h"
 #include "cmdline.h"

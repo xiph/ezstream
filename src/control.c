@@ -231,7 +231,6 @@ control_pass_on_(int fd, int sig)
 		    sig);
 		control_after_log_();
 	}
-	(void)kill(control_worker, sig);
 }
 
 static void

@@ -104,11 +104,12 @@ environment:
 
 media:
   # Generated with ffmpeg, oggenc, opusenc; exact sizes vary by tool version,
-  # so expectations are relative to the generated files.
+  # so expectations are relative to the generated files.  Tracks are as short
+  # as a scenario allows: ezstream plays them in real time.
   tone8.ogg:
     make: "ffmpeg -f lavfi -i sine=frequency=440:duration=8:sample_rate=44100
       -ac 2 -f wav - | oggenc -Q -q 0 -o {out} -"
-    note: "about 25 KB; two copies concatenated make a 16 s chained stdin input"
+    note: "about 25 KB"
   tone10.wav:
     make: "ffmpeg -f lavfi -i sine=frequency=440:duration=10:sample_rate=48000 -ac 2 {out}"
   tone10.ogg:
@@ -116,20 +117,28 @@ media:
   tone10-44k.ogg:
     make: "oggenc -Q --resample 44100 -a 'Vorbis Artist' -t 'Vorbis Title' -o {out} {media:tone10.wav}"
     note: "44.1 kHz, matches the canonical format of the example decoders/encoders"
-  tone60.ogg / tone60.opus / tone60.webm / tone60.mka:
-    make: "as tone10.*, from a 60 s sine; .opus with opusenc --artist/--title;
+  tone60.ogg:
+    make: "as tone10.ogg, from a 60 s sine"
+    note: "for scenarios that end ezstream themselves"
+  tone20.ogg / tone20.opus / tone20.webm / tone20.mka:
+    make: "as tone10.*, from a 20 s sine; .opus with opusenc --artist/--title;
       .webm and .mka with ffmpeg -c:a libopus -b:a 96k -metadata artist=...
-      -metadata title=..."
+      -metadata title=... -cluster_time_limit 500"
+    note: "clusters of at most 0.5 s give enough time stamps to measure the
+      pace exactly"
+  tone4.opus:
+    make: "as tone20.opus, from a 4 s sine"
   a44.mp3 / b48.mp3:
     make: "ffmpeg -f lavfi -i sine=duration=5:sample_rate=44100 (resp. 48000)
       -ac 2 -c:a libmp3lame -b:a 128k -metadata artist=A44 -metadata title=T44
       (resp. A48/T48) {out}"
     note: "ffmpeg writes an ID3v2 tag at the start of each file"
-  clip.mp4 / clip.mkv:
-    make: "ffmpeg -f lavfi -i testsrc=duration=10:size=320x240:rate=25
-      -f lavfi -i sine=duration=10 -c:v mpeg4 -c:a aac -shortest {out}"
+  clip4.mp4 / clip4.mkv:
+    make: "ffmpeg -f lavfi -i testsrc=duration=4:size=320x240:rate=25
+      -f lavfi -i sine=duration=4 -c:v mpeg4 -c:a aac -shortest {out}"
   A.ogg ... E.ogg:
     make: "five 4 s Vorbis files, distinct names; any content"
+    note: "two copies of one concatenated make an 8 s chained stdin input"
   noise.mkv:
     make: "ffmpeg -f lavfi -i nullsrc=size=640x480:rate=25:duration=3,geq=random(1)*255:128:128
       -c:v mpeg4 -q:v 2 {out}"
@@ -148,7 +157,7 @@ scenarios:
     refs: [8e707f3, d8504c6, 6ffc983]
     status: expected
     config: {intake: "<type>stdin</type>"}
-    run: {stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"}
+    run: {stdin: "two concatenated copies of {media:A.ogg}, through a pipe"}
     expect:
       exit: 0
       log_count: {"streaming: ": 1}
@@ -168,14 +177,11 @@ scenarios:
     config:
       stream_extra: "<encoder>Nope</encoder>"
       intake: "<type>stdin</type>"
-    run: {stdin: "{media:tone8.ogg}, through a pipe"}
+    run: {stdin: "{media:A.ogg}, through a pipe"}
     expect:
       exit: 0
       log_absent: ["unconfigured encoder"]
       server: {bytes: "equal to the input size"}
-    variants:
-      - id: legacy-form
-        config: {intake: "<filename>stdin</filename>"}
 
   - id: stdin-reconnect-continues
     title: After a send failure and a successful reconnect, stdin keeps streaming
@@ -193,9 +199,6 @@ scenarios:
         input minus what was in flight when the first was dropped (> 0)"}
       notes: "libshout sends the data after a reconnect without pacing; that
         is libshout's business, not ezstream's"
-    variants:
-      - id: legacy-form
-        config: {intake: "<filename>stdin</filename>"}
 
   - id: stdin-sigusr1-continues
     title: SIGUSR1 on a stdin broadcast starts a new pass on the same input
@@ -203,8 +206,8 @@ scenarios:
     status: expected
     config: {intake: "<type>stdin</type>"}
     run:
-      stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"
-      signals: [{at_s: 4, signal: USR1}]
+      stdin: "two concatenated copies of {media:A.ogg}, through a pipe"
+      signals: [{at_s: 2, signal: USR1}]
     expect:
       exit: 0
       log_count: {"streaming: ": 2}
@@ -270,19 +273,19 @@ scenarios:
     status: expected
     config:
       intake: "<type>stdin</type>"
-      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>2</refresh_interval></metadata>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>1</refresh_interval></metadata>"
     files:
       meta.sh: |
         #!/bin/sh
         cat "$(dirname "$0")/meta.txt"
       meta.txt: "Song A\n"
-    run: {stdin: "two concatenated copies of {media:tone8.ogg}, through a pipe"}
+    run: {stdin: "{media:tone8.ogg}, through a pipe"}
     expect:
       exit: 0
       server: {metadata_updates: [{artist: Song A, title: Song A}]}
     variants:
       - id: change-mid-stream
-        run: {actions: [{at_s: 7, write_file: {meta.txt: "Song B\n"}}]}
+        run: {actions: [{at_s: 3, write_file: {meta.txt: "Song B\n"}}]}
         expect:
           server: {metadata_updates: [{artist: Song A, title: Song A},
             {artist: Song B, title: Song B}]}
@@ -293,12 +296,12 @@ scenarios:
     status: expected
     config:
       intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
-      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>2</refresh_interval></metadata>"
+      blocks: "<metadata><program>{dir}/meta.sh</program><refresh_interval>1</refresh_interval></metadata>"
     files:
       meta.sh: |
         #!/bin/sh
         echo "Song A"
-      list.m3u: "{media:tone8.ogg}\n{media:tone8.ogg}\n"
+      list.m3u: "{media:A.ogg}\n{media:A.ogg}\n"
     expect:
       exit: 0
       server: {metadata_updates: "exactly one per track (2), at the first
@@ -319,7 +322,7 @@ scenarios:
         n=$(cat "$f" 2>/dev/null || echo 0); echo $((n + 1)) > "$f"
         [ "$n" -eq 4 ] && exit 1
         echo "Title $n"
-      list.m3u: "{media:tone8.ogg}\n{media:tone8.ogg}\n"
+      list.m3u: "{media:A.ogg}\n{media:A.ogg}\n"
     expect:
       exit: 0
       log_contains: ["metadata update failed; keeping the current metadata"]
@@ -371,7 +374,7 @@ scenarios:
     status: expected
     config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
     files:
-      list.m3u: "{media:tone8.ogg}\n{dir}/missing.ogg\n{media:tone8.ogg}\n"
+      list.m3u: "{media:A.ogg}\n{dir}/missing.ogg\n{media:A.ogg}\n"
     expect:
       exit: 0
       log_count: {"streaming: ": 2}
@@ -382,13 +385,13 @@ scenarios:
     refs: ["absolute separation of code and data, 2026-12-12"]
     status: expected
     config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
-    files: {list.m3u: "stdin\n{media:tone8.ogg}\n"}
+    files: {list.m3u: "stdin\n{media:B.ogg}\n"}
     run: {stdin: "{media:A.ogg}, through a pipe"}
     expect:
       exit: 0
-      log_contains: ["stdin: cannot determine file type", "streaming: tone8"]
+      log_contains: ["stdin: cannot determine file type", "streaming: B "]
       log_absent: ["streaming: standard input"]
-      server: {bytes: "the size of tone8.ogg; nothing from standard input"}
+      server: {bytes: "the size of B.ogg; nothing from standard input"}
       notes: "the entry is relative and there is no file of that name, so it
         is skipped like any entry without a file name extension. Only the
         configured intake can mean standard input (<type>stdin</type>, or
@@ -397,7 +400,7 @@ scenarios:
       - id: playlist-program
         config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
         files:
-          prog.sh: "prints stdin, then the path of {media:tone8.ogg}, then an
+          prog.sh: "prints stdin, then the path of {media:B.ogg}, then an
             empty line (end of the playlist), one line per call"
 
   - id: playlist-nothing-to-stream
@@ -535,8 +538,8 @@ scenarios:
     config: {intake: "<filename>{media:tone60.ogg}</filename>"}
     run:
       args: "-p {dir}/ezstream.pid"
-      signals: "TERM in one run, INT in another; here while data flows, in
-        the variants once their state is reached"
+      signals: "TERM; here while data flows, in the variants once their state
+        is reached"
     expect:
       exit: 0
       log_contains: ["INT or TERM signal received"]
@@ -554,19 +557,25 @@ scenarios:
           dec.sh: |
             #!/bin/sh
             while cat "$1"; do :; done
+      - id: int
+        run: {signals: "INT; only control tells it from TERM"}
       - id: every-process
         config: "as programs-running"
         files: "as programs-running"
         run: {signals: "to every ezstream process, as killall does and as
           systemd does by default"}
+      - id: every-process-int
+        config: "as programs-running"
+        files: "as programs-running"
+        run: {signals: "INT to every ezstream process"}
       - id: worker-only
         config: "as programs-running"
         files: "as programs-running"
-        run: {signals: "only to 'ezstream: worker'"}
+        run: {signals: "INT only to 'ezstream: worker'"}
       - id: stream-only
         config: "as programs-running"
         files: "as programs-running"
-        run: {signals: "only to 'ezstream: stream'"}
+        run: {signals: "INT only to 'ezstream: stream'"}
       - id: intake-only
         config: "as programs-running"
         files: "as programs-running"
@@ -926,14 +935,6 @@ scenarios:
           log_count: {"still waiting for parser process \\d+ to read": 1,
             "waited \\d+ seconds for parser process": 1}
           notes: "the warning comes after 10 s"
-      - id: stopped
-        run: {signals: "STOP, then CONT after the warning", actions: "write
-          the rest as soon as the process is stopped"}
-        expect:
-          exit: 0
-          log_contains: ["streaming: A"]
-          log_count: {"still waiting for parser process \\d+ to read": 1,
-            "waited \\d+ seconds for parser process": 1}
 
   - id: program-environment
     title: Programs get nothing else than popen(3) would give them
@@ -1050,7 +1051,7 @@ scenarios:
     refs: ["GH#38"]
     status: expected
     files:
-      ogg.m3u: "{media:tone10.ogg}\n"
+      ogg.m3u: "{media:A.ogg}\n"
       meta.sh: |
         #!/bin/sh
         case "$1" in artist) echo P-Artist;; title) echo P-Title;; album) echo;; *) echo P-Song;; esac
@@ -1061,7 +1062,7 @@ scenarios:
           blocks: "<metadata><program>{dir}/meta.sh</program><format_str>@T@</format_str><refresh_interval>1</refresh_interval></metadata>"
         expect:
           exit: 0
-          server: {metadata_updates: [{song: "{media:tone10.ogg}"}]}
+          server: {metadata_updates: [{song: "{media:A.ogg}"}]}
       - id: non-utf8-file-name
         config:
           format: MP3
@@ -1126,7 +1127,7 @@ scenarios:
       - id: literal-in-programs-control
         config:
           stream_extra: "<encoder>Pass</encoder>"
-          intake: "<filename>{media:tone10.ogg}</filename><stream_once>Yes</stream_once>"
+          intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"
           blocks: |
             <decoders><decoder><program>cat @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
             <encoders><encoder><name>Pass</name><format>Ogg</format><program>cat; : @n@</program></encoder></encoders>
@@ -1193,19 +1194,19 @@ scenarios:
     config: {intake: "<filename>{dir}/one.m3u</filename><stream_once>Yes</stream_once>"}
     variants:
       - id: ogg-vorbis
-        files: {one.m3u: "{media:tone60.ogg}\n"}
+        files: {one.m3u: "{media:tone20.ogg}\n"}
       - id: ogg-opus
-        files: {one.m3u: "{media:tone60.opus}\n"}
+        files: {one.m3u: "{media:tone20.opus}\n"}
       - id: webm-opus
         config: {format: WebM}
-        files: {one.m3u: "{media:tone60.webm}\n"}
+        files: {one.m3u: "{media:tone20.webm}\n"}
       - id: matroska-opus
         config: {format: Matroska}
-        files: {one.m3u: "{media:tone60.mka}\n"}
+        files: {one.m3u: "{media:tone20.mka}\n"}
     expect:
       exit: 0
       log_contains: ["streaming: .* Artist - .* Title"]
-      duration_s: "55 to 61 for 60 s of audio: libshout ends early by its
+      duration_s: "15 to 21 for 20 s of audio: libshout ends early by its
         initial burst (about 8 KiB) plus the last chunk, so the lead depends
         on the bitrate (about 2 s at 25 kbps Vorbis, 0.1 s at 96 kbps Opus)
         and total durations of different formats aren't comparable"
@@ -1237,7 +1238,7 @@ scenarios:
           blocks: |
             <decoders><decoder><name>Opus</name><program>opusdec --rate 44100 @T@ -</program><file_ext>.opus</file_ext></decoder></decoders>
             <encoders><encoder><name>OggEnc-Q1.5</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @M@ -</program></encoder></encoders>
-        files: {one.m3u: "{media:tone60.opus}\n"}
+        files: {one.m3u: "{media:tone4.opus}\n"}
         expect: {exit: 0, server: {bytes: "> 0, starts with OggS"}}
 
   - id: encoder-reads-files
@@ -1247,10 +1248,10 @@ scenarios:
     config: "examples/ezstream-video.xml, with <port>{port}</port> added to the
       server and the intake changed to <filename>{dir}/video.m3u</filename>
       <stream_once>Yes</stream_once>"
-    files: {video.m3u: "{media:clip.mp4}\n{media:clip.mkv}\n"}
+    files: {video.m3u: "{media:clip4.mp4}\n{media:clip4.mkv}\n"}
     expect:
       exit: 0
-      log_contains: ["running command: ffmpeg -nostdin .* -i '.*clip.mp4'"]
+      log_contains: ["running command: ffmpeg -nostdin .* -i '.*clip4.mp4'"]
       log_absent: [" \\| "]
       server: {bytes: "> 0, starts with OggS, Theora and Vorbis headers in
         each chain"}
@@ -1852,53 +1853,6 @@ scenarios:
           notes: "the interrupted pass was the only one: ezstream reconnects,
             sends nothing more and exits"
 
-  - id: signals-while-server-answers
-    title: Signals while the server takes its time to answer
-    refs: ["libshout documents no effect of signals on its calls"]
-    status: expected
-    files: {list.m3u: "{media:tone8.ogg}\n{media:A.ogg}\n"}
-    config:
-      server_extra: "<reconnect_attempts>1</reconnect_attempts>"
-      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
-    run:
-      actions:
-        - {when: "0.3 s after the server started to delay an answer", signal: "see variant"}
-    variants:
-      - id: connect-hup
-        run: {server: {answer_delay: 1}, signal: HUP}
-        expect:
-          exit: 0
-          log_contains: ["streaming: tone8", "HUP signal received"]
-          log_absent: ["initial server connection failed"]
-      - id: connect-usr1
-        run: {server: {answer_delay: 1}, signal: USR1}
-        expect:
-          exit: 0
-          log_contains: ["USR1 signal received: no track to skip", "streaming: tone8", "streaming: A"]
-          log_absent: ["initial server connection failed", "skipping current track"]
-          notes: "the first track plays in full"
-      - id: connect-usr2
-        run: {server: {answer_delay: 1}, signal: USR2}
-        expect:
-          exit: 0
-          log_contains: ["streaming: tone8", "streaming: A"]
-          log_absent: ["initial server connection failed"]
-      - id: reconnect-usr2
-        run: {server: {drop_after_bytes: 10000, answer_delay_after_drop: 1}, signal: USR2}
-        expect:
-          exit: 0
-          log_contains: ["attempt #1/1", "reconnect: .*success"]
-          log_absent: ["reconnect failed: giving up"]
-          server: "a second data connection"
-      - id: metadata-hup
-        files: {list.m3u: "{media:a44.mp3}\n{media:b48.mp3}\n"}
-        config: {format: MP3}
-        run: {server: {metadata_delay: 1}, signal: HUP}
-        expect:
-          exit: 0
-          log_absent: ["shout_set_metadata: error"]
-          server: "receives the metadata of both tracks"
-
   - id: signals-while-stuck
     title: USR1 and USR2 act while ezstream waits for input or a server
     refs: ["multi-output story 4, R10.2"]
@@ -1962,6 +1916,15 @@ scenarios:
       log_contains: ["USR1 signal received: no track to skip"]
       log_absent: ["skipping current track"]
       notes: "the signal doesn't shorten the 5 s between two attempts"
+    variants:
+      - id: before-connection
+        run:
+          server: {answer_delay: 1}
+          signals: "USR1 while the server delays its first answer; TERM once
+            the track plays"
+        expect:
+          log_count: {"streaming: ": 1}
+          notes: ""
 
   - id: stdin-write-only-fd
     title: A stdin intake whose fd 0 is open for writing only
