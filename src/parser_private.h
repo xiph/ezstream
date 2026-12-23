@@ -22,12 +22,9 @@
 #include <poll.h>
 #include <time.h>
 
-struct imsgbuf;
-
 struct parser_libc {
 	int	(*clock_gettime)(clockid_t, struct timespec *);
 	int	(*poll)(struct pollfd *, nfds_t, int);
-	int	(*imsgbuf_init)(struct imsgbuf *, int);
 };
 
 #ifdef EZ_TEST_HOOKS

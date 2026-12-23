@@ -24,6 +24,7 @@
 
 #include "cfg.h"
 #include "cfg_msg.h"
+#include "child_private.h"
 #include "log.h"
 #include "log_private.h"
 #include "parser.h"
@@ -157,7 +158,7 @@ stand_in_(char *argv[])
 	if (0 == strcmp(what, "no socket"))
 		return (no_socket_(open("/dev/null", O_RDWR), argv));
 	if (0 == strcmp(what, "no memory"))
-		parser_libc.imsgbuf_init = no_memory_;
+		child_libc.imsgbuf_init = no_memory_;
 	if (0 == strcmp(what, "no worker"))
 		(void)shutdown(PROCESS_PARENT_CHANNEL, SHUT_WR);
 	if (0 == strcmp(what, "stop"))

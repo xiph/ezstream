@@ -13,6 +13,8 @@ noinst_HEADERS	 = \
 	cfg_server.h \
 	cfg_stream.h \
 	cfgfile_xml.h \
+	child.h \
+	child_private.h \
 	cmdline.h \
 	control.h \
 	ezconfig0.h \
@@ -56,6 +58,7 @@ libcommon_test_la_LIBADD = @EZ_LIBS@ \
 	$(libcommon_test_la_DEPENDENCIES)
 
 libezstream_la_SOURCES = \
+	child.c \
 	cmdline.c \
 	control.c \
 	mdata.c \

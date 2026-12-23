@@ -9,6 +9,7 @@ TESTS		 = \
 	check_cfg_server \
 	check_cfg_stream \
 	check_cfgfile_xml \
+	check_child \
 	check_cmdline \
 	check_control \
 	check_imsg \
@@ -61,6 +62,11 @@ check_cfgfile_xml_SOURCES = check_cfgfile_xml.c hooks.c hooks.h
 check_cfgfile_xml_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_cfgfile_xml_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_cfgfile_xml_LDADD = $(check_cfgfile_xml_DEPENDENCIES) @CHECK_LIBS@
+
+check_child_SOURCES = check_child.c hooks.c hooks.h
+check_child_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_child_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_child_LDADD = $(check_child_DEPENDENCIES) @CHECK_LIBS@
 
 check_cmdline_SOURCES = check_cmdline.c
 check_cmdline_DEPENDENCIES = $(top_builddir)/src/libezstream.la

@@ -1,0 +1,144 @@
+/*
+ * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif /* HAVE_CONFIG_H */
+
+#include "compat.h"
+
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+#include <errno.h>
+#include <imsg.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "child.h"
+#include "child_private.h"
+#include "log.h"
+#include "process.h"
+#include "xalloc.h"
+
+#define CHILD_NUM_ARGS	4
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct child_libc	 child_libc = {
+	imsgbuf_init
+};
+
+static void	child_open_(struct imsgbuf *, int);
+static void	child_close_(struct child *);
+
+static void
+child_open_(struct imsgbuf *channel, int fd)
+{
+	if (0 > child_libc.imsgbuf_init(channel, fd)) {
+		log_syserr(ALERT, errno, "imsgbuf_init");
+		exit(1);
+	}
+}
+
+static void
+child_close_(struct child *c)
+{
+	(void)close(c->channel.fd);
+	imsgbuf_clear(&c->channel);
+}
+
+int
+child_start(struct child *c, const char *path, const char *name,
+    const char *option, const char *arg, int in)
+{
+	struct process_child	 started;
+	char			 title[32];
+	char			*args[CHILD_NUM_ARGS + 1];
+	int			 ret, error, i;
+
+	(void)snprintf(title, sizeof(title), "ezstream: %s", name);
+	args[0] = xstrdup(title);
+	args[1] = xstrdup(option);
+	args[2] = xstrdup(PACKAGE_VERSION);
+	args[3] = NULL != arg ? xstrdup(arg) : NULL;
+	args[4] = NULL;
+	ret = process_start_child(&started, path, args, in);
+	error = errno;
+	for (i = 0; i < CHILD_NUM_ARGS; i++)
+		xfree(args[i]);
+	if (0 > ret) {
+		log_error("cannot start the %s process: %s", name,
+		    strerror(error));
+		return (-1);
+	}
+
+	c->name = name;
+	c->pid = started.pid;
+	child_open_(&c->channel, started.channel);
+
+	return (0);
+}
+
+/* A child that ends with a status of its own has said why. */
+int
+child_end(struct child *c)
+{
+	int	status = 0;
+
+	child_close_(c);
+	(void)waitpid(c->pid, &status, 0);
+	if (!WIFSIGNALED(status))
+		return (WEXITSTATUS(status));
+
+	/* Asked to end, e.g. by killall(1), before its parent is. */
+	if (SIGTERM == WTERMSIG(status) || SIGINT == WTERMSIG(status))
+		(void)raise(WTERMSIG(status));
+	log_error("%s process ended by signal %d", c->name, WTERMSIG(status));
+
+	return (1);
+}
+
+void
+child_kill(struct child *c)
+{
+	child_close_(c);
+	(void)kill(c->pid, SIGKILL);
+	(void)waitpid(c->pid, NULL, 0);
+}
+
+int
+child_init(char *argv[], struct imsgbuf *channel)
+{
+	struct stat	st;
+
+	if (0 > fstat(PROCESS_PARENT_CHANNEL, &st) || !S_ISSOCK(st.st_mode)) {
+		log_error("%s: only ezstream itself uses this option", argv[1]);
+		return (-1);
+	}
+	if (0 != strcmp(argv[2], PACKAGE_VERSION)) {
+		log_error("this is ezstream %s, but ezstream %s started it; start ezstream again",
+		    PACKAGE_VERSION, argv[2]);
+		return (-1);
+	}
+	child_open_(channel, PROCESS_PARENT_CHANNEL);
+
+	return (0);
+}

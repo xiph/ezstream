@@ -1,0 +1,356 @@
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif /* HAVE_CONFIG_H */
+
+#include "compat.h"
+
+#include <sys/wait.h>
+
+#include <check.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <syslog.h>
+#include <unistd.h>
+
+#include "child.h"
+#include "child_private.h"
+#include "log.h"
+#include "log_private.h"
+#include "process.h"
+
+#include "hooks.h"
+
+#define TEST_TIMEOUT_S	60
+#define CHILD_LIMIT_S	50
+#define NUM_FDS 	64
+#define LOG		BUILDDIR "/check_child-messages"
+#define ROLE_ENV	"CHECK_CHILD_ROLE"
+
+Suite * child_suite(void);
+void	setup_checked(void);
+void	teardown_checked(void);
+
+static void	report_log_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
+static int	no_memory_(struct imsgbuf *, int);
+static int	stand_in_(int, char *[]);
+static int	open_fds_(void);
+static void	start_(struct child *, const char *, const char *);
+static void	expect_message_(struct child *, const char *);
+static void	expect_logged_(const char *);
+static void	expect_end_(const char *, int, const char *);
+static void	expect_nothing_left_(void);
+
+static const char		*role = "parent";
+static char			*self;
+static struct child_libc	 saved_libc;
+static int			 num_fds;
+
+static void
+report_log_(int priority, const char *fmt, va_list ap)
+{
+	FILE	*file = fopen(LOG, "a");
+
+	if (NULL == file)
+		abort();
+	(void)fprintf(file, "%s: %d: ", role, priority);
+	(void)vfprintf(file, fmt, ap);
+	(void)fprintf(file, "\n");
+	(void)fclose(file);
+}
+
+static int
+no_memory_(struct imsgbuf *buf, int fd)
+{
+	(void)buf;
+	(void)fd;
+	errno = ENOMEM;
+
+	return (-1);
+}
+
+/* The suite's own program is the child. */
+static int
+stand_in_(int argc, char *argv[])
+{
+	const char	*what = getenv(ROLE_ENV);
+	char		 text[256], input[16], old[] = "0.0";
+	struct imsgbuf	 channel;
+	ssize_t 	 n;
+	int		 ret;
+
+	role = "child";
+	log_libc.vsyslog = report_log_;
+	(void)alarm(CHILD_LIMIT_S);
+
+	if (0 == strcmp(what, "no channel"))
+		(void)close(PROCESS_PARENT_CHANNEL);
+	if (0 == strcmp(what, "no socket"))
+		(void)dup2(open("/dev/null", O_RDWR), PROCESS_PARENT_CHANNEL);
+	if (0 == strcmp(what, "old"))
+		argv[2] = old;
+	if (0 == strcmp(what, "no memory"))
+		child_libc.imsgbuf_init = no_memory_;
+	ret = child_init(argv, &channel);
+	if (0 != ret)
+		return (-1 == ret ? 5 : 6);
+
+	if (0 == strncmp(what, "exit ", 5)) {
+		imsgbuf_clear(&channel);
+		return (atoi(&what[5]));
+	}
+	if (0 == strncmp(what, "raise ", 6))
+		(void)raise(atoi(&what[6]));
+
+	n = read(STDIN_FILENO, input, sizeof(input) - 1);
+	input[0 < n ? n : 0] = '\0';
+	(void)snprintf(text, sizeof(text), "%d, %s, %s, %s, %s, %s", argc,
+	    argv[0], argv[1], argv[2], 3 < argc ? argv[3] : "", input);
+	(void)imsg_compose(&channel, 1, 0, 0, -1, text, strlen(text) + 1);
+	(void)imsgbuf_flush(&channel);
+	(void)signal(SIGTERM, SIG_IGN);
+	for (;;)
+		(void)pause();
+}
+
+static int
+open_fds_(void)
+{
+	int	fd, num = 0;
+
+	for (fd = 0; fd < NUM_FDS; fd++)
+		num += (-1 != fcntl(fd, F_GETFD));
+
+	return (num);
+}
+
+static void
+start_(struct child *c, const char *what, const char *arg)
+{
+	int	in[2];
+
+	ck_assert_int_eq(setenv(ROLE_ENV, what, 1), 0);
+	(void)unlink(LOG);
+	num_fds = open_fds_();
+	ck_assert_int_eq(pipe(in), 0);
+	ck_assert_int_eq(write(in[1], "input", 5), 5);
+	(void)fflush(NULL);
+	ck_assert_int_eq(child_start(c, self, "test", "-t", arg, in[0]), 0);
+	ck_assert_str_eq(c->name, "test");
+	ck_assert_int_eq(close(in[0]), 0);
+	ck_assert_int_eq(close(in[1]), 0);
+}
+
+static void
+expect_message_(struct child *c, const char *expected)
+{
+	struct imsg	msg;
+	char		text[256];
+
+	ck_assert_int_eq(imsgbuf_read(&c->channel), 1);
+	ck_assert_int_eq(imsgbuf_get(&c->channel, &msg), 1);
+	ck_assert_uint_eq(imsg_get_len(&msg), strlen(expected) + 1);
+	ck_assert_int_eq(imsg_get_data(&msg, text, imsg_get_len(&msg)), 0);
+	ck_assert_str_eq(text, expected);
+	imsg_free(&msg);
+}
+
+static void
+expect_logged_(const char *expected)
+{
+	char	 text[1024];
+	size_t	 len = 0;
+	FILE	*file = fopen(LOG, "r");
+
+	if (NULL != file) {
+		len = fread(text, 1, sizeof(text) - 1, file);
+		(void)fclose(file);
+	}
+	text[len] = '\0';
+	ck_assert_str_eq(text, expected);
+}
+
+static void
+expect_nothing_left_(void)
+{
+	ck_assert_int_eq(open_fds_(), num_fds);
+	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
+	ck_assert_int_eq(errno, ECHILD);
+}
+
+static void
+expect_end_(const char *what, int status, const char *logged)
+{
+	struct child	c;
+
+	start_(&c, what, NULL);
+	ck_assert_int_eq(child_end(&c), status);
+	expect_nothing_left_();
+	expect_logged_(logged);
+}
+
+START_TEST(test_child_start)
+{
+	struct child	c;
+
+	start_(&c, "", "argument");
+	expect_message_(&c, "4, ezstream: test, -t, " PACKAGE_VERSION
+	    ", argument, input");
+	child_kill(&c);
+	expect_nothing_left_();
+
+	start_(&c, "", NULL);
+	expect_message_(&c, "3, ezstream: test, -t, " PACKAGE_VERSION
+	    ", , input");
+	child_kill(&c);
+	expect_nothing_left_();
+	expect_logged_("");
+}
+END_TEST
+
+START_TEST(test_child_start_fails)
+{
+	struct child	c;
+	char		expected[256];
+
+	(void)unlink(LOG);
+	num_fds = open_fds_();
+	ck_assert_int_eq(child_start(&c, BUILDDIR "/check_child-missing",
+	    "test", "-t", NULL, STDIN_FILENO), -1);
+	expect_nothing_left_();
+	(void)snprintf(expected, sizeof(expected),
+	    "parent: 3: cannot start the test process: %s\n",
+	    strerror(ENOENT));
+	expect_logged_(expected);
+}
+END_TEST
+
+START_TEST(test_child_end)
+{
+	expect_end_("exit 0", 0, "");
+	expect_end_("exit 3", 3, "");
+	expect_end_("raise 9", 1,
+	    "parent: 3: test process ended by signal 9\n");
+}
+END_TEST
+
+START_TEST(test_child_end_asked)
+{
+	const int	signals[] = { SIGTERM, SIGINT };
+	char		what[16];
+	pid_t		pid;
+	int		i, status;
+
+	for (i = 0; i < 2; i++) {
+		(void)snprintf(what, sizeof(what), "raise %d", signals[i]);
+		(void)fflush(NULL);
+		pid = fork();
+		ck_assert_int_ge(pid, 0);
+		if (0 == pid) {
+			(void)signal(signals[i], SIG_DFL);
+			expect_end_(what, -1, "");
+			_exit(0);
+		}
+		ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+		ck_assert(WIFSIGNALED(status));
+		ck_assert_int_eq(WTERMSIG(status), signals[i]);
+		expect_logged_("");
+	}
+}
+END_TEST
+
+START_TEST(test_child_end_status_unknown)
+{
+	void	(*previous)(int);
+
+	previous = signal(SIGCHLD, SIG_IGN);
+	expect_end_("exit 3", 0, "");
+	(void)signal(SIGCHLD, previous);
+}
+END_TEST
+
+START_TEST(test_child_init_fails)
+{
+	const char	internal[] =
+			    "child: 3: -t: only ezstream itself uses this"
+			    " option\n";
+	char		expected[256];
+
+	expect_end_("no channel", 5, internal);
+	expect_end_("no socket", 5, internal);
+	expect_end_("old", 5, "child: 3: this is ezstream " PACKAGE_VERSION
+	    ", but ezstream 0.0 started it; start ezstream again\n");
+	(void)snprintf(expected, sizeof(expected),
+	    "child: 1: imsgbuf_init: %s\n", strerror(ENOMEM));
+	expect_end_("no memory", 1, expected);
+}
+END_TEST
+
+Suite *
+child_suite(void)
+{
+	Suite	*s;
+	TCase	*tc_child;
+
+	s = suite_create("Child");
+
+	tc_child = tcase_create("Child");
+	tcase_add_checked_fixture(tc_child, setup_checked, teardown_checked);
+	tcase_set_timeout(tc_child, TEST_TIMEOUT_S);
+	tcase_add_test(tc_child, test_child_start);
+	tcase_add_test(tc_child, test_child_start_fails);
+	tcase_add_test(tc_child, test_child_end);
+	tcase_add_test(tc_child, test_child_end_asked);
+	tcase_add_test(tc_child, test_child_end_status_unknown);
+	tcase_add_test(tc_child, test_child_init_fails);
+	suite_add_tcase(s, tc_child);
+
+	return (s);
+}
+
+void
+setup_checked(void)
+{
+	if (0 < log_init("check_child"))
+		ck_abort_msg("setup_checked failed");
+	hooks_capture_log();
+	log_libc.vsyslog = report_log_;
+	saved_libc = child_libc;
+}
+
+void
+teardown_checked(void)
+{
+	child_libc = saved_libc;
+	(void)unlink(LOG);
+	hooks_restore();
+	log_exit();
+}
+
+int
+main(int argc, char *argv[])
+{
+	int	 num_failed;
+	Suite	*s;
+	SRunner *sr;
+
+	if (1 < argc)
+		return (stand_in_(argc, argv));
+
+	self = argv[0];
+	s = child_suite();
+	sr = srunner_create(s);
+
+	srunner_run_all(sr, CK_NORMAL);
+	num_failed = srunner_ntests_failed(sr);
+	srunner_free(sr);
+
+	if (num_failed)
+		return (1);
+	return (0);
+}
