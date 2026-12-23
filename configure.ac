@@ -44,6 +44,7 @@ EZ_CFLAGS=""
 EZ_CPPFLAGS=""
 EZ_LDFLAGS=""
 EZ_LIBS=""
+IMSG_CFLAGS=""
 
 AC_SYS_LARGEFILE
 
@@ -67,6 +68,7 @@ if test -n "${GCC}"; then
 		  AX_CHECK_CFLAG([Wformat],
 			[AX_UNIQVAR_APPEND([EZ_CFLAGS], [-Wformat])], [])
 		])
+	AX_CHECK_CFLAG([Wno-conversion], [IMSG_CFLAGS="-Wno-conversion"], [])
 else
 	case "${host}" in
 	*-irix*)
@@ -201,6 +203,8 @@ AC_CHECK_FUNCS([ \
 ])
 
 AC_REPLACE_FUNCS([ \
+	explicit_bzero \
+	freezero \
 	getopt \
 	reallocarray \
 	strlcat \
@@ -214,6 +218,12 @@ AC_CHECK_FUNC([clock_gettime], [], [
 	])
 ])
 
+AC_CHECK_LIB([util], [imsgbuf_get], [
+	AC_DEFINE([HAVE_IMSG], [1], [Define to 1 if libutil has imsg.])
+	AX_UNIQVAR_PREPEND([EZ_LIBS], [-lutil])
+	use_imsg="libutil"
+], [use_imsg="bundled"])
+AM_CONDITIONAL([BUNDLED_IMSG], [test x"${use_imsg}" = "xbundled"])
 
 
 dnl ##################
@@ -231,6 +241,7 @@ AC_SUBST([EZ_CPPFLAGS])
 AC_SUBST([EZ_CFLAGS])
 AC_SUBST([EZ_LDFLAGS])
 AC_SUBST([EZ_LIBS])
+AC_SUBST([IMSG_CFLAGS])
 
 AC_CONFIG_FILES([
 	Makefile
@@ -256,6 +267,7 @@ ${PACKAGE_STRING} has been configured successfully.
 
 Configuration:
     Charset conversion support ......... : ${use_iconv}
+    imsg implementation ................ : ${use_imsg}
     Prefix ............................. : ${prefix}
     AddressSanitizer (for debugging) ... : ${want_asan}
 

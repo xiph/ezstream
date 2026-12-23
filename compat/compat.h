@@ -7,6 +7,14 @@
 
 #include <sys/types.h>
 
+#ifndef HAVE_EXPLICIT_BZERO
+void	explicit_bzero(void *, size_t);
+#endif /* !HAVE_EXPLICIT_BZERO */
+
+#ifndef HAVE_FREEZERO
+void	freezero(void *, size_t);
+#endif /* !HAVE_FREEZERO */
+
 #ifndef HAVE_GETOPT
 extern int	 opterr;
 extern int	 optind;
@@ -16,6 +24,21 @@ extern char	*optarg;
 
 int	getopt(int, char * const *, const char *);
 #endif /* !HAVE_GETOPT */
+
+#ifndef HAVE_IMSG
+# include <sys/queue.h>
+# include <limits.h>
+# include <stdint.h>
+
+# ifndef IOV_MAX
+#  define IOV_MAX	16	/* the least POSIX allows */
+# endif /* !IOV_MAX */
+
+# undef htonll
+# undef ntohll
+uint64_t htonll(uint64_t);
+uint64_t ntohll(uint64_t);
+#endif /* !HAVE_IMSG */
 
 #ifndef HAVE_STRLCAT
 size_t strlcat(char *, const char *, size_t);
