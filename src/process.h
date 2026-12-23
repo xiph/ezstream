@@ -38,7 +38,7 @@ char *	process_path(const char *);
 int	process_start(struct process *, const char *, const char *,
 	    char *const []);
 int	process_start_child(struct process_child *, const char *,
-	    char *const []);
+	    char *const [], int);
 int	process_rewatch(struct process *, const char *);
 void	process_unwatch(struct process *);
 int	process_group_exists(pid_t);

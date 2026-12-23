@@ -17,9 +17,9 @@
 #ifndef EZ_WORKER_H
 #define EZ_WORKER_H
 
-char **	worker_argv_create(char *[], int, int);
+char **	worker_argv_create(char *[], const char *, int, int);
 void	worker_argv_destroy(char *[]);
-int	worker_init(int *, char **[], int *);
+int	worker_init(int *, char **[], const char **, int *);
 
 int	worker_pipe(int [2]);
 int	worker_send_signal(int, int);

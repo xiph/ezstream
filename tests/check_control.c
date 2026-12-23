@@ -325,15 +325,18 @@ stand_in_watcher_(void)
 static int
 stand_in_(int argc, char *argv[])
 {
-	int	cfg_fd;
+	const char	*path;
+	int		 cfg_fd;
 
 	(void)alarm(WORKER_TIMEOUT_S);
-	if (1 != worker_init(&argc, &argv, &cfg_fd) || 3 != argc)
+	if (1 != worker_init(&argc, &argv, &path, &cfg_fd) || 3 != argc)
 		return (100);
 	if (0 == strcmp(argv[1], "exit"))
 		return (atoi(argv[2]));
 	if (0 == strcmp(argv[1], "config"))
 		return (stand_in_config_(cfg_fd));
+	if (0 == strcmp(argv[1], "path"))
+		return (0 == access(path, X_OK) ? 0 : 1);
 	if (0 == strcmp(argv[1], "relayed"))
 		return (stand_in_relayed_());
 	if (0 == strcmp(argv[1], "storm"))
@@ -714,6 +717,7 @@ START_TEST(test_control_status)
 	ck_assert_int_eq(run_(self, "exit", "0"), 0);
 	ck_assert_int_eq(run_(self, "exit", "3"), 3);
 	ck_assert_int_eq(run_(self, "config", ""), 0);
+	ck_assert_int_eq(run_(self, "path", ""), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 }
 END_TEST

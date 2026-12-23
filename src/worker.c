@@ -33,7 +33,7 @@
 #include "xalloc.h"
 
 #define WORKER_OPTION		"-W"
-#define WORKER_NUM_ARGS 	4
+#define WORKER_NUM_ARGS 	5
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -72,7 +72,7 @@ worker_str2fd_(const char *str, int *fd)
 }
 
 char **
-worker_argv_create(char *argv[], int cfg_fd, int signals)
+worker_argv_create(char *argv[], const char *path, int cfg_fd, int signals)
 {
 	char	**args;
 	size_t	  num;
@@ -83,8 +83,9 @@ worker_argv_create(char *argv[], int cfg_fd, int signals)
 	args[0] = worker_name;
 	args[1] = xstrdup(WORKER_OPTION);
 	args[2] = xstrdup(PACKAGE_VERSION);
-	args[3] = worker_fd2str_(cfg_fd);
-	args[4] = worker_fd2str_(signals);
+	args[3] = xstrdup(path);
+	args[4] = worker_fd2str_(cfg_fd);
+	args[5] = worker_fd2str_(signals);
 	memcpy(&args[WORKER_NUM_ARGS + 1], &argv[1],
 	    (num - 1) * sizeof(*args));
 
@@ -102,7 +103,7 @@ worker_argv_destroy(char *args[])
 }
 
 int
-worker_init(int *argc, char **argv[], int *cfg_fd)
+worker_init(int *argc, char **argv[], const char **path, int *cfg_fd)
 {
 	char	**args = *argv;
 
@@ -113,13 +114,14 @@ worker_init(int *argc, char **argv[], int *cfg_fd)
 		    PACKAGE_VERSION, args[2]);
 		return (-1);
 	}
-	if (0 > worker_str2fd_(args[3], cfg_fd) ||
-	    0 > worker_str2fd_(args[4], &worker_signals)) {
+	if (0 > worker_str2fd_(args[4], cfg_fd) ||
+	    0 > worker_str2fd_(args[5], &worker_signals)) {
 		log_error("%s: only ezstream itself uses this option",
 		    WORKER_OPTION);
 		return (-1);
 	}
 	(void)fcntl(worker_signals, F_SETFD, FD_CLOEXEC);
+	*path = args[3];
 
 	*argc -= WORKER_NUM_ARGS;
 	worker_args = xcalloc((size_t)*argc + 1, sizeof(*worker_args));

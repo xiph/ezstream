@@ -68,7 +68,7 @@ static void	process_exec_watcher_(const char *, const int [2], int);
 static void	process_exec_program_(const char *, char *const [], int, int,
 		    const sigset_t *);
 static void	process_exec_child_(const char *, char *const [], int, int,
-		    const sigset_t *);
+		    int, const sigset_t *);
 static int	process_started_(pid_t, const int [2], int);
 static int	process_start_watcher_(struct process *, const char *,
 		    const int [2]);
@@ -76,7 +76,7 @@ static int	process_add_watcher_(struct process *, const char *);
 static int	process_start_program_(struct process *, const char *,
 		    char *const [], const sigset_t *);
 static int	process_start_child_(struct process_child *, const char *,
-		    char *const [], const sigset_t *);
+		    char *const [], int, const sigset_t *);
 
 static int
 process_executable_(const char *path)
@@ -212,12 +212,13 @@ process_exec_program_(const char *path, char *const argv[], int lifeline,
 }
 
 static void
-process_exec_child_(const char *path, char *const argv[], int channel,
-    int report, const sigset_t *mask)
+process_exec_child_(const char *path, char *const argv[], int in,
+    int channel, int report, const sigset_t *mask)
 {
 	(void)signal(SIGHUP, SIG_IGN);
 	(void)signal(SIGUSR1, SIG_IGN);
 	(void)signal(SIGUSR2, SIG_IGN);
+	(void)dup2(in, STDIN_FILENO);
 	(void)dup2(channel, PROCESS_PARENT_CHANNEL);
 	(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, 0);
 	(void)sigprocmask(SIG_SETMASK, mask, NULL);
@@ -300,7 +301,7 @@ process_start_program_(struct process *p, const char *path,
  */
 static int
 process_start_child_(struct process_child *c, const char *path,
-    char *const argv[], const sigset_t *mask)
+    char *const argv[], int in, const sigset_t *mask)
 {
 	int	channel[2], report[2], error;
 
@@ -311,8 +312,8 @@ process_start_child_(struct process_child *c, const char *path,
 	else {
 		c->pid = process_libc.fork();
 		if (0 == c->pid)
-			process_exec_child_(path, argv, channel[1], report[1],
-			    mask);
+			process_exec_child_(path, argv, in, channel[1],
+			    report[1], mask);
 		error = process_started_(c->pid, report, 0);
 	}
 	c->channel = channel[0];
@@ -375,13 +376,13 @@ process_start(struct process *p, const char *self, const char *path,
 
 int
 process_start_child(struct process_child *c, const char *path,
-    char *const argv[])
+    char *const argv[], int in)
 {
 	sigset_t	previous;
 	int		error;
 
 	process_hold_signals_(&previous);
-	error = process_start_child_(c, path, argv, &previous);
+	error = process_start_child_(c, path, argv, in, &previous);
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 
 	if (0 == error)

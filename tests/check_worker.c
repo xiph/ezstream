@@ -24,11 +24,12 @@ void	teardown_checked(void);
 static void	expect_refused_(const char *, const char *, const char *,
 		    const char *);
 
-static char	name[] = "ezstream", option[] = "-c", file[] = "file";
+static char		 name[] = "ezstream", option[] = "-c", file[] = "file";
+static const char	*path;
 
 START_TEST(test_worker_argv)
 {
-	char	 *argv[4], *copy[8], **created, **args = copy;
+	char	 *argv[4], *copy[9], **created, **args = copy;
 	int	  cfg[2], signals[2], argc, cfg_fd;
 
 	argv[0] = name;
@@ -40,19 +41,21 @@ START_TEST(test_worker_argv)
 	ck_assert_int_eq(fcntl(signals[0], F_GETFD), 0);
 	ck_assert_int_eq(fcntl(signals[1], F_GETFD), FD_CLOEXEC);
 
-	created = worker_argv_create(argv, cfg[0], signals[0]);
+	created = worker_argv_create(argv, "/path/ezstream", cfg[0],
+	    signals[0]);
 	ck_assert_str_eq(created[0], "ezstream: worker");
 	ck_assert_str_eq(created[1], "-W");
 	ck_assert_str_eq(created[2], PACKAGE_VERSION);
-	ck_assert_ptr_eq(created[5], option);
-	ck_assert_ptr_eq(created[6], file);
-	ck_assert_ptr_eq(created[7], NULL);
+	ck_assert_ptr_eq(created[6], option);
+	ck_assert_ptr_eq(created[7], file);
+	ck_assert_ptr_eq(created[8], NULL);
 
 	memcpy(copy, created, sizeof(copy));
-	argc = 7;
-	ck_assert_int_eq(worker_init(&argc, &args, &cfg_fd), 1);
+	argc = 8;
+	ck_assert_int_eq(worker_init(&argc, &args, &path, &cfg_fd), 1);
 	/* ps(1) may show the arguments as they are now. */
 	ck_assert_int_eq(memcmp(copy, created, sizeof(copy)), 0);
+	ck_assert_str_eq(path, "/path/ezstream");
 	ck_assert_int_eq(cfg_fd, cfg[0]);
 	ck_assert_int_eq(argc, 3);
 	ck_assert_ptr_eq(args[0], created[0]);
@@ -81,7 +84,7 @@ END_TEST
 START_TEST(test_worker_not_requested)
 {
 	char	 worker[] = "-W", version[] = PACKAGE_VERSION, fd[] = "0";
-	char	*argv[6], **args = argv;
+	char	*argv[7], **args = argv;
 	int	 argc, cfg_fd;
 
 	argv[0] = name;
@@ -89,19 +92,21 @@ START_TEST(test_worker_not_requested)
 	argv[2] = file;
 	argv[3] = option;
 	argv[4] = file;
-	argv[5] = NULL;
-	argc = 5;
-	ck_assert_int_eq(worker_init(&argc, &args, &cfg_fd), 0);
-	ck_assert_int_eq(argc, 5);
+	argv[5] = file;
+	argv[6] = NULL;
+	argc = 6;
+	ck_assert_int_eq(worker_init(&argc, &args, &path, &cfg_fd), 0);
+	ck_assert_int_eq(argc, 6);
 	ck_assert_ptr_eq(args, argv);
 
 	argv[1] = worker;
 	argv[2] = version;
-	argv[3] = fd;
-	argv[4] = NULL;
-	argc = 4;
-	ck_assert_int_eq(worker_init(&argc, &args, &cfg_fd), 0);
-	ck_assert_int_eq(argc, 4);
+	argv[3] = file;
+	argv[4] = fd;
+	argv[5] = NULL;
+	argc = 5;
+	ck_assert_int_eq(worker_init(&argc, &args, &path, &cfg_fd), 0);
+	ck_assert_int_eq(argc, 5);
 	ck_assert_ptr_eq(args, argv);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 }
@@ -112,8 +117,8 @@ expect_refused_(const char *version, const char *cfg, const char *signals,
     const char *expected)
 {
 	char	 texts[4][64];
-	char	*argv[6], **args = argv;
-	int	 argc = 5, cfg_fd;
+	char	*argv[7], **args = argv;
+	int	 argc = 6, cfg_fd;
 
 	(void)snprintf(texts[0], sizeof(texts[0]), "-W");
 	(void)snprintf(texts[1], sizeof(texts[1]), "%s", version);
@@ -122,10 +127,11 @@ expect_refused_(const char *version, const char *cfg, const char *signals,
 	argv[0] = name;
 	argv[1] = texts[0];
 	argv[2] = texts[1];
-	argv[3] = texts[2];
-	argv[4] = texts[3];
-	argv[5] = NULL;
-	ck_assert_int_eq(worker_init(&argc, &args, &cfg_fd), -1);
+	argv[3] = file;
+	argv[4] = texts[2];
+	argv[5] = texts[3];
+	argv[6] = NULL;
+	ck_assert_int_eq(worker_init(&argc, &args, &path, &cfg_fd), -1);
 	ck_assert_str_eq(hooks_logged(), expected);
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 }

@@ -28,6 +28,7 @@
 #include "control.h"
 #include "log.h"
 #include "mdata.h"
+#include "parser.h"
 #include "playlist.h"
 #include "process.h"
 #include "reencode.h"
@@ -69,7 +70,7 @@ int		streamFile(stream_t, const char *);
 int		streamPlaylist(stream_t);
 int		ez_shutdown(int);
 static int	run_control(char *[]);
-static int	run_worker(int);
+static int	run_worker(const char *, int);
 
 void
 sig_handler(int sig)
@@ -600,7 +601,7 @@ run_control(char *argv[])
 }
 
 static int
-run_worker(int cfg_fd)
+run_worker(const char *path, int cfg_fd)
 {
 	int		 cont, stdinMode;
 	const char	*errstr;
@@ -611,10 +612,9 @@ run_worker(int cfg_fd)
 	cfg_intake_t	 cfg_intake;
 
 	if (0 > playlist_init() ||
-	    0 > cfg_file_reload(cfg_fd) ||
+	    0 > parser_load(path, cfg_fd) ||
 	    0 > stream_init())
 		return (ez_shutdown(1));
-	(void)close(cfg_fd);
 
 	log_set_verbosity(cfg_get_program_verbosity());
 
@@ -696,7 +696,8 @@ run_worker(int cfg_fd)
 int
 main(int argc, char *argv[])
 {
-	int	ret, is_worker, cfg_fd;
+	const char	*path;
+	int		 ret, is_worker, cfg_fd;
 
 	if (0 > util_open_std_fds()) {
 		log_syserr(ERROR, errno, "/dev/null");
@@ -709,10 +710,12 @@ main(int argc, char *argv[])
 		return (ez_shutdown(ret));
 	if (process_is_watcher(argc, argv))
 		return (ez_shutdown(process_watch()));
+	if (parser_is_requested(argc, argv))
+		return (ez_shutdown(parser_run(argv)));
 
-	if (0 > (is_worker = worker_init(&argc, &argv, &cfg_fd)) ||
+	if (0 > (is_worker = worker_init(&argc, &argv, &path, &cfg_fd)) ||
 	    0 > cmdline_parse(argc, argv, &ret))
 		return (ez_shutdown(ret));
 
-	return (is_worker ? run_worker(cfg_fd) : run_control(argv));
+	return (is_worker ? run_worker(path, cfg_fd) : run_control(argv));
 }

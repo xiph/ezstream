@@ -14,6 +14,7 @@ TESTS		 = \
 	check_imsg \
 	check_log \
 	check_mdata \
+	check_parser \
 	check_playlist \
 	check_process \
 	check_reencode \
@@ -83,6 +84,11 @@ check_mdata_SOURCES = check_mdata.c hooks.c hooks.h
 check_mdata_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_mdata_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_mdata_LDADD = $(check_mdata_DEPENDENCIES) @CHECK_LIBS@
+
+check_parser_SOURCES = check_parser.c hooks.c hooks.h
+check_parser_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_parser_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_parser_LDADD = $(check_parser_DEPENDENCIES) @CHECK_LIBS@
 
 check_playlist_SOURCES = check_playlist.c hooks.c hooks.h
 check_playlist_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS

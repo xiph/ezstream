@@ -73,7 +73,8 @@ static int	start_child_(struct process_child *, const char *);
 static int	socketpair_fail_(int, int, int, int [2]);
 static int	socketpair_as_channel_(int, int, int, int [2]);
 static int	pipe_swapped_(int [2]);
-static int	start_with_free_channel_(struct process_child *, const char *);
+static int	start_with_free_channel_(struct process_child *, const char *,
+		    const char *, int);
 static void	expect_child_failure_(const char *, int);
 static void	report_joined_(void);
 static int	stand_in_(void);
@@ -1024,7 +1025,7 @@ start_child_(struct process_child *c, const char *script)
 	argv[4] = arg;
 	argv[5] = NULL;
 	(void)fflush(NULL);
-	ret = process_start_child(c, "/bin/sh", argv);
+	ret = process_start_child(c, "/bin/sh", argv, STDIN_FILENO);
 	error = errno;
 	xfree(argv[2]);
 	errno = error;
@@ -1106,33 +1107,57 @@ pipe_swapped_(int fds[2])
 	return (0);
 }
 
+/* Any other input than the test's own gets the number of the channel, too. */
 static int
-start_with_free_channel_(struct process_child *c, const char *path)
+start_with_free_channel_(struct process_child *c, const char *path,
+    const char *script, int in)
 {
-	char	sh[] = "sh", option[] = "-c", script[] = "echo here >&3";
+	char	sh[] = "sh", option[] = "-c";
 	char	*argv[4];
 	int	saved, flags, ret, error;
 
 	argv[0] = sh;
 	argv[1] = option;
-	argv[2] = script;
+	argv[2] = xstrdup(script);
 	argv[3] = NULL;
 	flags = fcntl(PROCESS_PARENT_CHANNEL, F_GETFD);
 	saved = fcntl(PROCESS_PARENT_CHANNEL, F_DUPFD, FIRST_FD);
 	if (0 <= saved)
 		(void)fcntl(saved, F_SETFD, FD_CLOEXEC);
 	(void)close(PROCESS_PARENT_CHANNEL);
-	ret = process_start_child(c, path, argv);
+	if (STDIN_FILENO != in)
+		in = dup2(in, PROCESS_PARENT_CHANNEL);
+	ret = process_start_child(c, path, argv, in);
 	error = errno;
+	(void)close(PROCESS_PARENT_CHANNEL);
 	if (0 <= saved) {
 		(void)dup2(saved, PROCESS_PARENT_CHANNEL);
 		(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, flags);
 		(void)close(saved);
 	}
+	xfree(argv[2]);
 	errno = error;
 
 	return (ret);
 }
+
+START_TEST(test_process_start_child_input)
+{
+	struct process_child	c;
+	int			fds[2], num_fds;
+
+	num_fds = open_fds_();
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq(write(fds[1], "input\n", 6), 6);
+	ck_assert_int_eq(start_with_free_channel_(&c, "/bin/sh",
+	    "read line; echo $line >&3", fds[0]), 0);
+	expect_output_(c.channel, "input\n");
+	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
+	ck_assert_int_eq(close(fds[0]), 0);
+	ck_assert_int_eq(close(fds[1]), 0);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
 
 /* dup2() does nothing if both numbers are the same. */
 START_TEST(test_process_start_child_channel_number)
@@ -1140,7 +1165,8 @@ START_TEST(test_process_start_child_channel_number)
 	struct process_child	c;
 
 	process_libc.socketpair = socketpair_as_channel_;
-	ck_assert_int_eq(start_with_free_channel_(&c, "/bin/sh"), 0);
+	ck_assert_int_eq(start_with_free_channel_(&c, "/bin/sh",
+	    "echo here >&3", STDIN_FILENO), 0);
 	expect_output_(c.channel, "here\n");
 	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
 }
@@ -1152,7 +1178,8 @@ START_TEST(test_process_start_child_report_number)
 	int			ret, error;
 
 	process_libc.pipe = pipe_swapped_;
-	ret = start_with_free_channel_(&c, BUILDDIR "/check_process-missing");
+	ret = start_with_free_channel_(&c, BUILDDIR "/check_process-missing",
+	    "", STDIN_FILENO);
 	error = errno;
 	ck_assert_int_eq(ret, -1);
 	ck_assert_int_eq(error, ENOENT);
@@ -1213,7 +1240,7 @@ expect_child_failure_(const char *path, int error)
 	argv[0] = sh;
 	argv[1] = NULL;
 	num_fds = open_fds_();
-	ret = process_start_child(&c, path, argv);
+	ret = process_start_child(&c, path, argv, STDIN_FILENO);
 	ck_assert_int_eq(errno, error);
 	ck_assert_int_eq(ret, -1);
 	ck_assert_int_eq(open_fds_(), num_fds);
@@ -1300,6 +1327,7 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_rewatch_fails);
 	tcase_add_test(tc_process, test_process_start_child);
 	tcase_add_test(tc_process, test_process_start_child_channel_ends);
+	tcase_add_test(tc_process, test_process_start_child_input);
 	tcase_add_test(tc_process, test_process_start_child_channel_number);
 	tcase_add_test(tc_process, test_process_start_child_report_number);
 	tcase_add_test(tc_process, test_process_start_child_closes_channel);

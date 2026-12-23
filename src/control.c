@@ -427,7 +427,7 @@ control_run(char *argv[], int cfg_fd)
 		return (1);
 	}
 
-	args = worker_argv_create(argv, cfg_fd, signals[0]);
+	args = worker_argv_create(argv, path, cfg_fd, signals[0]);
 	ret = process_start(&worker, path, path, args);
 	if (0 > ret)
 		log_syserr(ERROR, errno, path);

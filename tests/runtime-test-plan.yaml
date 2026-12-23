@@ -842,6 +842,51 @@ scenarios:
         killall and pkill go by; their arguments start with the full path
         ezstream was started with, 'ezstream: worker' and 'ezstream: watcher'"
 
+  - id: parser-process
+    title: The process that reads the configuration gets into trouble
+    refs: ["multi-output story 4"]
+    status: expected
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"}
+    setup: "mkfifo -m 0600 {dir}/fifo.xml; write only the start of the
+      configuration into it and keep it open"
+    run:
+      command: "{ezstream} -vv -p {dir}/ezstream.pid -c {dir}/fifo.xml"
+      signals: "to 'ezstream: parser' while it reads"
+    variants:
+      - id: dies
+        run: {signals: KILL}
+        expect:
+          exit: 1
+          log_contains: ["parser process ended by signal 9"]
+          server: "no connection"
+          processes_left: none
+          notes: "the pidfile is gone"
+      - id: asked
+        run: {signals: TERM}
+        expect:
+          exit: 0
+          log_contains: ["INT or TERM signal received"]
+          log_absent: ["parser process ended"]
+          server: "no connection"
+          processes_left: none
+          notes: "the pidfile is gone"
+      - id: late-configuration
+        run: {signals: none, actions: "write the rest after the warning"}
+        expect:
+          exit: 0
+          log_contains: ["streaming: A"]
+          log_count: {"still waiting for parser process \\d+ to read": 1,
+            "waited \\d+ seconds for parser process": 1}
+          notes: "the warning comes after 10 s"
+      - id: stopped
+        run: {signals: "STOP, then CONT after the warning", actions: "write
+          the rest as soon as the process is stopped"}
+        expect:
+          exit: 0
+          log_contains: ["streaming: A"]
+          log_count: {"still waiting for parser process \\d+ to read": 1,
+            "waited \\d+ seconds for parser process": 1}
+
   - id: signals-to-every-process
     title: A signal to every ezstream process counts once
     refs: ["multi-output story 3, R6.3"]
