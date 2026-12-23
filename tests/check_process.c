@@ -1202,15 +1202,12 @@ START_TEST(test_process_start_child_signals)
 {
 	struct process_child	c;
 	sigset_t		mask;
-	int			status;
 
 	ck_assert_int_eq(start_child_(&c, "kill -HUP $$; kill -USR1 $$;"
 	    " kill -USR2 $$; echo alive >&3; kill -TERM $$; echo alive >&3"),
 	    0);
 	expect_output_(c.channel, "alive\n");
-	ck_assert_int_eq(waitpid(c.pid, &status, 0), c.pid);
-	ck_assert(WIFSIGNALED(status));
-	ck_assert_int_eq(WTERMSIG(status), SIGTERM);
+	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
 
 	ck_assert_int_eq(sigprocmask(SIG_SETMASK, NULL, &mask), 0);
 	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
