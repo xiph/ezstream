@@ -54,7 +54,8 @@ static void	expect_nothing_left_(void);
 static const char		*role = "parent";
 static char			*self;
 static struct child_libc	 saved_libc;
-static int			 num_fds, num_waits;
+static int			 num_fds, num_waits, was_open;
+static struct child		 killed;
 
 static void
 report_log_(int priority, const char *fmt, va_list ap)
@@ -346,6 +347,26 @@ START_TEST(test_child_init_fails)
 }
 END_TEST
 
+static pid_t
+waitpid_watch_(pid_t pid, int *status, int options)
+{
+	was_open = -1 != fcntl(killed.channel.fd, F_GETFD);
+
+	return (waitpid(pid, status, options));
+}
+
+/* A child that gets killed must not have the time to complain. */
+START_TEST(test_child_kill)
+{
+	start_(&killed, "", NULL);
+	child_libc.waitpid = waitpid_watch_;
+	child_kill(&killed);
+	ck_assert_int_eq(was_open, 1);
+	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
 START_TEST(test_child_compose)
 {
 	struct imsgbuf	from, to;
@@ -398,6 +419,7 @@ child_suite(void)
 	tcase_add_test(tc_child, test_child_end_asked);
 	tcase_add_test(tc_child, test_child_end_status_unknown);
 	tcase_add_test(tc_child, test_child_init_fails);
+	tcase_add_test(tc_child, test_child_kill);
 	tcase_add_test(tc_child, test_child_compose);
 	suite_add_tcase(s, tc_child);
 

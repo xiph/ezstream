@@ -1057,6 +1057,33 @@ START_TEST(test_process_start_shell)
 }
 END_TEST
 
+/* The worker ignores these, but a program has to deal with them itself. */
+START_TEST(test_process_start_shell_signals)
+{
+	static const struct {
+		int		 sig;
+		const char	*script;
+	}		tests[] = {
+		{ SIGHUP, "echo x; kill -HUP $$; echo alive" },
+		{ SIGUSR1, "echo x; kill -USR1 $$; echo alive" },
+		{ SIGUSR2, "echo x; kill -USR2 $$; echo alive" }
+	};
+	void		(*previous)(int);
+	size_t		i;
+	pid_t		pid;
+	int		fd;
+
+	for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+		previous = signal(tests[i].sig, SIG_IGN);
+		(void)fflush(NULL);
+		fd = process_start_shell(tests[i].script, 0, &pid);
+		(void)signal(tests[i].sig, previous);
+		ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
+		expect_output_(fd, "x\n");
+	}
+}
+END_TEST
+
 START_TEST(test_process_start_shell_fails)
 {
 	int	num_fds;
@@ -1390,6 +1417,7 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_rewatch);
 	tcase_add_test(tc_process, test_process_rewatch_fails);
 	tcase_add_test(tc_process, test_process_start_shell);
+	tcase_add_test(tc_process, test_process_start_shell_signals);
 	tcase_add_test(tc_process, test_process_start_shell_fails);
 	tcase_add_test(tc_process, test_process_start_child);
 	tcase_add_test(tc_process, test_process_start_child_channel_ends);

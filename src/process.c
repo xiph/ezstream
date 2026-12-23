@@ -62,7 +62,6 @@ static char	 process_shell_option[] = "-c";
 static int	process_executable_(const char *);
 static void	process_hold_signals_(sigset_t *);
 static int	process_pipe_(int [2]);
-static int	process_channel_(int [2]);
 static void	process_end_(pid_t);
 static void	process_limit_time_(unsigned int);
 static int	process_kill_group_(pid_t);
@@ -112,8 +111,8 @@ process_pipe_(int fds[2])
 	return (0);
 }
 
-static int
-process_channel_(int fds[2])
+int
+process_channel(int fds[2])
 {
 	if (0 > process_libc.socketpair(AF_UNIX, SOCK_STREAM, 0, fds))
 		return (-1);
@@ -235,6 +234,9 @@ process_exec_shell_(char *const argv[], int quiet, int output)
 {
 	int	fd;
 
+	(void)signal(SIGHUP, SIG_DFL);
+	(void)signal(SIGUSR1, SIG_DFL);
+	(void)signal(SIGUSR2, SIG_DFL);
 	(void)dup2(output, STDOUT_FILENO);
 	if (quiet) {
 		fd = open("/dev/null", O_RDWR);
@@ -324,7 +326,7 @@ process_start_child_(struct process_child *c, const char *path,
 {
 	int	channel[2], report[2], error;
 
-	if (0 > process_channel_(channel))
+	if (0 > process_channel(channel))
 		return (errno);
 	if (0 > process_pipe_(report))
 		error = errno;

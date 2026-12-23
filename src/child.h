@@ -35,6 +35,8 @@ void	child_kill(struct child *);
 
 int	child_init(char *[], struct imsgbuf *);
 
+void	child_open(struct imsgbuf *, int);
+
 void	child_compose(struct imsgbuf *, uint32_t, uint32_t, int,
 	    const void *, size_t);
 void	child_send(struct imsgbuf *, uint32_t, uint32_t, int, const void *,

@@ -567,6 +567,10 @@ scenarios:
         config: "as programs-running"
         files: "as programs-running"
         run: {signals: "only to 'ezstream: stream'"}
+      - id: intake-only
+        config: "as programs-running"
+        files: "as programs-running"
+        run: {signals: "only to 'ezstream: intake'"}
       - id: program-cleans-up
         config: "as programs-running"
         files:
@@ -753,7 +757,7 @@ scenarios:
         files: {dec.sh: "sleeps 30 s, then prints the file"}
 
   - id: stream-dies
-    title: ezstream ends with an error when the process that streams dies
+    title: ezstream ends with an error when its stream process dies
     refs: ["multi-output story 4"]
     status: expected
     config: {intake: "<filename>{media:tone60.ogg}</filename>"}
@@ -768,6 +772,23 @@ scenarios:
       - id: decoder-stalls
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
+
+  - id: intake-dies
+    title: ezstream ends with an error when its intake process dies
+    refs: ["multi-output story 4"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run: {signals: "KILL to 'ezstream: intake' once data flows"}
+    expect:
+      exit: 1
+      log_contains: ["intake process ended by signal 9"]
+      log_absent: ["worker process"]
+      processes_left: none
+      notes: "the pidfile is gone"
+    variants:
+      - id: server-stops-reading
+        config: "as shutdown/server-stops-reading"
+        notes: "the stream process is stuck in libshout meanwhile"
 
   - id: worker-stopped
     title: ezstream warns when its worker is stopped
@@ -786,13 +807,13 @@ scenarios:
       processes_left: none
     variants:
       - id: continued
-        run: {signals: "STOP; USR1 after the warning; CONT once more data has
-          arrived; TERM after the next track has started"}
+        run: {signals: "STOP; USR1 after the warning; CONT once the track has
+          started again and more data has arrived; TERM"}
         expect:
           exit_after_s: "well under 1"
           log_contains: ["USR1 signal received: skipping current track"]
           log_absent: ["were killed"]
-          notes: "data flows meanwhile; USR1 waits for CONT"
+          notes: "data flows meanwhile, and USR1 doesn't wait for CONT"
       - id: log-blocked
         run: {stderr: "a pipe that is full and never read", signals: "STOP;
           TERM 0.3 s later"}
@@ -864,10 +885,10 @@ scenarios:
     run: {signals: "TERM 1 s after the track starts"}
     expect:
       exit: 0
-      processes: "while streaming, four run the program file ezstream, which
+      processes: "while streaming, five run the program file ezstream, which
         killall and pkill go by; their arguments start with the full path
-        ezstream was started with, 'ezstream: worker', 'ezstream: stream' and
-        'ezstream: watcher'"
+        ezstream was started with, 'ezstream: worker', 'ezstream: intake',
+        'ezstream: stream' and 'ezstream: watcher'"
 
   - id: parser-process
     title: The process that reads the configuration gets into trouble
@@ -1588,7 +1609,7 @@ scenarios:
         files: {list.m3u: "{dir}/dir.ogg\n{media:tone8.ogg}\n"}
         expect:
           exit: 0
-          log_contains: ["sendStream: {dir}/dir.ogg: Is a directory"]
+          log_contains: ["{dir}/dir.ogg: Is a directory"]
           log_count: {"streaming: ": 2}
       - id: metadata-program-fails
         config: {blocks: "<metadata><program>{dir}/fail.sh</program></metadata>"}
@@ -1853,10 +1874,9 @@ scenarios:
         run: {server: {answer_delay: 1}, signal: USR1}
         expect:
           exit: 0
-          log_contains: ["streaming: tone8", "skipping current track", "streaming: A"]
-          log_absent: ["initial server connection failed"]
-          duration_s: "well under the first track's 8 s: the signal takes
-            effect as soon as streaming starts"
+          log_contains: ["USR1 signal received: no track to skip", "streaming: tone8", "streaming: A"]
+          log_absent: ["initial server connection failed", "skipping current track"]
+          notes: "the first track plays in full"
       - id: connect-usr2
         run: {server: {answer_delay: 1}, signal: USR2}
         expect:
@@ -1878,6 +1898,70 @@ scenarios:
           exit: 0
           log_absent: ["shout_set_metadata: error"]
           server: "receives the metadata of both tracks"
+
+  - id: signals-while-stuck
+    title: USR1 and USR2 act while ezstream waits for input or a server
+    refs: ["multi-output story 4, R10.2"]
+    status: expected
+    files:
+      list.m3u: "the same track three times"
+      meta.sh: "counts its runs, and prints its argument"
+    config:
+      intake: "<filename>{dir}/list.m3u</filename>"
+      blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"
+    run: {signals: "see variant; TERM once it has acted"}
+    notes: "ezstream ends with status 0 in every variant"
+    variants:
+      - id: decoder-stalls-usr1
+        config: "a decoder that sleeps for 5 s first"
+        expect:
+          log_contains: ["USR1 signal received: skipping current track"]
+          notes: "the next track starts about 2 s later, once ezstream has
+            waited for the decoder"
+      - id: decoder-stalls-usr2
+        config: "a decoder that sleeps for 5 s first"
+        expect: {log_contains: ["running metadata program: "]}
+      - id: metadata-unanswered-usr1
+        config: "MP3, and a server that never answers a metadata update"
+        expect: {log_contains: ["USR1 signal received: skipping current track"]}
+      - id: metadata-unanswered-usr2
+        config: "MP3, and a server that never answers a metadata update"
+        expect: {log_contains: ["running metadata program: "]}
+      - id: server-stops-reading-usr1
+        config: "Matroska, and a server that stops reading"
+        expect: {log_contains: ["USR1 signal received: skipping current track"]}
+      - id: server-stops-reading-usr2
+        config: "Matroska, and a server that stops reading"
+        expect: {log_contains: ["running metadata program: "]}
+      - id: stdin-stalls-usr1
+        config: "standard input that delivers nothing"
+        expect:
+          log_count: {"streaming: ": 2}
+          log_absent: ["skipping current track"]
+      - id: stdin-stalls-usr2
+        config: "standard input that delivers nothing"
+        expect: {log_contains: ["running metadata program: "]}
+      - id: server-reads-again
+        config: "Matroska, and a server that stops reading until USR1 has
+          been logged"
+        run: {signals: USR1}
+        expect:
+          server: "the first track ends early, and the next one follows"
+
+  - id: usr1-without-track
+    title: USR1 skips nothing while no track is playing
+    refs: ["multi-output story 4"]
+    status: expected
+    config: {intake: "<filename>{media:tone60.ogg}</filename>"}
+    run:
+      server: "goes away while the track plays, and returns"
+      signals: "USR1 between two attempts to reconnect; TERM once it is
+        connected again"
+    expect:
+      exit: 0
+      log_contains: ["USR1 signal received: no track to skip"]
+      log_absent: ["skipping current track"]
+      notes: "the signal doesn't shorten the 5 s between two attempts"
 
   - id: stdin-write-only-fd
     title: A stdin intake whose fd 0 is open for writing only

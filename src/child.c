@@ -49,12 +49,11 @@ struct child_libc	 child_libc = {
 	waitpid
 };
 
-static void	child_open_(struct imsgbuf *, int);
 static void	child_close_(struct child *);
 static int	child_wait_(const struct child *);
 
-static void
-child_open_(struct imsgbuf *channel, int fd)
+void
+child_open(struct imsgbuf *channel, int fd)
 {
 	if (0 > child_libc.imsgbuf_init(channel, fd)) {
 		log_syserr(ALERT, errno, "imsgbuf_init");
@@ -96,7 +95,7 @@ child_start(struct child *c, const char *path, const char *name,
 
 	c->name = name;
 	c->pid = started.pid;
-	child_open_(&c->channel, started.channel);
+	child_open(&c->channel, started.channel);
 
 	return (0);
 }
@@ -138,9 +137,9 @@ child_end(struct child *c)
 void
 child_kill(struct child *c)
 {
-	child_close_(c);
 	(void)kill(c->pid, SIGKILL);
 	(void)child_wait_(c);
+	child_close_(c);
 }
 
 int
@@ -158,7 +157,7 @@ child_init(char *argv[], struct imsgbuf *channel)
 		return (-1);
 	}
 	(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, FD_CLOEXEC);
-	child_open_(channel, PROCESS_PARENT_CHANNEL);
+	child_open(channel, PROCESS_PARENT_CHANNEL);
 
 	return (0);
 }

@@ -490,6 +490,7 @@ sender_run(stream_t stream, struct imsgbuf *channel)
 	if (0 == sender_connect_(s)) {
 		ret = sender_loop_(s);
 		stream_disconnect(stream);
+		log_info("exiting");
 	}
 	if (0 <= s->input)
 		(void)close(s->input);

@@ -37,6 +37,7 @@ struct process_child {
 char *	process_path(const char *);
 int	process_start(struct process *, const char *, const char *,
 	    char *const []);
+int	process_channel(int [2]);
 int	process_start_child(struct process_child *, const char *,
 	    char *const [], int);
 int	process_start_shell(const char *, int, pid_t *);

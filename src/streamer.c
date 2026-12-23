@@ -48,8 +48,6 @@
 #include "worker.h"
 #include "xalloc.h"
 
-#define STREAMER_OPTION 	"-S"
-#define STREAMER_NUM_ARGS	4
 #define STREAMER_PATIENCE_MS	2000
 
 #ifndef EZ_TEST_HOOKS
@@ -67,7 +65,15 @@ enum streamer_kind {
 	STREAMER_NUM_KINDS
 };
 
-static pid_t		streamer_pid;
+static const struct {
+	const char	*name;
+	const char	*option;
+	int		 argc;
+}			streamer_roles[] = {
+	{ "intake", "-I", 4 },
+	{ "stream", "-S", 3 }
+};
+
 static pid_t		streamer_programs[STREAMER_NUM_KINDS];
 static pid_t		*streamer_let_go;
 static size_t		streamer_num_let_go;
@@ -77,12 +83,11 @@ static int		streamer_running[STREAMER_NUM_KINDS];
 static int		streamer_status[STREAMER_NUM_KINDS];
 static char		*streamer_codec;
 
-static void	streamer_wake_(int);
 static void	streamer_child_ended_(int);
-static void	streamer_handle_signals_(void (*)(int));
 static void	streamer_handle_children_(void (*)(int));
 static void	streamer_open_(struct imsgbuf *);
-static int	streamer_start_(struct child *, const char *);
+static int	streamer_start_(struct child [], const char *);
+static int	streamer_introduce_(struct child []);
 static int	streamer_encodes_(void);
 static int	streamer_build_reencode_(struct imsg *, char **);
 static int	streamer_build_metadata_(struct imsg *, char **);
@@ -92,13 +97,15 @@ static void	streamer_start_program_(struct imsgbuf *, enum streamer_kind,
 		    const char *);
 static void	streamer_let_go_(void);
 static int	streamer_answer_(struct imsgbuf *, struct imsg *);
-static int	streamer_read_(struct imsgbuf *);
+static int	streamer_read_(struct imsgbuf *, enum streamer_role);
+static int	streamer_end_child_(struct child *, int);
 static void	streamer_collect_(struct imsgbuf *);
-static int	streamer_wait_(struct child *);
+static int	streamer_wait_(struct child []);
 static int	streamer_supervise_(const char *);
 static int	streamer_wait_until_(const struct timespec *);
 static int	streamer_next_(struct imsg *, const struct timespec *);
-static int	streamer_receive_(void);
+static int	streamer_receive_settings_(void);
+static int	streamer_receive_peer_(void);
 static void	streamer_give_up_(void);
 static int	streamer_await_(struct imsg *, const struct timespec *);
 static void	streamer_note_end_(struct imsg *);
@@ -107,16 +114,6 @@ static int	streamer_end_(enum streamer_kind, const struct timespec *);
 static int	streamer_request_(enum streamer_msg, uint32_t, const char *,
 		    size_t);
 static FILE *	streamer_query_(enum streamer_msg, uint32_t);
-
-/* The process that streams reads the signals itself, once one wakes it. */
-static void
-streamer_wake_(int sig)
-{
-	const int	saved_errno = errno;
-
-	(void)kill(streamer_pid, sig);
-	errno = saved_errno;
-}
 
 static void
 streamer_child_ended_(int sig)
@@ -128,19 +125,6 @@ streamer_child_ended_(int sig)
 	written = write(streamer_ended[1], "", 1);
 	(void)written;
 	errno = saved_errno;
-}
-
-static void
-streamer_handle_signals_(void (*handler)(int))
-{
-	static const int	signals[] = { SIGHUP, SIGUSR1, SIGUSR2 };
-	struct sigaction	act;
-	size_t			i;
-
-	memset(&act, 0, sizeof(act));
-	act.sa_handler = handler;
-	for (i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
-		(void)sigaction(signals[i], &act, NULL);
 }
 
 static void
@@ -160,20 +144,47 @@ streamer_open_(struct imsgbuf *channel)
 	(void)imsgbuf_set_maxsize(channel, STREAMER_MSG_MAX);
 }
 
+/* Only the intake process gets to know the signals. */
 static int
-streamer_start_(struct child *c, const char *path)
+streamer_start_(struct child c[], const char *path)
 {
 	const int	fd = worker_signals_fd();
 	char		signals[16];
-	int		ret;
+	int		i, ret = 0;
 
 	(void)snprintf(signals, sizeof(signals), "%d", fd);
-	(void)fcntl(fd, F_SETFD, 0);
-	ret = child_start(c, path, "stream", STREAMER_OPTION, signals,
-	    STDIN_FILENO);
+	for (i = 0; i < STREAMER_NONE && 0 == ret; i++) {
+		(void)fcntl(fd, F_SETFD,
+		    STREAMER_INTAKE == i ? 0 : FD_CLOEXEC);
+		ret = child_start(&c[i], path, streamer_roles[i].name,
+		    streamer_roles[i].option,
+		    STREAMER_INTAKE == i ? signals : NULL, STDIN_FILENO);
+	}
 	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	if (0 > ret && STREAMER_STREAM == i - 1)
+		child_kill(&c[STREAMER_INTAKE]);
 
 	return (ret);
+}
+
+/* Both get the settings, and a channel to each other. */
+static int
+streamer_introduce_(struct child c[])
+{
+	int	pair[2], i;
+
+	if (0 > process_channel(pair)) {
+		log_syserr(ERROR, errno, "socketpair");
+		return (-1);
+	}
+	for (i = 0; i < STREAMER_NONE; i++) {
+		streamer_open_(&c[i].channel);
+		cfg_msg_compose_program(&c[i].channel);
+		cfg_msg_compose(&c[i].channel);
+		child_send(&c[i].channel, STREAMER_PEER, 0, pair[i], NULL, 0);
+	}
+
+	return (0);
 }
 
 static int
@@ -188,8 +199,8 @@ streamer_encodes_(void)
 }
 
 /*
- * The process that streams parses media files and what servers send, so it
- * never gets to choose a command.  These functions return -1 for an invalid
+ * The intake process parses media files, so it never gets to choose a
+ * command.  These functions return -1 for an invalid
  * request.  A command that must not run is NULL, and has been logged.
  */
 static int
@@ -286,7 +297,7 @@ streamer_start_program_(struct imsgbuf *channel, enum streamer_kind kind,
 		child_send(channel, STREAMER_STARTED, 0, output, command, len);
 }
 
-/* The process that streams doesn't wait for its last decoder any more. */
+/* The intake process doesn't wait for its last decoder any more. */
 static void
 streamer_let_go_(void)
 {
@@ -321,9 +332,9 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 	return (1);
 }
 
-/* Returns 1, 0 when the process that streams has ended, or -1. */
+/* Returns 1, 0 when the other end has gone, or -1 for an invalid message. */
 static int
-streamer_read_(struct imsgbuf *channel)
+streamer_read_(struct imsgbuf *channel, enum streamer_role role)
 {
 	struct imsg	msg;
 	int		ret;
@@ -332,7 +343,8 @@ streamer_read_(struct imsgbuf *channel)
 	if (0 > ret && ECONNRESET == errno)
 		return (0);
 	while (0 < ret && 1 == imsgbuf_get(channel, &msg)) {
-		ret = streamer_answer_(channel, &msg);
+		ret = STREAMER_INTAKE == role ?
+		    streamer_answer_(channel, &msg) : -1;
 		imsg_free(&msg);
 	}
 
@@ -368,35 +380,67 @@ streamer_collect_(struct imsgbuf *channel)
 	}
 }
 
+static int
+streamer_end_child_(struct child *c, int is_valid)
+{
+	if (is_valid)
+		return (child_end(c));
+	child_kill(c);
+	log_error("%s process sent an invalid message", c->name);
+
+	return (1);
+}
+
 /*
- * Returns 0 when the process that streams has ended, or -1.  Without control,
- * nobody could end ezstream any more, so everything ends.
+ * A process that loses the other one ends with 0, so the first status that
+ * isn't says what happened.  Without control, nobody could end ezstream any
+ * more, so everything ends.
  */
 static int
-streamer_wait_(struct child *c)
+streamer_wait_(struct child c[])
 {
-	struct pollfd	fds[3];
-	int		ret = 1;
+	struct pollfd	fds[STREAMER_NONE + 2];
+	struct pollfd	*const control = &fds[STREAMER_NONE];
+	struct pollfd	*const ended = &fds[STREAMER_NONE + 1];
+	int		i, ret, left = STREAMER_NONE, status = 0;
 
-	fds[0].fd = c->channel.fd;
-	fds[0].events = POLLIN;
-	fds[1].fd = worker_signals_fd();
+	for (i = 0; i < STREAMER_NONE; i++) {
+		fds[i].fd = c[i].channel.fd;
+		fds[i].events = POLLIN;
+	}
+	control->fd = worker_signals_fd();
 	/* Needed on macOS, which reports only what it is asked for. */
-	fds[1].events = POLLHUP;
-	fds[2].fd = streamer_ended[0];
-	fds[2].events = POLLIN;
-	while (0 < ret) {
-		if (0 >= poll(fds, 3, -1))
+	control->events = POLLHUP;
+	ended->fd = streamer_ended[0];
+	ended->events = POLLIN;
+	while (0 < left && 0 == status) {
+		if (0 >= poll(fds, STREAMER_NONE + 2, -1))
 			continue;
-		if (fds[1].revents & POLLHUP)
+		if (control->revents & POLLHUP)
 			(void)kill(0, SIGKILL);
-		if (0 != fds[2].revents)
-			streamer_collect_(&c->channel);
-		if (0 != fds[0].revents)
-			ret = streamer_read_(&c->channel);
+		if (0 != ended->revents)
+			streamer_collect_(&c[STREAMER_INTAKE].channel);
+		for (i = 0; i < STREAMER_NONE && 0 == status; i++) {
+			if (0 == fds[i].revents)
+				continue;
+			ret = streamer_read_(&c[i].channel,
+			    (enum streamer_role)i);
+			if (0 < ret)
+				continue;
+			status = streamer_end_child_(&c[i], 0 == ret);
+			fds[i].fd = -1;
+			left--;
+			/* Nobody is left who asked for a program. */
+			if (STREAMER_INTAKE == i)
+				ended->fd = -1;
+		}
+	}
+	for (i = 0; i < STREAMER_NONE; i++) {
+		if (0 <= fds[i].fd)
+			child_kill(&c[i]);
 	}
 
-	return (ret);
+	return (status);
 }
 
 /* Returns 1 when there is something to read, or 0 some time after `start`. */
@@ -439,7 +483,7 @@ streamer_next_(struct imsg *msg, const struct timespec *start)
 }
 
 static int
-streamer_receive_(void)
+streamer_receive_settings_(void)
 {
 	struct imsg	msg;
 	int		ret;
@@ -452,6 +496,22 @@ streamer_receive_(void)
 	} while (0 == ret);
 
 	return (0 < ret ? 0 : -1);
+}
+
+/* Returns the channel to the other process. */
+static int
+streamer_receive_peer_(void)
+{
+	struct imsg	msg;
+	int		fd = -1;
+
+	if (0 > streamer_next_(&msg, NULL))
+		return (-1);
+	if (STREAMER_PEER == imsg_get_type(&msg))
+		fd = imsg_get_fd(&msg);
+	imsg_free(&msg);
+
+	return (fd);
 }
 
 static void
@@ -562,23 +622,15 @@ streamer_end_(enum streamer_kind kind, const struct timespec *start)
 static int
 streamer_supervise_(const char *path)
 {
-	struct child	c;
-	int		ret;
+	struct child	c[STREAMER_NONE];
+	int		i;
 
-	if (0 > streamer_start_(&c, path))
+	if (0 > streamer_start_(c, path))
 		return (1);
-	streamer_pid = c.pid;
-	streamer_handle_signals_(streamer_wake_);
-	streamer_open_(&c.channel);
-
-	cfg_msg_compose_program(&c.channel);
-	cfg_msg_compose(&c.channel);
-	ret = 0 > imsgbuf_flush(&c.channel) ? 0 : streamer_wait_(&c);
-	streamer_handle_signals_(SIG_IGN);
-	if (0 == ret)
-		return (child_end(&c));
-	child_kill(&c);
-	log_error("stream process sent an invalid message");
+	if (0 == streamer_introduce_(c))
+		return (streamer_wait_(c));
+	for (i = 0; i < STREAMER_NONE; i++)
+		child_kill(&c[i]);
 
 	return (1);
 }
@@ -660,28 +712,42 @@ streamer_query_end(FILE *output, const char *name)
 	return (util_check_status(name, streamer_status[STREAMER_QUERY]));
 }
 
-int
-streamer_is_requested(int argc, char *argv[])
+enum streamer_role
+streamer_requested(int argc, char *argv[])
 {
-	return (STREAMER_NUM_ARGS == argc &&
-	    0 == strcmp(argv[1], STREAMER_OPTION));
+	int	i;
+
+	for (i = 0; i < STREAMER_NONE; i++) {
+		if (streamer_roles[i].argc == argc &&
+		    0 == strcmp(argv[1], streamer_roles[i].option))
+			break;
+	}
+
+	return ((enum streamer_role)i);
 }
 
 int
-streamer_init(char *argv[])
+streamer_init(char *argv[], struct imsgbuf *peer)
 {
+	const char	*const intake = streamer_roles[STREAMER_INTAKE].option;
+	int		 fd;
+
 	if (0 > child_init(argv, &streamer_channel))
 		return (-1);
 	streamer_open_(&streamer_channel);
-	if (0 > worker_take_signals(argv[3])) {
+	if (0 == strcmp(argv[1], intake) &&
+	    0 > worker_take_signals(argv[3])) {
 		log_error("%s: only ezstream itself uses this option",
-		    STREAMER_OPTION);
+		    argv[1]);
 		return (-1);
 	}
-	if (0 > streamer_receive_()) {
+	if (0 > streamer_receive_settings_() ||
+	    0 > (fd = streamer_receive_peer_())) {
 		log_error("cannot read the settings");
 		return (-1);
 	}
+	child_open(peer, fd);
+	streamer_open_(peer);
 
 	return (0);
 }

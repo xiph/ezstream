@@ -5,12 +5,14 @@
 #include "compat.h"
 
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <check.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <imsg.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -42,6 +44,7 @@
 #define NUM_FDS 	64
 #define LOG		BUILDDIR "/check_streamer-messages"
 #define ROLE_ENV	"CHECK_STREAMER_ROLE"
+#define STREAM_ENV	"CHECK_STREAMER_STREAM"
 #define READY_ENV	"CHECK_STREAMER_READY"
 #define TRACK		BUILDDIR "/check_streamer-track.txt"
 #define MARKER		BUILDDIR "/check_streamer-marker"
@@ -50,10 +53,10 @@
 #define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
 #define PIDS		BUILDDIR "/check_streamer-pids"
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
-#define LET_GO		"stream: 4: program still running after its track:" \
+#define LET_GO		"intake: 4: program still running after its track:" \
 			    " cat '" TRACK "' | " LINGERS "\n"
-#define RUNNING 	"stream: 6: running command: cat '" TRACK "' | "
-#define INVALID 	"worker: 3: stream process sent an invalid message\n"
+#define RUNNING 	"intake: 6: running command: cat '" TRACK "' | "
+#define INVALID 	"worker: 3: intake process sent an invalid message\n"
 
 Suite * streamer_suite(void);
 void	setup_checked(void);
@@ -61,8 +64,8 @@ void	teardown_checked(void);
 
 static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
-static void	noop_(int);
-static int	relayed_(void);
+static int	signals_(void);
+static int	stream_stand_in_(const char *, struct imsgbuf *);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
 static int	track_(const char *, size_t);
@@ -86,6 +89,8 @@ static void	expect_end_(const char *, int, const char *);
 static void	start_alone_(struct child *, const char *, const char *);
 static void	configure_(const char *);
 static pid_t	fork_once_(void);
+static int	socketpair_twice_(int, int, int, int [2]);
+static void	stream_does_(const char *);
 static void	write_program_(const char *, const char *, mode_t);
 static void	configure_queries_(const char *);
 static void	answer_(const char *, int, const char *);
@@ -98,6 +103,7 @@ static char		**worker_args;
 static int		control[2];
 static struct process_libc	saved_process;
 static int		num_forks;
+static int		num_channels;
 static int		num_clocks;
 static char		timeouts[64];
 
@@ -114,30 +120,14 @@ report_log_(int priority, const char *fmt, va_list ap)
 	(void)fclose(file);
 }
 
-static void
-noop_(int sig)
-{
-	(void)sig;
-}
-
-/* The test has queued the signals; each only counts once it wakes us. */
+/* The worker must not end of them, and has nothing to pass on. */
 static int
-relayed_(void)
+signals_(void)
 {
-	struct sigaction	act;
-	sigset_t		set, previous;
-	size_t			i;
+	size_t	i;
 
-	memset(&act, 0, sizeof(act));
-	act.sa_handler = noop_;
 	for (i = 0; i < 3; i++) {
-		(void)sigemptyset(&set);
-		(void)sigaddset(&set, signals[i]);
-		(void)sigprocmask(SIG_BLOCK, &set, &previous);
-		(void)sigaction(signals[i], &act, NULL);
 		(void)kill(getppid(), signals[i]);
-		(void)sigsuspend(&previous);
-		(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 		if (signals[i] != worker_next_signal())
 			return (1);
 	}
@@ -156,8 +146,8 @@ report_settings_(void)
 	input[0 < n ? n : 0] = '\0';
 	log_error("%s, %u, %s, %s", NULL != s ? cfg_server_get_hostname(s) :
 	    "", cfg_get_program_verbosity(), input,
-	    FD_CLOEXEC == fcntl(worker_signals_fd(), F_GETFD) ? "closed" :
-	    "open");
+	    FD_CLOEXEC != fcntl(worker_signals_fd(), F_GETFD) ? "no signals" :
+	    "signals");
 }
 
 static mdata_t
@@ -367,6 +357,8 @@ let_go_(void)
 	(void)kill(lingering_(3), SIGKILL);
 	(void)close(output);
 	streamer_reencode_end();
+	/* The last number may be that of another one, which nobody waits for. */
+	end_lingering_(3);
 
 	return (0);
 }
@@ -383,7 +375,7 @@ patience_(void)
 	return (0);
 }
 
-/* What a process that streams should never ask for. */
+/* What the intake process should never ask for. */
 static void
 request_(const char *what)
 {
@@ -393,6 +385,15 @@ request_(const char *what)
 	struct imsgbuf	 channel;
 	uint32_t	 type = STREAMER_REENCODE, id = 0;
 	int		 i, num = NULL != strstr(what, "twice") ? 2 : 1;
+	char		 noise[64];
+	ssize_t 	 n;
+
+	if (0 == strcmp(what, "noise")) {
+		memset(noise, 'x', sizeof(noise));
+		n = write(PROCESS_PARENT_CHANNEL, noise, sizeof(noise));
+		(void)n;
+		return;
+	}
 
 	if (0 != strcmp(what, "nameless"))
 		strings[0] = TRACK;
@@ -421,34 +422,79 @@ request_(const char *what)
 	(void)imsgbuf_flush(&channel);
 }
 
-/* The suite's own program is the process that streams. */
+/* Waits for the end of the intake process, unless it has something to do. */
+static int
+stream_stand_in_(const char *what, struct imsgbuf *peer)
+{
+	struct imsg	msg;
+	int		descriptor = 0;
+
+	if (0 == strncmp(what, "raise ", 6))
+		(void)raise(atoi(&what[6]));
+	if (0 == strncmp(what, "exit ", 5))
+		return (atoi(&what[5]));
+	if (0 == strcmp(what, "noise") || 0 == strncmp(what, "request ", 8))
+		request_(0 == strcmp(what, "noise") ? what : &what[8]);
+	while (1 == imsgbuf_read(peer)) {
+		while (1 == imsgbuf_get(peer, &msg)) {
+			descriptor = 0 <= imsg_get_fd(&msg);
+			imsg_free(&msg);
+		}
+	}
+	if (0 == strcmp(what, "settings")) {
+		report_settings_();
+		log_error("%s descriptor", descriptor ? "a" : "no");
+		return (3);
+	}
+	if (0 == strcmp(what, "outlives a program")) {
+		while (0 != access(MARKER, F_OK))
+			(void)poll(NULL, 0, 1);
+		(void)poll(NULL, 0, 50);
+	}
+
+	return (0);
+}
+
+/* The suite's own program is the intake process, or the stream process. */
 static int
 stand_in_(int argc, char *argv[])
 {
-	const char	*what = getenv(ROLE_ENV);
-	char		 noise[64], old[] = "0.0";
-	ssize_t 	 n;
-	int		 ret;
+	const enum streamer_role requested = streamer_requested(argc, argv);
+	const char		*what = getenv(ROLE_ENV);
+	char			 old[] = "0.0";
+	static struct imsgbuf	 peer;
+	mdata_t 		 md;
+	ssize_t 		 n;
+	int			 ret;
 
-	role = "stream";
+	role = STREAMER_STREAM == requested ? "stream" : "intake";
 	log_libc.vsyslog = report_log_;
 	(void)alarm(STREAM_LIMIT_S);
-	if (!streamer_is_requested(argc, argv))
+	if (STREAMER_NONE == requested)
 		return (100);
+	if (STREAMER_STREAM == requested)
+		what = getenv(STREAM_ENV);
 
 	if (0 == strcmp(what, "raise early"))
 		(void)raise(SIGKILL);
 	if (0 == strcmp(what, "old"))
 		argv[2] = old;
-	ret = streamer_init(argv);
+	ret = streamer_init(argv, &peer);
 	if (0 != ret)
 		return (-1 == ret ? 5 : 6);
+	if (STREAMER_STREAM == requested)
+		return (stream_stand_in_(what, &peer));
 	if (0 == strcmp(what, "settings")) {
 		report_settings_();
-		return (3);
+		child_send(&peer, 1, 0, dup(STDIN_FILENO), NULL, 0);
+		return (0);
 	}
-	if (0 == strcmp(what, "relayed"))
-		return (relayed_());
+	if (0 == strcmp(what, "signals"))
+		return (signals_());
+	if (0 == strncmp(what, "exit ", 5))
+		return (atoi(&what[5]));
+	if (0 == strcmp(what, "wait"))
+		return (stream_stand_in_("", &peer));
 	log_set_verbosity(cfg_get_program_verbosity());
 	if (0 == strcmp(what, "tracks"))
 		return (0 == track_(TRACK, 0) && 0 == track_(TRACK, 0) ? 0 :
@@ -484,10 +530,13 @@ stand_in_(int argc, char *argv[])
 		n = write(atoi(getenv(READY_ENV)), "r", 1);
 		(void)n;
 	}
-	if (0 == strcmp(what, "noise")) {
-		memset(noise, 'x', sizeof(noise));
-		n = write(PROCESS_PARENT_CHANNEL, noise, sizeof(noise));
-		(void)n;
+	if (0 == strcmp(what, "noise"))
+		request_(what);
+	if (0 == strcmp(what, "leaves a program")) {
+		md = metadata_(TRACK, 0);
+		ret = streamer_reencode(md);
+		mdata_destroy(&md);
+		return (0 > ret ? 7 : 0);
 	}
 	(void)signal(SIGTERM, SIG_IGN);
 	for (;;)
@@ -503,6 +552,12 @@ open_fds_(void)
 		num += (-1 != fcntl(fd, F_GETFD));
 
 	return (num);
+}
+
+static void
+stream_does_(const char *what)
+{
+	ck_assert_int_eq(setenv(STREAM_ENV, what, 1), 0);
 }
 
 static int
@@ -553,21 +608,26 @@ expect_end_(const char *what, int status, const char *logged)
 	expect_logged_(logged);
 }
 
-START_TEST(test_streamer_is_requested)
+START_TEST(test_streamer_requested)
 {
-	char	 name[] = "ezstream", option[] = "-S", other[] = "-c";
-	char	 text[] = "text";
+	char	 name[] = "ezstream", intake[] = "-I", stream[] = "-S";
+	char	 other[] = "-c", text[] = "text";
 	char	*argv[6];
 
 	argv[0] = name;
-	argv[1] = option;
+	argv[1] = intake;
 	argv[2] = argv[3] = argv[4] = text;
 	argv[5] = NULL;
-	ck_assert_int_eq(streamer_is_requested(4, argv), 1);
-	ck_assert_int_eq(streamer_is_requested(3, argv), 0);
-	ck_assert_int_eq(streamer_is_requested(5, argv), 0);
+	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_INTAKE);
+	ck_assert_int_eq((int)streamer_requested(3, argv), STREAMER_NONE);
+	ck_assert_int_eq((int)streamer_requested(5, argv), STREAMER_NONE);
+	argv[1] = stream;
+	ck_assert_int_eq((int)streamer_requested(3, argv), STREAMER_STREAM);
+	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_NONE);
+	ck_assert_int_eq((int)streamer_requested(1, argv), STREAMER_NONE);
 	argv[1] = other;
-	ck_assert_int_eq(streamer_is_requested(4, argv), 0);
+	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_NONE);
+	ck_assert_int_eq((int)streamer_requested(3, argv), STREAMER_NONE);
 }
 END_TEST
 
@@ -587,7 +647,9 @@ START_TEST(test_streamer_settings)
 	ck_assert_int_eq(dup2(in[0], STDIN_FILENO), STDIN_FILENO);
 	ck_assert_int_eq(close(in[1]), 0);
 
-	expect_end_("settings", 3, "stream: 3: host, 2, input, closed\n");
+	stream_does_("settings");
+	expect_end_("settings", 3, "intake: 3: host, 2, input, signals\n"
+	    "stream: 3: host, 2, , no signals\nstream: 3: a descriptor\n");
 
 	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
 	ck_assert_int_eq(close(saved), 0);
@@ -602,13 +664,15 @@ START_TEST(test_streamer_signals)
 	for (i = 0; i < 3; i++)
 		ck_assert_int_eq(worker_send_signal(control[1], signals[i]),
 		    0);
-	expect_end_("relayed", 0, "");
+	expect_end_("signals", 0, "");
 }
 END_TEST
 
 START_TEST(test_streamer_dies)
 {
 	const char	expected[] =
+			    "worker: 3: intake process ended by signal 9\n";
+	const char	streams[] =
 			    "worker: 3: stream process ended by signal 9\n";
 	const size_t	len = 1000000;
 	char		*format;
@@ -622,6 +686,41 @@ START_TEST(test_streamer_dies)
 	ck_assert_int_eq(cfg_set_metadata_format_str(format, NULL), 0);
 	xfree(format);
 	expect_end_("raise early", 1, expected);
+
+	stream_does_("raise 9");
+	expect_end_("wait", 1, streams);
+	stream_does_("raise early");
+	expect_end_("wait", 1, streams);
+}
+END_TEST
+
+/* The first status that isn't 0 counts, and nobody waits for the other. */
+START_TEST(test_streamer_status)
+{
+	expect_end_("exit 0", 0, "");
+	expect_end_("exit 4", 4, "");
+	stream_does_("exit 5");
+	expect_end_("wait", 5, "");
+	expect_end_("", 5, "");
+	stream_does_("exit 0");
+	expect_end_("wait", 0, "");
+}
+END_TEST
+
+/* A program ends when the intake process, which started it, has gone. */
+START_TEST(test_streamer_outlives_program)
+{
+	configure_("cat; exec >&-; sleep 0.1; echo >" MARKER);
+	(void)unlink(MARKER);
+	stream_does_("outlives a program");
+	ck_assert_int_eq(setenv(ROLE_ENV, "leaves a program", 1), 0);
+	(void)unlink(LOG);
+	(void)fflush(NULL);
+	ck_assert_int_eq(streamer_run(self), 0);
+	ck_assert_int_gt(waitpid(-1, NULL, 0), 0);
+	expect_logged_(RUNNING "cat; exec >&-; sleep 0.1; echo >" MARKER
+	    "\n");
+	ck_assert_int_eq(unlink(MARKER), 0);
 }
 END_TEST
 
@@ -647,8 +746,14 @@ END_TEST
 
 START_TEST(test_streamer_invalid)
 {
-	expect_end_("noise", 1,
-	    INVALID);
+	expect_end_("noise", 1, INVALID);
+	stream_does_("noise");
+	expect_end_("wait", 1,
+	    "worker: 3: stream process sent an invalid message\n");
+	configure_("cat");
+	stream_does_("request valid");
+	expect_end_("wait", 1,
+	    "worker: 3: stream process sent an invalid message\n");
 }
 END_TEST
 
@@ -683,6 +788,28 @@ START_TEST(test_streamer_control_gone)
 }
 END_TEST
 
+static pid_t
+fork_once_(void)
+{
+	if (0 == num_forks--)
+		errno = EAGAIN;
+	else if (0 <= num_forks)
+		return (fork());
+
+	return (-1);
+}
+
+/* Fails after one channel for each process. */
+static int
+socketpair_twice_(int domain, int type, int protocol, int pair[2])
+{
+	if (0 < num_channels--)
+		return (socketpair(domain, type, protocol, pair));
+	errno = EMFILE;
+
+	return (-1);
+}
+
 START_TEST(test_streamer_start_fails)
 {
 	char	expected[256];
@@ -691,45 +818,81 @@ START_TEST(test_streamer_start_fails)
 	ck_assert_int_eq(streamer_run(BUILDDIR "/check_streamer-missing"), 1);
 	ck_assert_int_eq(fcntl(worker_signals_fd(), F_GETFD), FD_CLOEXEC);
 	(void)snprintf(expected, sizeof(expected),
-	    "worker: 3: cannot start the stream process: %s\n",
+	    "worker: 3: cannot start the intake process: %s\n",
 	    strerror(ENOENT));
 	expect_logged_(expected);
+
+	process_libc.fork = fork_once_;
+	(void)snprintf(expected, sizeof(expected),
+	    "worker: 3: cannot start the stream process: %s\n",
+	    strerror(EAGAIN));
+	expect_end_("", 1, expected);
+	process_libc.fork = saved_process.fork;
+
+	process_libc.socketpair = socketpair_twice_;
+	num_channels = 2;
+	(void)snprintf(expected, sizeof(expected),
+	    "worker: 3: socketpair: %s\n", strerror(EMFILE));
+	expect_end_("", 1, expected);
 }
 END_TEST
 
+/* As the worker starts the intake process, but the test is its worker. */
 static void
-start_alone_(struct child *c, const char *option, const char *fd)
+start_alone_(struct child *c, const char *what, const char *fd)
 {
-	ck_assert_int_eq(setenv(ROLE_ENV, "", 1), 0);
+	ck_assert_int_eq(fcntl(control[0], F_SETFD, 0), 0);
+	ck_assert_int_eq(setenv(ROLE_ENV, what, 1), 0);
 	(void)unlink(LOG);
 	(void)fflush(NULL);
-	ck_assert_int_eq(child_start(c, self, "stream", option, fd,
+	ck_assert_int_eq(child_start(c, self, "intake", "-I", fd,
 	    STDIN_FILENO), 0);
+	imsgbuf_allow_fdpass(&c->channel);
 }
 
 START_TEST(test_streamer_init_fails)
 {
+	const char	unread[] = "intake: 3: cannot read the settings\n";
 	struct child	c;
 
-	expect_end_("old", 5, "stream: 3: this is ezstream " PACKAGE_VERSION
+	expect_end_("old", 5, "intake: 3: this is ezstream " PACKAGE_VERSION
 	    ", but ezstream 0.0 started it; start ezstream again\n");
 
-	start_alone_(&c, "-S", "0");
+	start_alone_(&c, "", "0");
 	ck_assert_int_eq(child_end(&c), 5);
-	expect_logged_("stream: 3: -S: only ezstream itself uses this"
+	expect_logged_("intake: 3: -I: only ezstream itself uses this"
 	    " option\n");
 
-	ck_assert_int_eq(fcntl(control[0], F_SETFD, 0), 0);
-	start_alone_(&c, "-S", worker_args[5]);
+	start_alone_(&c, "", worker_args[5]);
 	ck_assert_int_eq(child_end(&c), 5);
-	expect_logged_("stream: 3: cannot read the settings\n");
+	expect_logged_(unread);
 
-	start_alone_(&c, "-S", worker_args[5]);
+	start_alone_(&c, "", worker_args[5]);
 	ck_assert_int_eq(imsg_compose(&c.channel, UINT16_MAX, 0, 0, -1, NULL,
 	    0), 1);
 	ck_assert_int_eq(imsgbuf_flush(&c.channel), 0);
 	ck_assert_int_eq(child_end(&c), 5);
-	expect_logged_("stream: 3: cannot read the settings\n");
+	expect_logged_(unread);
+
+	/* Nobody to talk to. */
+	start_alone_(&c, "", worker_args[5]);
+	cfg_msg_compose(&c.channel);
+	ck_assert_int_eq(imsgbuf_flush(&c.channel), 0);
+	ck_assert_int_eq(child_end(&c), 5);
+	expect_logged_(unread);
+
+	start_alone_(&c, "", worker_args[5]);
+	cfg_msg_compose(&c.channel);
+	child_send(&c.channel, STREAMER_PEER, 0, -1, NULL, 0);
+	ck_assert_int_eq(child_end(&c), 5);
+	expect_logged_(unread);
+
+	start_alone_(&c, "", worker_args[5]);
+	cfg_msg_compose(&c.channel);
+	child_send(&c.channel, STREAMER_STARTED, 0, dup(STDIN_FILENO), NULL,
+	    0);
+	ck_assert_int_eq(child_end(&c), 5);
+	expect_logged_(unread);
 }
 END_TEST
 
@@ -760,15 +923,15 @@ START_TEST(test_streamer_reencode)
 {
 	configure_("cat");
 	expect_end_("tracks", 0,
-	    RUNNING "cat\nstream: 3: content, closed, running\n"
-	    RUNNING "cat\nstream: 3: content, closed, running\n");
+	    RUNNING "cat\nintake: 3: content, closed, running\n"
+	    RUNNING "cat\nintake: 3: content, closed, running\n");
 
 	configure_("cat; exec >&-; sleep 0.2; echo >" MARKER);
 	expect_end_("tracks", 0,
 	    RUNNING "cat; exec >&-; sleep 0.2; echo >" MARKER
-	    "\nstream: 3: content, closed, ended\n"
+	    "\nintake: 3: content, closed, ended\n"
 	    RUNNING "cat; exec >&-; sleep 0.2; echo >" MARKER
-	    "\nstream: 3: content, closed, ended\n");
+	    "\nintake: 3: content, closed, ended\n");
 }
 END_TEST
 
@@ -790,11 +953,11 @@ START_TEST(test_streamer_reencode_let_go)
 	configure_(LINGERS);
 	(void)unlink(PIDS);
 	expect_end_("let go", 0,
-	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
 	    " running\n"
-	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
 	    " running\n"
-	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
 	    " running\n"
 	    RUNNING LINGERS "\n");
 }
@@ -805,9 +968,9 @@ START_TEST(test_streamer_reencode_patience)
 	configure_(LINGERS);
 	(void)unlink(PIDS);
 	expect_end_("patience", 0,
-	    RUNNING LINGERS "\n" LET_GO "stream: 3: content, closed,"
+	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
 	    " running\n"
-	    "stream: 3: timeouts 2000 500 0\n");
+	    "intake: 3: timeouts 2000 500 0\n");
 }
 END_TEST
 
@@ -817,9 +980,9 @@ START_TEST(test_streamer_reencode_skipped)
 	configure_("cat; cat /dev/zero");
 	ck_assert_int_eq(cfg_set_program_quiet_stderr(1, NULL), 0);
 	expect_end_("tracks", 0,
-	    RUNNING "cat; cat /dev/zero\nstream: 3: content, closed,"
+	    RUNNING "cat; cat /dev/zero\nintake: 3: content, closed,"
 	    " running\n"
-	    RUNNING "cat; cat /dev/zero\nstream: 3: content, closed,"
+	    RUNNING "cat; cat /dev/zero\nintake: 3: content, closed,"
 	    " running\n");
 }
 END_TEST
@@ -831,7 +994,7 @@ START_TEST(test_streamer_reencode_refused)
 	    "worker: 3: cannot decode: a.unknown: unsupported file extension"
 	    " .unknown\n"
 	    "worker: 3: b: cannot determine file type\n"
-	    RUNNING "cat\nstream: 3: content, closed, running\n");
+	    RUNNING "cat\nintake: 3: content, closed, running\n");
 }
 END_TEST
 
@@ -875,15 +1038,15 @@ START_TEST(test_streamer_queries)
 	ck_assert_int_eq(cfg_set_program_verbosity(3, NULL), 0);
 	real = realpath(METADATA, NULL);
 	(void)snprintf(expected, sizeof(expected),
-	    "stream: 7: running command: '%s' artist\n"
-	    "stream: 3: <artist>, 0\n", real);
+	    "intake: 7: running command: '%s' artist\n"
+	    "intake: 3: <artist>, 0\n", real);
 	free(real);
 	expect_end_("query", 0, expected);
 	ck_assert_int_eq(cfg_set_program_verbosity(2, NULL), 0);
 	expect_end_("queries", 0,
-	    "stream: 3: <artist>, 0\nstream: 3: <album>, 0\n"
-	    "stream: 3: <title>, 0\nstream: 3: <>, 0\n"
-	    "stream: 3: next, 0\n");
+	    "intake: 3: <artist>, 0\nintake: 3: <album>, 0\n"
+	    "intake: 3: <title>, 0\nintake: 3: <>, 0\n"
+	    "intake: 3: next, 0\n");
 
 	configure_queries_("echo text; exit 3");
 	s = cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT);
@@ -895,14 +1058,14 @@ START_TEST(test_streamer_queries)
 	ck_assert_int_eq(cfg_intake_set_filename(i, cfg_get_intakes(),
 	    METADATA, NULL), 0);
 	expect_end_("queries", 0,
-	    "stream: 3: a: exited with error code 3\nstream: 3: text, -1\n"
-	    "stream: 3: b: exited with error code 3\nstream: 3: text, -1\n"
-	    "stream: 3: c: exited with error code 3\nstream: 3: text, -1\n"
-	    "stream: 3: d: exited with error code 3\nstream: 3: text, -1\n"
-	    "stream: 3: e: exited with error code 3\nstream: 3: text, -1\n");
+	    "intake: 3: a: exited with error code 3\nintake: 3: text, -1\n"
+	    "intake: 3: b: exited with error code 3\nintake: 3: text, -1\n"
+	    "intake: 3: c: exited with error code 3\nintake: 3: text, -1\n"
+	    "intake: 3: d: exited with error code 3\nintake: 3: text, -1\n"
+	    "intake: 3: e: exited with error code 3\nintake: 3: text, -1\n");
 
 	configure_queries_("echo text; cat /dev/zero 2>/dev/null; exit 0");
-	expect_end_("query", 0, "stream: 3: text, 0\n");
+	expect_end_("query", 0, "intake: 3: text, 0\n");
 }
 END_TEST
 
@@ -910,9 +1073,9 @@ START_TEST(test_streamer_queries_meanwhile)
 {
 	configure_queries_("echo text; exec >&-; sleep 0.2");
 	expect_end_("queries meanwhile", 0,
-	    RUNNING "cat\nstream: 3: text, 0\n"
-	    RUNNING "cat\nstream: 3: text, 0\nstream: 3: next, 0\n"
-	    RUNNING "cat\nstream: 3: text, 0\n");
+	    RUNNING "cat\nintake: 3: text, 0\n"
+	    RUNNING "cat\nintake: 3: text, 0\nintake: 3: next, 0\n"
+	    RUNNING "cat\nintake: 3: text, 0\n");
 }
 END_TEST
 
@@ -935,24 +1098,15 @@ START_TEST(test_streamer_queries_refused)
 }
 END_TEST
 
-static pid_t
-fork_once_(void)
-{
-	if (0 == num_forks++)
-		return (fork());
-	errno = EAGAIN;
-
-	return (-1);
-}
-
 START_TEST(test_streamer_reencode_fails)
 {
 	char	expected[512];
 
 	configure_("cat");
 	process_libc.fork = fork_once_;
+	num_forks = 2;
 	(void)snprintf(expected, sizeof(expected), RUNNING "cat\n"
-	    "stream: 3: execution error: cat '" TRACK "' | cat: %s\n",
+	    "intake: 3: execution error: cat '" TRACK "' | cat: %s\n",
 	    strerror(EAGAIN));
 	expect_end_("failed", 0, expected);
 }
@@ -961,9 +1115,9 @@ END_TEST
 START_TEST(test_streamer_reencode_long_metadata)
 {
 	configure_("cat");
-	expect_end_("long", 0, "stream: 3: cannot reencode: " TRACK
+	expect_end_("long", 0, "intake: 3: cannot reencode: " TRACK
 	    ": metadata longer than 1048576 bytes\n"
-	    RUNNING "cat\nstream: 3: content, closed, running\n");
+	    RUNNING "cat\nintake: 3: content, closed, running\n");
 }
 END_TEST
 
@@ -1063,23 +1217,16 @@ answer_(const char *command, int output, const char *logged)
 	struct child	c;
 	struct imsg	msg;
 
-	ck_assert_int_eq(fcntl(control[0], F_SETFD, 0), 0);
-	ck_assert_int_eq(setenv(ROLE_ENV, "tracks", 1), 0);
-	(void)unlink(LOG);
-	(void)fflush(NULL);
-	ck_assert_int_eq(child_start(&c, self, "stream", "-S", worker_args[5],
-	    STDIN_FILENO), 0);
+	start_alone_(&c, "tracks", worker_args[5]);
 	cfg_msg_compose(&c.channel);
-	ck_assert_int_eq(imsgbuf_flush(&c.channel), 0);
+	child_send(&c.channel, STREAMER_PEER, 0, dup(STDIN_FILENO), NULL, 0);
 	ck_assert_int_eq(imsgbuf_read(&c.channel), 1);
 	ck_assert_int_eq(imsgbuf_get(&c.channel, &msg), 1);
 	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_REENCODE);
 	imsg_free(&msg);
-	if (NULL != command) {
-		imsgbuf_allow_fdpass(&c.channel);
+	if (NULL != command)
 		child_send(&c.channel, STREAMER_STARTED, 0, output, command,
 		    strlen(command) + 1);
-	}
 	if (0 > output && NULL != command)
 		ck_assert_int_eq(imsgbuf_read(&c.channel), 0);
 	ck_assert_int_eq(child_end(&c), 1);
@@ -1089,7 +1236,7 @@ answer_(const char *command, int output, const char *logged)
 START_TEST(test_streamer_reencode_without_worker)
 {
 	const char	expected[] =
-			    "stream: 3: no valid answer from the worker"
+			    "intake: 3: no valid answer from the worker"
 			    " process\n";
 	int		output;
 
@@ -1132,10 +1279,12 @@ streamer_suite(void)
 	tcase_add_checked_fixture(tc_streamer, setup_checked,
 	    teardown_checked);
 	tcase_set_timeout(tc_streamer, TEST_TIMEOUT_S);
-	tcase_add_test(tc_streamer, test_streamer_is_requested);
+	tcase_add_test(tc_streamer, test_streamer_requested);
 	tcase_add_test(tc_streamer, test_streamer_settings);
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_dies);
+	tcase_add_test(tc_streamer, test_streamer_status);
+	tcase_add_test(tc_streamer, test_streamer_outlives_program);
 	tcase_add_test(tc_streamer, test_streamer_asked);
 	tcase_add_test(tc_streamer, test_streamer_invalid);
 	tcase_add_test(tc_streamer, test_streamer_reencode);
@@ -1185,14 +1334,15 @@ setup_checked(void)
 	hooks_trust_environment();
 	hooks_capture_log();
 	log_libc.vsyslog = report_log_;
-	for (i = 0; i < 3; i++)
-		(void)sigaction(signals[i], NULL, &saved_actions[i]);
 	/* As control does for all of ezstream's processes. */
 	memset(&act, 0, sizeof(act));
 	act.sa_handler = SIG_IGN;
+	for (i = 0; i < 3; i++)
+		(void)sigaction(signals[i], &act, &saved_actions[i]);
 	(void)sigaction(SIGPIPE, &act, &saved_sigpipe);
 	saved_process = process_libc;
-	num_forks = 0;
+	num_forks = 1;
+	stream_does_("");
 }
 
 void
@@ -1209,6 +1359,7 @@ teardown_checked(void)
 	(void)unlink(METADATA);
 	(void)unlink(PLAYLIST);
 	(void)unlink(PIDS);
+	(void)unlink(MARKER);
 	worker_argv_destroy(worker_args);
 	(void)close(control[0]);
 	(void)close(control[1]);

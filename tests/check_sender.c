@@ -414,7 +414,8 @@ START_TEST(test_sender_tracks)
 	    "2000 > play 100\n2441 send 100 b\n2441 < ended\n"
 	    "2441 > play 0\n2441 < ended\n"
 	    "2441 > play 4096\n2465 send 4096 d\n2465 < ended\n"
-	    "2465 > hang-up\n2465 close\n";
+	    "2465 > hang-up\n2465 close\n"
+	    "2465 log 6: exiting\n";
 
 	expect_(script, 0, expected);
 	read_errors = 2;
@@ -435,7 +436,8 @@ START_TEST(test_sender_live)
 
 	expect_(script, 0, CONNECTED "0 > live 1000\n500 > more 5000\n"
 	    "500 send 4096 a\n3000 > cut\n3000 send 1904 a\n3000 < ended\n"
-	    "3000 > hang-up\n3000 close\n");
+	    "3000 > hang-up\n3000 close\n"
+	    "3000 log 6: exiting\n");
 }
 END_TEST
 
@@ -467,13 +469,16 @@ START_TEST(test_sender_skip)
 
 	expect_(stalled, 0, CONNECTED "0 > live 1000\n700 > skip\n"
 	    "700 < ended\n700 > cut\n700 > play 100\n700 send 100 b\n"
-	    "700 < ended\n700 > hang-up\n700 close\n");
+	    "700 < ended\n700 > hang-up\n700 close\n"
+	    "700 log 6: exiting\n");
 	expect_(waiting, 0, CONNECTED "0 > play 10000\n0 send 4096 a\n"
 	    "500 > skip\n500 < ended\n500 > play 100\n1000 send 100 b\n"
-	    "1000 < ended\n1000 > hang-up\n1000 close\n");
+	    "1000 < ended\n1000 > hang-up\n1000 close\n"
+	    "1000 log 6: exiting\n");
 	expect_(without_track, 0, CONNECTED "0 > skip\n0 > update x\n"
 	    "0 > again\n10 > play 100\n10 send 100 a\n10 < ended\n"
-	    "10 > hang-up\n10 close\n");
+	    "10 > hang-up\n10 close\n"
+	    "10 log 6: exiting\n");
 }
 END_TEST
 
@@ -508,13 +513,15 @@ START_TEST(test_sender_stuck)
 	expect_(skip, 0, CONNECTED "0 > play 10000\n0 send 4096 a\n"
 	    "1000 send 4096 a\n3000 > update x\n4000 > skip\n8000 goes on\n"
 	    "8000 < ended\n8000 > play 100\n8000 send 100 b\n8000 < ended\n"
-	    "8000 > hang-up\n8000 close\n");
+	    "8000 > hang-up\n8000 close\n"
+	    "8000 log 6: exiting\n");
 	expect_(updates, 0, CONNECTED "0 > play 9000\n0 send 4096 a\n"
 	    "1000 send 4096 a\n3000 > update x\n4000 > update y\n"
 	    "8000 goes on\n"
 	    "8000 log 6: stream metadata: artist=\"Artist\" title=\"y\"\n"
 	    "8000 metadata\n8000 log 6: new metadata: Info\n"
-	    "8000 send 808 a\n8000 < ended\n8000 > hang-up\n8000 close\n");
+	    "8000 send 808 a\n8000 < ended\n8000 > hang-up\n8000 close\n"
+	    "8000 log 6: exiting\n");
 	fail_at = 2;
 	expect_(lost, 0, CONNECTED "0 > play 10000\n0 send 4096 a\n"
 	    "1000 send fails 4096 a\n3000 > update x\n4000 > skip\n"
@@ -522,7 +529,8 @@ START_TEST(test_sender_stuck)
 	    "8000 close\n8000 < lost\n" RECONNECT(8000, "1")
 	    "8000 open\n8000 log 5: reconnect: localhost: success\n"
 	    "8000 < connected\n8000 > play 100\n8000 send 100 b\n"
-	    "8000 < ended\n8000 > hang-up\n8000 close\n");
+	    "8000 < ended\n8000 > hang-up\n8000 close\n"
+	    "8000 log 6: exiting\n");
 }
 END_TEST
 
@@ -550,7 +558,8 @@ START_TEST(test_sender_metadata)
 	    "1000 send 904 a\n1000 < ended\n1000 > play 100\n"
 	    "1000 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "1000 metadata\n1000 log 4: shout_set_metadata: error -1\n"
-	    "1220 send 100 b\n1220 < ended\n1220 > hang-up\n1220 close\n";
+	    "1220 send 100 b\n1220 < ended\n1220 > hang-up\n1220 close\n"
+	    "1220 log 6: exiting\n";
 
 	/* Files in other formats than MP3 carry their own. */
 	expect_(script, 0, CONNECTED "0 > play 5000\n0 send 4096 a\n"
@@ -558,7 +567,8 @@ START_TEST(test_sender_metadata)
 	    "500 log 6: stream metadata: artist=\"Artist\" title=\"x\"\n"
 	    "500 metadata\n500 log 6: new metadata: Info\n600 > update x\n"
 	    "1000 send 904 a\n1000 < ended\n1000 > play 100\n1220 send 100 b\n"
-	    "1220 < ended\n1220 > hang-up\n1220 close\n");
+	    "1220 < ended\n1220 > hang-up\n1220 close\n"
+	    "1220 log 6: exiting\n");
 
 	use_format_("mp3");
 	expect_(script, 0, CONNECTED "0 > play 5000\n"
@@ -569,7 +579,8 @@ START_TEST(test_sender_metadata)
 	    "1000 send 904 a\n1000 < ended\n1000 > play 100\n"
 	    "1000 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "1000 metadata\n1220 send 100 b\n1220 < ended\n"
-	    "1220 > hang-up\n1220 close\n");
+	    "1220 > hang-up\n1220 close\n"
+	    "1220 log 6: exiting\n");
 
 	metadata_error = SHOUTERR_INSANE;
 	expect_(script, 0, refused);
@@ -599,7 +610,8 @@ START_TEST(test_sender_stdin)
 	    "0 metadata\n0 send 4096 a\n400 > again\n"
 	    "400 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "400 metadata\n1500 > cut\n1500 send 1904 a\n1500 < ended\n"
-	    "1500 > hang-up\n1500 close\n");
+	    "1500 > hang-up\n1500 close\n"
+	    "1500 log 6: exiting\n");
 
 	metadata_error = SHOUTERR_INSANE;
 	expect_(refused, 0, CONNECTED "0 > play 6000\n"
@@ -608,13 +620,15 @@ START_TEST(test_sender_stdin)
 	    "0 > play 100\n"
 	    "0 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "0 metadata\n0 log 4: shout_set_metadata: error -1\n0 < refused\n"
-	    "0 > hang-up\n0 close\n");
+	    "0 > hang-up\n0 close\n"
+	    "0 log 6: exiting\n");
 
 	/* Without a metadata program. */
 	tags[1] = NULL;
 	expect_(script, 0, CONNECTED "0 > live 6000\n0 send 4096 a\n"
 	    "400 > again\n1500 > cut\n1500 send 1904 a\n1500 < ended\n"
-	    "1500 > hang-up\n1500 close\n");
+	    "1500 > hang-up\n1500 close\n"
+	    "1500 log 6: exiting\n");
 }
 END_TEST
 
@@ -650,11 +664,13 @@ START_TEST(test_sender_reconnect)
 	    RECONNECT(11000, "3") "11000 open\n"
 	    "11000 log 5: reconnect: localhost: success\n11000 < connected\n"
 	    "11000 > play 5000\n11000 send 4096 b\n12000 send 904 b\n"
-	    "12000 < ended\n12000 > hang-up\n12000 close\n");
+	    "12000 < ended\n12000 > hang-up\n12000 close\n"
+	    "12000 log 6: exiting\n");
 	expect_(script, 0, expected);
 
 	(void)snprintf(expected, sizeof(expected), "%s%s", lost,
-	    "3000 > hang-up\n3000 close\n");
+	    "3000 > hang-up\n3000 close\n"
+	    "3000 log 6: exiting\n");
 	expect_(gone, 0, expected);
 }
 END_TEST
@@ -679,7 +695,8 @@ START_TEST(test_sender_gives_up)
 	    "0 log 4: stream: default: connect: [localhost]:8000\n"
 	    RECONNECT(5000, "2/2") "5000 open fails\n"
 	    "5000 log 4: stream: default: connect: [localhost]:8000\n"
-	    "5000 log 4: reconnect failed: giving up\n5000 close\n");
+	    "5000 log 4: reconnect failed: giving up\n5000 close\n"
+	    "5000 log 6: exiting\n");
 }
 END_TEST
 
@@ -710,7 +727,7 @@ START_TEST(test_sender_invalid)
 		script[0].what = bad[i];
 		(void)snprintf(expected, sizeof(expected), CONNECTED "0 > %s\n"
 		    "0 log 3: the intake process sent an invalid message\n"
-		    "0 close\n", bad[i]);
+		    "0 close\n0 log 6: exiting\n", bad[i]);
 		expect_(script, 1, expected);
 	}
 
@@ -720,7 +737,8 @@ START_TEST(test_sender_invalid)
 	expect_(script, 1, CONNECTED "0 > play 5000\n0 send 4096 a\n"
 	    "500 > play 100\n"
 	    "500 log 3: the intake process sent an invalid message\n"
-	    "500 close\n");
+	    "500 close\n"
+	    "500 log 6: exiting\n");
 }
 END_TEST
 
@@ -739,11 +757,13 @@ START_TEST(test_sender_hang_up)
 	};
 
 	expect_(script, 0, CONNECTED "0 > play 5000\n0 send 4096 a\n"
-	    "500 > hang-up\n500 close\n");
+	    "500 > hang-up\n500 close\n"
+	    "500 log 6: exiting\n");
 	deaf = 1;
 	expect_(unread, 0, "0 open\n"
 	    "0 log 5: connected: http://localhost:8000/m\n"
-	    "0 > play 5000\n0 send 4096 a\n500 > hang-up\n500 close\n");
+	    "0 > play 5000\n0 send 4096 a\n500 > hang-up\n500 close\n"
+	    "500 log 6: exiting\n");
 }
 END_TEST
 
@@ -757,13 +777,15 @@ START_TEST(test_sender_read_fails)
 	char		expected[1024];
 
 	(void)snprintf(expected, sizeof(expected), CONNECTED "0 > directory\n"
-	    "0 log 3: /dir/file.ogg: %s\n0 < ended\n0 > hang-up\n0 close\n",
+	    "0 log 3: /dir/file.ogg: %s\n0 < ended\n0 > hang-up\n0 close\n"
+	    "0 log 6: exiting\n",
 	    strerror(EISDIR));
 	expect_(script, 0, expected);
 
 	script[0].what = "write-only";
 	(void)snprintf(expected, sizeof(expected), CONNECTED "0 > write-only\n"
-	    "0 log 3: /dir/file.ogg: %s\n0 < ended\n0 > hang-up\n0 close\n",
+	    "0 log 3: /dir/file.ogg: %s\n0 < ended\n0 > hang-up\n0 close\n"
+	    "0 log 6: exiting\n",
 	    strerror(EBADF));
 	expect_(script, 0, expected);
 
@@ -772,13 +794,15 @@ START_TEST(test_sender_read_fails)
 	    "0 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "0 metadata\n"
 	    "0 log 5: no (more) data available on standard input\n"
-	    "0 < ended\n0 > hang-up\n0 close\n");
+	    "0 < ended\n0 > hang-up\n0 close\n"
+	    "0 log 6: exiting\n");
 
 	script[0].what = "directory";
 	(void)snprintf(expected, sizeof(expected), CONNECTED "0 > directory\n"
 	    "0 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "0 metadata\n0 log 3: standard input: %s\n0 < ended\n"
-	    "0 > hang-up\n0 close\n", strerror(EISDIR));
+	    "0 > hang-up\n0 close\n0 log 6: exiting\n",
+	    strerror(EISDIR));
 	expect_(script, 0, expected);
 }
 END_TEST
@@ -793,7 +817,8 @@ START_TEST(test_sender_status)
 	};
 	const char		expected[] = CONNECTED "0 > play 5000\n"
 	    "0 send 4096 a\n1000 send 904 a\n1000 < ended\n1000 > play 100\n"
-	    "1220 send 100 b\n1220 < ended\n1220 > hang-up\n1220 close\n";
+	    "1220 send 100 b\n1220 < ended\n1220 > hang-up\n1220 close\n"
+	    "1220 log 6: exiting\n";
 
 	hooks_capture_stdout(OUTPUT);
 	expect_(script, 0, expected);
