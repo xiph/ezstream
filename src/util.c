@@ -57,8 +57,6 @@ struct util_libc	 util_libc = {
 	fflush,
 	atexit,
 	stat,
-	pclose,
-	popen,
 	nl_langinfo,
 	open
 };
@@ -504,25 +502,10 @@ util_trusted_program(const char *path)
 	return (resolved);
 }
 
-FILE *
-util_popen(const char *command)
-{
-	/* popen() does not set errno reliably ... */
-	errno = ENOMEM;
-
-	return (util_libc.popen(command, "r"));
-}
-
+/* What wait(2) says about a program: returns 0 if it was successful. */
 int
-util_pclose(FILE *fp, const char *name)
+util_check_status(const char *name, int status)
 {
-	int	status;
-
-	status = util_libc.pclose(fp);
-	if (0 > status) {
-		log_error("%s: %s", name, strerror(errno));
-		return (-1);
-	}
 	if (WIFSIGNALED(status)) {
 		log_error("%s: exited with signal %d", name, WTERMSIG(status));
 		return (-1);

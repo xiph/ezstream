@@ -9,6 +9,7 @@
 #include "xalloc.h"
 
 #include "hooks.h"
+#include "programs.h"
 
 #define TEST01	SRCDIR "/test01-artist+album+title.ogg"
 #define TEST02	SRCDIR "/test02-whitespace.ogg"
@@ -150,6 +151,7 @@ setup_checked(void)
 		ck_abort_msg("setup_checked failed");
 
 	hooks_trust_environment();
+	programs_run_directly();
 	hooks_codeset("UTF-8");
 	hooks_capture_log();
 }
@@ -157,6 +159,7 @@ setup_checked(void)
 void
 teardown_checked(void)
 {
+	programs_restore();
 	hooks_restore();
 	log_exit();
 	cfg_exit();

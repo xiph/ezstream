@@ -171,38 +171,6 @@ hooks_next_fd(void)
 	return (fd);
 }
 
-FILE *
-hooks_popen_fail(const char *command, const char *mode)
-{
-	(void)command;
-	(void)mode;
-
-	return (NULL);
-}
-
-FILE *
-hooks_popen_unreadable(const char *command, const char *mode)
-{
-	int	 fds[2];
-	FILE	*fp;
-
-	(void)command;
-	(void)mode;
-
-	ck_assert_int_eq(pipe(fds), 0);
-	ck_assert_int_eq(close(fds[0]), 0);
-	fp = fdopen(fds[1], "w");
-	ck_assert_ptr_ne(fp, NULL);
-
-	return (fp);
-}
-
-int
-hooks_pclose_fclose(FILE *fp)
-{
-	return (fclose(fp));
-}
-
 int
 hooks_exchange_settings(void)
 {

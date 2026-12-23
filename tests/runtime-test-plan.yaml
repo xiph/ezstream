@@ -787,7 +787,7 @@ scenarios:
     variants:
       - id: continued
         run: {signals: "STOP; USR1 after the warning; CONT once more data has
-          arrived; TERM after the message about USR1"}
+          arrived; TERM after the next track has started"}
         expect:
           exit_after_s: "well under 1"
           log_contains: ["USR1 signal received: skipping current track"]
@@ -915,7 +915,7 @@ scenarios:
             "waited \\d+ seconds for parser process": 1}
 
   - id: program-environment
-    title: Decoders and encoders get nothing else than popen(3) would give them
+    title: Programs get nothing else than popen(3) would give them
     refs: ["multi-output story 4"]
     status: expected
     config:
@@ -934,6 +934,16 @@ scenarios:
       - id: quiet
         run: {args: "-q"}
         expect: {notes: "standard error is /dev/null"}
+      - id: queries
+        config:
+          intake: "<type>program</type><filename>{dir}/list.sh</filename><stream_once>Yes</stream_once>"
+          blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"
+        files: "meta.sh and list.sh note the same"
+        expect: {notes: "as above; both have ezstream's standard input"}
+      - id: queries-quiet
+        config: "as queries"
+        run: {args: "-q"}
+        expect: {notes: "standard error is ezstream's, too"}
 
   - id: signals-to-every-process
     title: A signal to every ezstream process counts once

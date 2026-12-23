@@ -16,6 +16,7 @@
 #include "util_private.h"
 
 #include "hooks.h"
+#include "programs.h"
 
 Suite * playlist_suite(void);
 void	setup_checked(void);
@@ -26,6 +27,7 @@ static playlist_t
 		read_long_entry_(size_t);
 static void	write_program_(const char *, const char *);
 static void	expect_error_(const char *);
+static void	expect_no_entry_(const char *);
 static playlist_t
 		read_numbered_entries_(int);
 static int	count_moved_(playlist_t);
@@ -330,12 +332,22 @@ START_TEST(test_playlist_file_too_long_entry)
 }
 END_TEST
 
+static void
+expect_no_entry_(const char *program)
+{
+	playlist_t	p = playlist_program(program);
+
+	ck_assert_ptr_ne(p, NULL);
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+	playlist_free(&p);
+}
+
 START_TEST(test_playlist_program)
 {
 	playlist_t	p;
 
-	ck_assert_ptr_eq(playlist_program("nonexistent.sh"), NULL);
-	ck_assert_ptr_eq(playlist_program(SRCDIR "/playlist.txt"), NULL);
+	expect_no_entry_("nonexistent.sh");
+	expect_no_entry_(SRCDIR "/playlist.txt");
 
 	p = playlist_program(EXAMPLESDIR "/play.sh");
 	ck_assert_ptr_ne(p, NULL);
@@ -423,8 +435,7 @@ START_TEST(test_playlist_program_world_writeable_dir)
 	    "echo track.ogg\n");
 	ck_assert_int_eq(chmod(BUILDDIR "/check_playlist-shared", 0777), 0);
 
-	ck_assert_ptr_eq(playlist_program(
-	    BUILDDIR "/check_playlist-shared/play.sh"), NULL);
+	expect_no_entry_(BUILDDIR "/check_playlist-shared/play.sh");
 
 	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-shared/play.sh"), 0);
 	ck_assert_int_eq(rmdir(BUILDDIR "/check_playlist-shared"), 0);
@@ -540,32 +551,26 @@ START_TEST(test_playlist_program_long_output)
 }
 END_TEST
 
-START_TEST(test_playlist_program_popen_errors)
+START_TEST(test_playlist_program_errors)
 {
-	const struct util_libc	 libc = util_libc;
-	playlist_t		 p;
+	playlist_t	p;
 
-	write_program_(BUILDDIR "/check_playlist-popen.sh", "echo track.ogg\n");
-	p = playlist_program(BUILDDIR "/check_playlist-popen.sh");
+	p = playlist_program(EXAMPLESDIR "/play.sh");
 	ck_assert_ptr_ne(p, NULL);
-
 	hooks_capture_log();
-	util_libc.popen = hooks_popen_fail;
+	programs_fail();
 	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	expect_error_("execution error: " BUILDDIR "/check_playlist-popen.sh: ");
+	ck_assert_ptr_eq(hooks_logged(), NULL);
 
-	util_libc.popen = hooks_popen_unreadable;
-	util_libc.pclose = hooks_pclose_fclose;
+	programs_unreadable();
 	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	expect_error_(BUILDDIR "/check_playlist-popen.sh: output read error: ");
+	expect_error_(EXAMPLESDIR "/play.sh: output read error: ");
 	ck_assert_str_ne(hooks_logged(),
-	    BUILDDIR "/check_playlist-popen.sh: output read error: EOF");
+	    EXAMPLESDIR "/play.sh: output read error: EOF");
 
-	util_libc = libc;
-	ck_assert_str_eq(playlist_get_next(p), "track.ogg");
-
+	programs_run_directly();
+	ck_assert_ptr_ne(playlist_get_next(p), NULL);
 	playlist_free(&p);
-	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-popen.sh"), 0);
 }
 END_TEST
 
@@ -673,7 +678,7 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_program_failure);
 	tcase_add_test(tc_playlist, test_playlist_program_output);
 	tcase_add_test(tc_playlist, test_playlist_program_long_output);
-	tcase_add_test(tc_playlist, test_playlist_program_popen_errors);
+	tcase_add_test(tc_playlist, test_playlist_program_errors);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	tcase_add_test(tc_playlist, test_playlist_entry_path);
 	tcase_add_test(tc_playlist, test_playlist_entry_path_long);
@@ -691,11 +696,13 @@ setup_checked(void)
 	    0 < playlist_init())
 		ck_abort_msg("setup_checked failed");
 	hooks_trust_environment();
+	programs_run_directly();
 }
 
 void
 teardown_checked(void)
 {
+	programs_restore();
 	hooks_restore();
 }
 

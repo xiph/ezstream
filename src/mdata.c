@@ -32,6 +32,8 @@
 #include "cfg.h"
 #include "log.h"
 #include "mdata.h"
+#include "mdata_private.h"
+#include "streamer.h"
 #include "util.h"
 #include "xalloc.h"
 
@@ -48,11 +50,16 @@ struct mdata {
 	int	 normalize_strings;
 };
 
-enum mdata_request {
-	MDATA_ARTIST,
-	MDATA_ALBUM,
-	MDATA_TITLE,
-	MDATA_SONGINFO
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct mdata_programs	 mdata_programs = {
+	streamer_metadata,
+	streamer_query_end
+};
+
+static const char *const	 mdata_args[] = {
+	" artist", " album", " title", ""
 };
 
 static void	mdata_clear_(struct mdata *);
@@ -194,59 +201,29 @@ mdata_normalize_strings_(struct mdata *md)
 }
 
 static char *
-mdata_run_(const char *program, enum mdata_request md_req)
+mdata_run_(const char *program, enum mdata_request request)
 {
-	const char	*arg;
-	char		*quoted, *cmd;
-	size_t		 cmd_size;
-	char		 buf[BUFSIZ];
-	FILE		*fp;
+	char	 buf[BUFSIZ];
+	FILE	*fp;
 
-	switch (md_req) {
-	case MDATA_ARTIST:
-		arg = " artist";
-		break;
-	case MDATA_ALBUM:
-		arg = " album";
-		break;
-	case MDATA_TITLE:
-		arg = " title";
-		break;
-	case MDATA_SONGINFO:
-	default:
-		arg = "";
-		break;
-	}
-
-	quoted = util_shellquote_program(program);
-	cmd_size = strlen(quoted) + strlen(arg) + 1;
-	cmd = xmalloc(cmd_size);
-	(void)snprintf(cmd, cmd_size, "%s%s", quoted, arg);
-	xfree(quoted);
-
-	fflush(NULL);
-	log_debug("running metadata command: %s", cmd);
-	if ((fp = util_popen(cmd)) == NULL) {
-		log_error("%s%s: execution error: %s", program, arg,
-		    strerror(errno));
-		xfree(cmd);
+	fp = mdata_programs.start(program, request);
+	if (NULL == fp)
 		return (NULL);
-	}
-	xfree(cmd);
 
 	memset(buf, 0, sizeof(buf));
 	if (NULL == fgets(buf, (int)sizeof(buf), fp) &&
 	    ferror(fp)) {
 		log_alert("%s: output read error: %s", program,
 		    strerror(errno));
-		(void)util_pclose(fp, program);
+		(void)mdata_programs.end(fp, program);
 		exit(1);
 	}
-	if (0 > util_pclose(fp, program))
+	if (0 > mdata_programs.end(fp, program))
 		return (NULL);
 
 	if (strlen(buf) == sizeof(buf) - 1 && buf[sizeof(buf) - 2] != '\n')
-		log_warning("metadata output truncated: %s%s", program, arg);
+		log_warning("metadata output truncated: %s%s", program,
+		    mdata_args[request]);
 
 	buf[strcspn(buf, "\n")] = '\0';
 	buf[strcspn(buf, "\r")] = '\0';
@@ -349,20 +326,14 @@ mdata_parse_file(struct mdata *md, const char *filename)
 int
 mdata_run_program(struct mdata *md, const char *program, const char *filename)
 {
-	char	*resolved;
 	char	*artist, *album, *title, *songinfo;
 
-	resolved = util_trusted_program(program);
-	if (NULL == resolved)
-		return (-1);
-
 	artist = album = title = songinfo = NULL;
-	if (NULL == (artist   = mdata_run_(resolved, MDATA_ARTIST)) ||
-	    NULL == (album    = mdata_run_(resolved, MDATA_ALBUM)) ||
-	    NULL == (title    = mdata_run_(resolved, MDATA_TITLE)) ||
-	    NULL == (songinfo = mdata_run_(resolved, MDATA_SONGINFO)))
+	if (NULL == (artist   = mdata_run_(program, MDATA_ARTIST)) ||
+	    NULL == (album    = mdata_run_(program, MDATA_ALBUM)) ||
+	    NULL == (title    = mdata_run_(program, MDATA_TITLE)) ||
+	    NULL == (songinfo = mdata_run_(program, MDATA_SONGINFO)))
 		goto error;
-	xfree(resolved);
 
 	mdata_clear_(md);
 	if (filename)
@@ -395,13 +366,32 @@ mdata_run_program(struct mdata *md, const char *program, const char *filename)
 	return (0);
 
 error:
-	xfree(resolved);
 	xfree(artist);
 	xfree(album);
 	xfree(title);
 	xfree(songinfo);
 
 	return (-1);
+}
+
+/* Returns NULL for a program that must not run. */
+char *
+mdata_build_cmd(const char *program, enum mdata_request request)
+{
+	char	*resolved, *quoted, *command;
+	size_t	 size;
+
+	resolved = util_trusted_program(program);
+	if (NULL == resolved)
+		return (NULL);
+	quoted = util_shellquote_program(resolved);
+	xfree(resolved);
+	size = strlen(quoted) + strlen(mdata_args[request]) + 1;
+	command = xmalloc(size);
+	(void)snprintf(command, size, "%s%s", quoted, mdata_args[request]);
+	xfree(quoted);
+
+	return (command);
 }
 
 const char *

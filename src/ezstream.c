@@ -107,7 +107,7 @@ receive_signals(void)
 }
 
 static FILE *
-openResource(stream_t stream, const char *filename, int *popenFlag,
+openResource(stream_t stream, const char *filename, int *isReencoded,
 	     mdata_t *md_p, int isStdin)
 {
 	FILE		*filep = NULL;
@@ -143,13 +143,13 @@ openResource(stream_t stream, const char *filename, int *popenFlag,
 		return (NULL);
 	}
 
-	*popenFlag = 0;
+	*isReencoded = 0;
 	xfree(extension);
 	*md_p = md;
 
 	if (cfg_stream_get_encoder(cfg_stream)) {
 		filep = streamer_reencode(md);
-		*popenFlag = (NULL != filep);
+		*isReencoded = (NULL != filep);
 		return (filep);
 	}
 
@@ -338,7 +338,7 @@ int
 streamFile(stream_t stream, const char *fileName)
 {
 	FILE		*filepstream = NULL;
-	int		 popenFlag = 0;
+	int		 isReencoded = 0;
 	char		*songLenStr = NULL;
 	int		 ret, retval = 0;
 	long		 songLen = 0;
@@ -349,7 +349,7 @@ streamFile(stream_t stream, const char *fileName)
 	int		 isStdin = cfg_intake_reads_stdin(cfg_intake);
 
 	stream_forget_metadata(stream);
-	if ((filepstream = openResource(stream, fileName, &popenFlag, &md,
+	if ((filepstream = openResource(stream, fileName, &isReencoded, &md,
 	    isStdin)) == NULL) {
 		mdata_destroy(&md);
 		if (++resource_errors > 100) {
@@ -432,7 +432,7 @@ streamFile(stream_t stream, const char *fileName)
 			retval = 1;
 	} while (ret != STREAM_DONE);
 
-	if (popenFlag)
+	if (isReencoded)
 		streamer_reencode_end(filepstream);
 	else if (!isStdin)
 		fclose(filepstream);
@@ -456,8 +456,7 @@ streamPlaylist(stream_t stream)
 	if (playlist == NULL) {
 		switch (cfg_intake_get_type(cfg_intake)) {
 		case CFG_INTAKE_PROGRAM:
-			if ((playlist = playlist_program(cfg_intake_get_filename(cfg_intake))) == NULL)
-				return (0);
+			playlist = playlist_program(cfg_intake_get_filename(cfg_intake));
 			break;
 		default:
 			if ((playlist = playlist_read(cfg_intake_get_filename(cfg_intake))) == NULL)

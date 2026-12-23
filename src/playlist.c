@@ -38,6 +38,8 @@
 
 #include "log.h"
 #include "playlist.h"
+#include "playlist_private.h"
+#include "streamer.h"
 #include "util.h"
 #include "xalloc.h"
 
@@ -50,6 +52,14 @@ struct playlist {
 	size_t	  index;
 	int	  program;
 	char	 *prog_track;
+};
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct playlist_programs	 playlist_programs = {
+	streamer_playlist,
+	streamer_query_end
 };
 
 static struct playlist * playlist_create_(const char *);
@@ -120,23 +130,10 @@ playlist_run_program_(struct playlist *pl)
 {
 	FILE	*filep;
 	char	 buf[PATH_MAX + 1];
-	char	*program;
-	char	*command;
 
-	program = util_trusted_program(pl->filename);
-	if (NULL == program)
+	filep = playlist_programs.start(pl->filename);
+	if (NULL == filep)
 		return (NULL);
-	command = util_shellquote_program(program);
-	xfree(program);
-	fflush(NULL);
-	log_debug("running command: %s", command);
-	if ((filep = util_popen(command)) == NULL) {
-		log_error("execution error: %s: %s", pl->filename,
-		    strerror(errno));
-		xfree(command);
-		return (NULL);
-	}
-	xfree(command);
 
 	if (NULL == fgets(buf, (int)sizeof(buf), filep)) {
 		if (ferror(filep))
@@ -144,10 +141,10 @@ playlist_run_program_(struct playlist *pl)
 			    strerror(errno));
 		else
 			log_error("%s: output read error: EOF", pl->filename);
-		(void)util_pclose(filep, pl->filename);
+		(void)playlist_programs.end(filep, pl->filename);
 		return (NULL);
 	}
-	if (0 > util_pclose(filep, pl->filename))
+	if (0 > playlist_programs.end(filep, pl->filename))
 		return (NULL);
 
 	if (strlen(buf) == sizeof(buf) - 1 && buf[sizeof(buf) - 2] != '\n') {
@@ -254,17 +251,25 @@ struct playlist *
 playlist_program(const char *filename)
 {
 	struct playlist *pl;
-	char		*program;
-
-	program = util_trusted_program(filename);
-	if (NULL == program)
-		return (NULL);
-	xfree(program);
 
 	pl = playlist_create_(filename);
 	pl->program = 1;
 
 	return (pl);
+}
+
+char *
+playlist_build_cmd(const char *program)
+{
+	char	*resolved, *command;
+
+	resolved = util_trusted_program(program);
+	if (NULL == resolved)
+		return (NULL);
+	command = util_shellquote_program(resolved);
+	xfree(resolved);
+
+	return (command);
 }
 
 void

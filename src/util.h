@@ -44,7 +44,6 @@ char *	util_shellquote(const char *);
 char *	util_shellquote_program(const char *);
 char *	util_trusted_file(const char *, struct stat *);
 char *	util_trusted_program(const char *);
-FILE *	util_popen(const char *);
-int	util_pclose(FILE *, const char *);
+int	util_check_status(const char *, int);
 
 #endif /* EZ_UTIL_H */

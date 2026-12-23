@@ -38,21 +38,32 @@
 #include "child.h"
 #include "log.h"
 #include "mdata.h"
+#include "playlist.h"
 #include "process.h"
 #include "reencode.h"
 #include "streamer.h"
 #include "streamer_private.h"
 #include "track.h"
+#include "util.h"
 #include "worker.h"
 #include "xalloc.h"
 
 #define STREAMER_OPTION 	"-S"
 #define STREAMER_NUM_ARGS	4
 
+/* One program of each kind may run. */
+enum streamer_kind {
+	STREAMER_CODEC,
+	STREAMER_QUERY,
+	STREAMER_NUM_KINDS
+};
+
 static pid_t		streamer_pid;
-static pid_t		streamer_program;
+static pid_t		streamer_programs[STREAMER_NUM_KINDS];
 static int		streamer_ended[2];
 static struct imsgbuf	streamer_channel;
+static int		streamer_running[STREAMER_NUM_KINDS];
+static int		streamer_status[STREAMER_NUM_KINDS];
 
 static void	streamer_wake_(int);
 static void	streamer_child_ended_(int);
@@ -61,8 +72,12 @@ static void	streamer_handle_children_(void (*)(int));
 static void	streamer_open_(struct imsgbuf *);
 static int	streamer_start_(struct child *, const char *);
 static int	streamer_encodes_(void);
-static char *	streamer_command_(mdata_t);
-static void	streamer_start_program_(struct imsgbuf *, const char *);
+static int	streamer_build_reencode_(struct imsg *, char **);
+static int	streamer_build_metadata_(struct imsg *, char **);
+static int	streamer_build_playlist_(char **);
+static int	streamer_build_(struct imsg *, char **);
+static void	streamer_start_program_(struct imsgbuf *, enum streamer_kind,
+		    const char *);
 static int	streamer_answer_(struct imsgbuf *, struct imsg *);
 static int	streamer_read_(struct imsgbuf *);
 static void	streamer_collect_(struct imsgbuf *);
@@ -71,6 +86,12 @@ static int	streamer_supervise_(const char *);
 static int	streamer_next_(struct imsg *);
 static int	streamer_receive_(void);
 static void	streamer_give_up_(void);
+static void	streamer_await_(struct imsg *);
+static void	streamer_note_end_(struct imsg *);
+static void	streamer_await_answer_(struct imsg *);
+static int	streamer_end_(enum streamer_kind, FILE *);
+static FILE *	streamer_request_(enum streamer_msg, uint32_t, const char *,
+		    size_t);
 
 /* The process that streams reads the signals itself, once one wakes it. */
 static void
@@ -151,30 +172,94 @@ streamer_encodes_(void)
 	    cfg_stream_get_encoder(s)));
 }
 
-static char *
-streamer_command_(mdata_t md)
+/*
+ * The process that streams parses media files and what servers send, so it
+ * never gets to choose a command.  These functions return -1 for an invalid
+ * request.  A command that must not run is NULL, and has been logged.
+ */
+static int
+streamer_build_reencode_(struct imsg *msg, char **command)
 {
-	const char	*filename = mdata_get_filename(md);
-	char		*extension, *command;
+	struct ibuf	 data;
+	mdata_t 	 md;
+	char		*extension;
 
-	extension = track_ext(filename);
-	if (NULL == extension)
-		return (NULL);
-	command = reencode_build_cmd(extension, filename,
-	    cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT), md);
+	if (!streamer_encodes_() || 0 > imsg_get_ibuf(msg, &data))
+		return (-1);
+	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
+	if (NULL == md)
+		return (-1);
+
+	extension = track_ext(mdata_get_filename(md));
+	if (NULL != extension)
+		*command = reencode_build_cmd(extension,
+		    mdata_get_filename(md),
+		    cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT), md);
 	xfree(extension);
+	mdata_destroy(&md);
 
-	return (command);
+	return (0);
+}
+
+static int
+streamer_build_metadata_(struct imsg *msg, char **command)
+{
+	const char	*program = cfg_get_metadata_program();
+
+	if (NULL == program || MDATA_SONGINFO < imsg_get_id(msg))
+		return (-1);
+	*command = mdata_build_cmd(program,
+	    (enum mdata_request)imsg_get_id(msg));
+
+	return (0);
+}
+
+static int
+streamer_build_playlist_(char **command)
+{
+	const cfg_stream_t	 s = cfg_stream_list_find(cfg_get_streams(),
+				    CFG_DEFAULT);
+	const char		*name;
+	cfg_intake_t		 i;
+
+	if (NULL == s)
+		return (-1);
+	name = cfg_stream_get_intake(s);
+	i = cfg_intake_list_find(cfg_get_intakes(),
+	    NULL != name ? name : CFG_DEFAULT);
+	if (NULL == i || CFG_INTAKE_PROGRAM != cfg_intake_get_type(i) ||
+	    NULL == cfg_intake_get_filename(i))
+		return (-1);
+	*command = playlist_build_cmd(cfg_intake_get_filename(i));
+
+	return (0);
+}
+
+static int
+streamer_build_(struct imsg *msg, char **command)
+{
+	switch (imsg_get_type(msg)) {
+	case STREAMER_REENCODE:
+		return (streamer_build_reencode_(msg, command));
+	case STREAMER_METADATA:
+		return (streamer_build_metadata_(msg, command));
+	case STREAMER_PLAYLIST:
+		return (streamer_build_playlist_(command));
+	default:
+		return (-1);
+	}
 }
 
 static void
-streamer_start_program_(struct imsgbuf *channel, const char *command)
+streamer_start_program_(struct imsgbuf *channel, enum streamer_kind kind,
+    const char *command)
 {
 	const size_t	len = strlen(command) + 1;
 	int		output;
 
-	output = process_start_shell(command, cfg_get_program_quiet_stderr(),
-	    &streamer_program);
+	output = process_start_shell(command,
+	    STREAMER_CODEC == kind && cfg_get_program_quiet_stderr(),
+	    &streamer_programs[kind]);
 	if (0 > output)
 		child_send(channel, STREAMER_FAILED, (uint32_t)errno, -1,
 		    command, len);
@@ -182,32 +267,21 @@ streamer_start_program_(struct imsgbuf *channel, const char *command)
 		child_send(channel, STREAMER_STARTED, 0, output, command, len);
 }
 
-/*
- * The process that streams parses media files and what servers send, so it
- * never gets to choose a command.  Returns -1 for an invalid request.
- */
 static int
 streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 {
-	struct ibuf	 data;
-	mdata_t 	 md;
-	char		*command;
+	const enum streamer_kind	 kind =
+	    STREAMER_REENCODE == imsg_get_type(msg) ? STREAMER_CODEC :
+	    STREAMER_QUERY;
+	char				*command = NULL;
 
-	if (0 != streamer_program ||
-	    STREAMER_REENCODE != imsg_get_type(msg) ||
-	    !streamer_encodes_() ||
-	    0 > imsg_get_ibuf(msg, &data))
+	if (0 != streamer_programs[kind] ||
+	    0 > streamer_build_(msg, &command))
 		return (-1);
-	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
-	if (NULL == md)
-		return (-1);
-
-	command = streamer_command_(md);
-	mdata_destroy(&md);
 	if (NULL == command)
 		child_send(channel, STREAMER_REFUSED, 0, -1, NULL, 0);
 	else
-		streamer_start_program_(channel, command);
+		streamer_start_program_(channel, kind, command);
 	xfree(command);
 
 	return (1);
@@ -236,14 +310,19 @@ streamer_collect_(struct imsgbuf *channel)
 {
 	char	buf[64];
 	ssize_t n;
+	int	kind, status;
 
 	n = read(streamer_ended[0], buf, sizeof(buf));
 	(void)n;
-	if (0 == streamer_program ||
-	    streamer_program != waitpid(streamer_program, NULL, WNOHANG))
-		return;
-	streamer_program = 0;
-	child_send(channel, STREAMER_ENDED, 0, -1, NULL, 0);
+	for (kind = 0; kind < STREAMER_NUM_KINDS; kind++) {
+		if (0 == streamer_programs[kind] ||
+		    streamer_programs[kind] != waitpid(streamer_programs[kind],
+		    &status, WNOHANG))
+			continue;
+		streamer_programs[kind] = 0;
+		child_send(channel, STREAMER_ENDED, (uint32_t)kind, -1,
+		    &status, sizeof(status));
+	}
 }
 
 /*
@@ -312,6 +391,87 @@ streamer_give_up_(void)
 	exit(1);
 }
 
+static void
+streamer_await_(struct imsg *msg)
+{
+	if (0 > streamer_next_(msg))
+		streamer_give_up_();
+}
+
+static void
+streamer_note_end_(struct imsg *msg)
+{
+	const uint32_t	kind = imsg_get_id(msg);
+
+	(void)imsg_get_data(msg, &streamer_status[kind],
+	    sizeof(streamer_status[kind]));
+	streamer_running[kind] = 0;
+	imsg_free(msg);
+}
+
+/* A program may end while the answer to another request is on its way. */
+static void
+streamer_await_answer_(struct imsg *msg)
+{
+	streamer_await_(msg);
+	while (STREAMER_ENDED == imsg_get_type(msg)) {
+		streamer_note_end_(msg);
+		streamer_await_(msg);
+	}
+}
+
+static FILE *
+streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
+    size_t len)
+{
+	const enum streamer_kind	 kind = STREAMER_REENCODE == type ?
+					     STREAMER_CODEC : STREAMER_QUERY;
+	struct imsg			 msg;
+	struct ibuf			 command;
+	FILE				*output = NULL;
+
+	child_send(&streamer_channel, type, id, -1, data, len);
+	streamer_await_answer_(&msg);
+	if (0 > imsg_get_ibuf(&msg, &command)) {
+		imsg_free(&msg);
+		return (NULL);
+	}
+
+	if (STREAMER_CODEC == kind)
+		log_info("running command: %s", (char *)ibuf_data(&command));
+	else
+		log_debug("running command: %s", (char *)ibuf_data(&command));
+	if (STREAMER_FAILED == imsg_get_type(&msg))
+		log_error("execution error: %s: %s",
+		    (char *)ibuf_data(&command),
+		    strerror((int)imsg_get_id(&msg)));
+	else {
+		output = fdopen(imsg_get_fd(&msg), "r");
+		if (NULL == output)
+			streamer_give_up_();
+		(void)fcntl(fileno(output), F_SETFD, FD_CLOEXEC);
+		streamer_running[kind] = 1;
+	}
+	imsg_free(&msg);
+
+	return (output);
+}
+
+/* Returns what wait(2) said to the worker. */
+static int
+streamer_end_(enum streamer_kind kind, FILE *output)
+{
+	struct imsg	msg;
+
+	(void)fclose(output);
+	while (streamer_running[kind]) {
+		streamer_await_(&msg);
+		streamer_note_end_(&msg);
+	}
+
+	return (streamer_status[kind]);
+}
+
 static int
 streamer_supervise_(const char *path)
 {
@@ -346,7 +506,6 @@ streamer_run(const char *path)
 		return (1);
 	}
 	(void)fcntl(streamer_ended[0], F_SETFD, FD_CLOEXEC);
-	streamer_program = 0;
 	streamer_handle_children_(streamer_child_ended_);
 	ret = streamer_supervise_(path);
 	streamer_handle_children_(SIG_DFL);
@@ -359,11 +518,9 @@ streamer_run(const char *path)
 FILE *
 streamer_reencode(mdata_t md)
 {
-	struct imsg	 msg;
-	struct ibuf	 command;
-	FILE		*output = NULL;
-	char		*data;
-	size_t		 len;
+	FILE	*output;
+	char	*data;
+	size_t	 len;
 
 	data = mdata_pack(md, &len);
 	if (STREAMER_MSG_MAX < len) {
@@ -372,23 +529,8 @@ streamer_reencode(mdata_t md)
 		xfree(data);
 		return (NULL);
 	}
-	child_send(&streamer_channel, STREAMER_REENCODE, 0, -1, data, len);
+	output = streamer_request_(STREAMER_REENCODE, 0, data, len);
 	xfree(data);
-	if (0 > streamer_next_(&msg))
-		streamer_give_up_();
-
-	if (0 == imsg_get_ibuf(&msg, &command)) {
-		log_info("running command: %s", (char *)ibuf_data(&command));
-		if (STREAMER_FAILED == imsg_get_type(&msg))
-			log_error("execution error: %s: %s",
-			    (char *)ibuf_data(&command),
-			    strerror((int)imsg_get_id(&msg)));
-		else if (NULL == (output = fdopen(imsg_get_fd(&msg), "r")))
-			streamer_give_up_();
-		else
-			(void)fcntl(fileno(output), F_SETFD, FD_CLOEXEC);
-	}
-	imsg_free(&msg);
 
 	return (output);
 }
@@ -396,12 +538,31 @@ streamer_reencode(mdata_t md)
 void
 streamer_reencode_end(FILE *output)
 {
-	struct imsg	msg;
+	(void)streamer_end_(STREAMER_CODEC, output);
+}
 
-	(void)fclose(output);
-	if (0 > streamer_next_(&msg))
-		streamer_give_up_();
-	imsg_free(&msg);
+/* Which programs these are is up to the worker's configuration. */
+FILE *
+streamer_metadata(const char *not_used, enum mdata_request request)
+{
+	(void)not_used;
+
+	return (streamer_request_(STREAMER_METADATA, request, NULL, 0));
+}
+
+FILE *
+streamer_playlist(const char *not_used)
+{
+	(void)not_used;
+
+	return (streamer_request_(STREAMER_PLAYLIST, 0, NULL, 0));
+}
+
+int
+streamer_query_end(FILE *output, const char *name)
+{
+	return (util_check_status(name, streamer_end_(STREAMER_QUERY,
+	    output)));
 }
 
 int

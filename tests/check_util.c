@@ -39,7 +39,6 @@ static int	fail_fflush_(FILE *);
 static int	fail_atexit_(void (*)(void));
 static int	record_atexit_(void (*)(void));
 static int	fail_stat_(const char *, struct stat *);
-static int	fail_pclose_(FILE *);
 static int	fail_open_(const char *, int, ...);
 static int	foreign_owner_stat_(const char *, struct stat *);
 static void	check_pid_file_error_(const char *, int);
@@ -102,14 +101,6 @@ fail_stat_(const char *path, struct stat *sb)
 	(void)path;
 	(void)sb;
 	errno = EIO;
-	return (-1);
-}
-
-static int
-fail_pclose_(FILE *fp)
-{
-	(void)pclose(fp);
-	errno = ECHILD;
 	return (-1);
 }
 
@@ -887,57 +878,16 @@ START_TEST(test_util_trusted_program_stat_error)
 }
 END_TEST
 
-START_TEST(test_util_pclose)
+START_TEST(test_util_check_status)
 {
-	FILE	*fp;
-
 	hooks_capture_log();
-	fp = popen("exit 0", "r");
-	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_eq(util_pclose(fp, "exit 0"), 0);
+	ck_assert_int_eq(util_check_status("name", system("exit 0")), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
-
-	fp = popen("exit 3", "r");
-	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_eq(util_pclose(fp, "exit 3"), -1);
-	expect_error_("exit 3: exited with error code 3");
-
-	fp = popen("kill -9 $$", "r");
-	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_eq(util_pclose(fp, "kill -9 $$"), -1);
-	expect_error_("kill -9 $$: exited with signal 9");
-}
-END_TEST
-
-START_TEST(test_util_pclose_error)
-{
-	const struct util_libc	 libc = util_libc;
-	FILE			*fp;
-
-	hooks_capture_log();
-	fp = popen("exit 0", "r");
-	ck_assert_ptr_ne(fp, NULL);
-	util_libc.pclose = fail_pclose_;
-	ck_assert_int_eq(util_pclose(fp, "exit 0"), -1);
-	expect_error_(strerror(ECHILD));
-	util_libc = libc;
-}
-END_TEST
-
-START_TEST(test_util_popen)
-{
-	const struct util_libc	 libc = util_libc;
-	FILE			*fp;
-
-	fp = util_popen("exit 0");
-	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_eq(util_pclose(fp, "exit 0"), 0);
-
-	util_libc.popen = hooks_popen_fail;
-	errno = 0;
-	ck_assert_ptr_eq(util_popen("exit 0"), NULL);
-	ck_assert_int_eq(errno, ENOMEM);
-	util_libc = libc;
+	ck_assert_int_eq(util_check_status("name", system("exit 3")), -1);
+	expect_error_("name: exited with error code 3");
+	ck_assert_int_eq(util_check_status("name",
+	    system("exec sh -c 'kill -9 $$'")), -1);
+	expect_error_("name: exited with signal 9");
 }
 END_TEST
 
@@ -977,9 +927,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_trusted_program_directories);
 	tcase_add_test(tc_util, test_util_trusted_program_owner);
 	tcase_add_test(tc_util, test_util_trusted_program_stat_error);
-	tcase_add_test(tc_util, test_util_pclose);
-	tcase_add_test(tc_util, test_util_pclose_error);
-	tcase_add_test(tc_util, test_util_popen);
+	tcase_add_test(tc_util, test_util_check_status);
 	suite_add_tcase(s, tc_util);
 
 	return (s);

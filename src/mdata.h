@@ -19,6 +19,13 @@
 
 typedef struct mdata * mdata_t;
 
+enum mdata_request {
+	MDATA_ARTIST,
+	MDATA_ALBUM,
+	MDATA_TITLE,
+	MDATA_SONGINFO
+};
+
 mdata_t mdata_create(void);
 void	mdata_destroy(mdata_t *);
 
@@ -26,6 +33,7 @@ void	mdata_set_normalize_strings(mdata_t, int);
 
 int	mdata_parse_file(mdata_t, const char *);
 int	mdata_run_program(mdata_t, const char *, const char *);
+char *	mdata_build_cmd(const char *, enum mdata_request);
 
 const char *
 	mdata_get_filename(mdata_t);

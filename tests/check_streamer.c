@@ -11,6 +11,8 @@
 #include <check.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -44,6 +46,8 @@
 #define TRACK		BUILDDIR "/check_streamer-track.txt"
 #define MARKER		BUILDDIR "/check_streamer-marker"
 #define NOISE		BUILDDIR "/check_streamer-noise"
+#define METADATA	BUILDDIR "/check_streamer-meta.sh"
+#define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
 #define RUNNING 	"stream: 6: running command: cat '" TRACK "' | "
 #define INVALID 	"worker: 3: stream process sent an invalid message\n"
 
@@ -58,6 +62,10 @@ static int	relayed_(void);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
 static int	track_(const char *, size_t);
+static int	query_(FILE *, const char *);
+static int	queries_(void);
+static int	queries_meanwhile_(void);
+static void	wait_for_message_(void);
 static void	request_(const char *);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
@@ -67,6 +75,8 @@ static void	expect_end_(const char *, int, const char *);
 static void	start_alone_(struct child *, const char *, const char *);
 static void	configure_(const char *);
 static pid_t	fork_once_(void);
+static void	write_program_(const char *, const char *, mode_t);
+static void	configure_queries_(const char *);
 static void	answer_(const char *, int, const char *);
 
 static const int	signals[] = { SIGHUP, SIGUSR1, SIGUSR2 };
@@ -180,15 +190,85 @@ track_(const char *filename, size_t title_len)
 	return (0);
 }
 
+static int
+query_(FILE *output, const char *name)
+{
+	char	text[64];
+	int	ret;
+
+	if (NULL == output)
+		return (-2);
+	if (NULL == fgets(text, (int)sizeof(text), output))
+		text[0] = '\0';
+	text[strcspn(text, "\n")] = '\0';
+	ret = streamer_query_end(output, name);
+	log_error("%s, %d", text, ret);
+
+	return (ret);
+}
+
+static int
+queries_(void)
+{
+	(void)query_(streamer_metadata("", MDATA_ARTIST), "a");
+	(void)query_(streamer_metadata("", MDATA_ALBUM), "b");
+	(void)query_(streamer_metadata("", MDATA_TITLE), "c");
+	(void)query_(streamer_metadata("", MDATA_SONGINFO), "d");
+	(void)query_(streamer_playlist(""), "e");
+
+	return (0);
+}
+
+static void
+wait_for_message_(void)
+{
+	struct pollfd	fds;
+
+	fds.fd = PROCESS_PARENT_CHANNEL;
+	fds.events = POLLIN;
+	(void)poll(&fds, 1, -1);
+}
+
+/* A track may end before a query, during one, or after it. */
+static int
+queries_meanwhile_(void)
+{
+	mdata_t 	 md = metadata_(TRACK, 0);
+	FILE		*track;
+	int		 i;
+
+	for (i = 0; i < 3; i++) {
+		track = streamer_reencode(md);
+		if (NULL == track)
+			return (7);
+		if (0 == i)
+			wait_for_message_();
+		(void)query_(streamer_metadata("", MDATA_ARTIST), "a");
+		if (1 == i)
+			(void)query_(streamer_playlist(""), "e");
+		streamer_reencode_end(track);
+	}
+	mdata_destroy(&md);
+
+	return (0);
+}
+
 /* What a process that streams should never ask for. */
 static void
 request_(const char *what)
 {
 	const char	valid[] = TRACK "\0\0\0\0";
 	struct imsgbuf	channel;
-	int		i, num = 0 == strcmp(what, "twice") ? 2 : 1;
+	uint32_t	type = STREAMER_REENCODE, id = 0;
+	int		i, num = NULL != strstr(what, "twice") ? 2 : 1;
 
 	(void)imsgbuf_init(&channel, PROCESS_PARENT_CHANNEL);
+	if (0 == strncmp(what, "metadata", 8))
+		type = STREAMER_METADATA;
+	if (0 == strcmp(what, "metadata unknown"))
+		id = MDATA_SONGINFO + 1;
+	if (0 == strcmp(what, "playlist"))
+		type = STREAMER_PLAYLIST;
 	for (i = 0; i < num; i++) {
 		if (0 == strcmp(what, "type"))
 			(void)imsg_compose(&channel, STREAMER_ENDED, 0, 0, -1,
@@ -197,7 +277,7 @@ request_(const char *what)
 			(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0,
 			    -1, NULL, 0);
 		else
-			(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0,
+			(void)imsg_compose(&channel, type, id, 0,
 			    -1, valid, sizeof(valid) -
 			    (0 == strcmp(what, "damaged") ? 2 : 0));
 	}
@@ -245,6 +325,15 @@ stand_in_(int argc, char *argv[])
 		return (-1 == track_(TRACK, STREAMER_MSG_MAX) &&
 		    0 == track_(TRACK, STREAMER_MSG_MAX - strlen(TRACK) - 5) ?
 		    0 : 1);
+	if (0 == strcmp(what, "query"))
+		return (query_(streamer_metadata("", MDATA_ARTIST), "a"));
+	if (0 == strcmp(what, "queries"))
+		return (queries_());
+	if (0 == strcmp(what, "queries meanwhile"))
+		return (queries_meanwhile_());
+	if (0 == strcmp(what, "queries refused"))
+		return (-2 == query_(streamer_metadata("", MDATA_ARTIST), "")
+		    && -2 == query_(streamer_playlist(""), "") ? 0 : 7);
 	if (0 == strncmp(what, "request ", 8))
 		request_(&what[8]);
 	if (0 == strncmp(what, "raise ", 6))
@@ -578,6 +667,103 @@ START_TEST(test_streamer_reencode_refused)
 }
 END_TEST
 
+static void
+write_program_(const char *path, const char *script, mode_t mode)
+{
+	FILE	*file;
+
+	(void)unlink(path);
+	file = fopen(path, "w");
+	ck_assert_ptr_ne(file, NULL);
+	ck_assert_int_ge(fprintf(file, "#!/bin/sh\n%s\n", script), 0);
+	ck_assert_int_eq(fclose(file), 0);
+	ck_assert_int_eq(chmod(path, mode), 0);
+}
+
+static void
+configure_queries_(const char *script)
+{
+	cfg_intake_t	i = cfg_intake_list_get(cfg_get_intakes(),
+			    CFG_DEFAULT);
+
+	configure_("cat");
+	write_program_(METADATA, script, 0700);
+	write_program_(PLAYLIST, "echo next", 0700);
+	ck_assert_int_eq(cfg_set_metadata_program(METADATA, NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(), "program",
+	    NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(i, cfg_get_intakes(),
+	    PLAYLIST, NULL), 0);
+}
+
+START_TEST(test_streamer_queries)
+{
+	cfg_stream_t	 s;
+	cfg_intake_t	 i;
+	char		 expected[PATH_MAX + 128];
+	char		*real;
+
+	configure_queries_("echo \"<$1>\"");
+	ck_assert_int_eq(cfg_set_program_verbosity(3, NULL), 0);
+	real = realpath(METADATA, NULL);
+	(void)snprintf(expected, sizeof(expected),
+	    "stream: 7: running command: '%s' artist\n"
+	    "stream: 3: <artist>, 0\n", real);
+	free(real);
+	expect_end_("query", 0, expected);
+	ck_assert_int_eq(cfg_set_program_verbosity(2, NULL), 0);
+	expect_end_("queries", 0,
+	    "stream: 3: <artist>, 0\nstream: 3: <album>, 0\n"
+	    "stream: 3: <title>, 0\nstream: 3: <>, 0\n"
+	    "stream: 3: next, 0\n");
+
+	configure_queries_("echo text; exit 3");
+	s = cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT);
+	ck_assert_int_eq(cfg_stream_set_intake(s, cfg_get_streams(), "I",
+	    NULL), 0);
+	i = cfg_intake_list_get(cfg_get_intakes(), "I");
+	ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(), "program",
+	    NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(i, cfg_get_intakes(),
+	    METADATA, NULL), 0);
+	expect_end_("queries", 0,
+	    "stream: 3: a: exited with error code 3\nstream: 3: text, -1\n"
+	    "stream: 3: b: exited with error code 3\nstream: 3: text, -1\n"
+	    "stream: 3: c: exited with error code 3\nstream: 3: text, -1\n"
+	    "stream: 3: d: exited with error code 3\nstream: 3: text, -1\n"
+	    "stream: 3: e: exited with error code 3\nstream: 3: text, -1\n");
+}
+END_TEST
+
+START_TEST(test_streamer_queries_meanwhile)
+{
+	configure_queries_("echo text; exec >&-; sleep 0.2");
+	expect_end_("queries meanwhile", 0,
+	    RUNNING "cat\nstream: 3: text, 0\n"
+	    RUNNING "cat\nstream: 3: text, 0\nstream: 3: next, 0\n"
+	    RUNNING "cat\nstream: 3: text, 0\n");
+}
+END_TEST
+
+START_TEST(test_streamer_queries_refused)
+{
+	char	expected[PATH_MAX * 2 + 128];
+	char	*real[2];
+
+	configure_queries_("echo text");
+	write_program_(METADATA, "echo text", 0777);
+	write_program_(PLAYLIST, "echo text", 0600);
+	real[0] = realpath(METADATA, NULL);
+	real[1] = realpath(PLAYLIST, NULL);
+	(void)snprintf(expected, sizeof(expected),
+	    "worker: 3: %s: world writeable\n"
+	    "worker: 3: %s: not an executable program\n", real[0], real[1]);
+	free(real[0]);
+	free(real[1]);
+	expect_end_("queries refused", 0, expected);
+}
+END_TEST
+
 static pid_t
 fork_once_(void)
 {
@@ -640,6 +826,23 @@ END_TEST
 START_TEST(test_streamer_requests_invalid)
 {
 	cfg_stream_t	s;
+	cfg_intake_t	i;
+
+	configure_queries_("sleep 60");
+	expect_end_("request metadata unknown", 1, INVALID);
+	i = cfg_intake_list_find(cfg_get_intakes(), CFG_DEFAULT);
+	ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(), "file",
+	    NULL), 0);
+	expect_end_("request playlist", 1, INVALID);
+	ck_assert_int_eq(cfg_init(), 0);
+	expect_end_("request metadata", 1, INVALID);
+	expect_end_("request playlist", 1, INVALID);
+	(void)cfg_stream_list_get(cfg_get_streams(), CFG_DEFAULT);
+	expect_end_("request playlist", 1, INVALID);
+	i = cfg_intake_list_get(cfg_get_intakes(), CFG_DEFAULT);
+	ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(), "program",
+	    NULL), 0);
+	expect_end_("request playlist", 1, INVALID);
 
 	configure_("sleep 60");
 	expect_end_("request type", 1, INVALID);
@@ -660,24 +863,30 @@ END_TEST
 /* Control ends a program that is still running then. */
 START_TEST(test_streamer_requests_too_soon)
 {
-	int	status;
+	int	i, status;
 	pid_t	pid;
 
-	configure_("sleep 60");
-	(void)fflush(NULL);
-	pid = fork();
-	ck_assert_int_ge(pid, 0);
-	if (0 == pid) {
-		(void)setpgid(0, 0);
+	configure_queries_("sleep 60");
+	ck_assert_int_eq(cfg_encoder_set_program(cfg_encoder_list_find(
+	    cfg_get_encoders(), "E"), cfg_get_encoders(), "sleep 60", NULL),
+	    0);
+	for (i = 0; i < 2; i++) {
 		(void)unlink(LOG);
-		(void)setenv(ROLE_ENV, "request twice", 1);
-		_exit(streamer_run(self));
+		(void)fflush(NULL);
+		pid = fork();
+		ck_assert_int_ge(pid, 0);
+		if (0 == pid) {
+			(void)setpgid(0, 0);
+			(void)setenv(ROLE_ENV, 0 == i ? "request twice" :
+			    "request metadata twice", 1);
+			_exit(streamer_run(self));
+		}
+		ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+		ck_assert_int_eq(kill(-pid, SIGKILL), 0);
+		ck_assert(WIFEXITED(status));
+		ck_assert_int_eq(WEXITSTATUS(status), 1);
+		expect_logged_(INVALID);
 	}
-	ck_assert_int_eq(waitpid(pid, &status, 0), pid);
-	ck_assert_int_eq(kill(-pid, SIGKILL), 0);
-	ck_assert(WIFEXITED(status));
-	ck_assert_int_eq(WEXITSTATUS(status), 1);
-	expect_logged_(INVALID);
 }
 END_TEST
 
@@ -770,6 +979,9 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_reencode_fails);
 	tcase_add_test(tc_streamer, test_streamer_reencode_long_metadata);
 	tcase_add_test(tc_streamer, test_streamer_reencode_quiet);
+	tcase_add_test(tc_streamer, test_streamer_queries);
+	tcase_add_test(tc_streamer, test_streamer_queries_meanwhile);
+	tcase_add_test(tc_streamer, test_streamer_queries_refused);
 	tcase_add_test(tc_streamer, test_streamer_requests_invalid);
 	tcase_add_test(tc_streamer, test_streamer_requests_too_soon);
 	tcase_add_test(tc_streamer, test_streamer_reencode_without_worker);
@@ -802,6 +1014,7 @@ setup_checked(void)
 	    control[0]);
 	if (1 != worker_init(&argc, &args, &path, &cfg_fd))
 		ck_abort_msg("setup_checked failed");
+	hooks_trust_environment();
 	hooks_capture_log();
 	log_libc.vsyslog = report_log_;
 	for (i = 0; i < 3; i++)
@@ -825,6 +1038,8 @@ teardown_checked(void)
 	process_libc = saved_process;
 	(void)unlink(TRACK);
 	(void)unlink(NOISE);
+	(void)unlink(METADATA);
+	(void)unlink(PLAYLIST);
 	worker_argv_destroy(worker_args);
 	(void)close(control[0]);
 	(void)close(control[1]);

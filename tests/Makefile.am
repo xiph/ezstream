@@ -87,7 +87,8 @@ check_log_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_log_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_log_LDADD	 = $(check_log_DEPENDENCIES) @CHECK_LIBS@
 
-check_mdata_SOURCES = check_mdata.c hooks.c hooks.h
+check_mdata_SOURCES = check_mdata.c hooks.c hooks.h programs.c \
+	programs.h
 check_mdata_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_mdata_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_mdata_LDADD = $(check_mdata_DEPENDENCIES) @CHECK_LIBS@
@@ -97,7 +98,8 @@ check_parser_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_parser_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_parser_LDADD = $(check_parser_DEPENDENCIES) @CHECK_LIBS@
 
-check_playlist_SOURCES = check_playlist.c hooks.c hooks.h
+check_playlist_SOURCES = check_playlist.c hooks.c hooks.h programs.c \
+	programs.h
 check_playlist_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_playlist_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_playlist_LDADD = $(check_playlist_DEPENDENCIES) @CHECK_LIBS@
@@ -112,7 +114,8 @@ check_reencode_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_reencode_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_reencode_LDADD = $(check_reencode_DEPENDENCIES) @CHECK_LIBS@
 
-check_stream_SOURCES = check_stream.c hooks.c hooks.h
+check_stream_SOURCES = check_stream.c hooks.c hooks.h programs.c \
+	programs.h
 check_stream_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_stream_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_stream_LDADD = $(check_stream_DEPENDENCIES) @CHECK_LIBS@
@@ -122,7 +125,7 @@ check_streamer_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_streamer_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_streamer_LDADD = $(check_streamer_DEPENDENCIES) @CHECK_LIBS@
 
-check_track_SOURCES = check_track.c hooks.c hooks.h
+check_track_SOURCES = check_track.c hooks.c hooks.h programs.c programs.h
 check_track_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_track_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_track_LDADD = $(check_track_DEPENDENCIES) @CHECK_LIBS@

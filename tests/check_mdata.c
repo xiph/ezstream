@@ -21,6 +21,7 @@
 #include "xalloc.h"
 
 #include "hooks.h"
+#include "programs.h"
 
 Suite * mdata_suite(void);
 void	setup_checked(void);
@@ -293,8 +294,6 @@ END_TEST
 START_TEST(test_mdata_run_program_output)
 {
 	const char	*path = BUILDDIR "/check_mdata-crlf.sh";
-	char		*real;
-	char		 logged[PATH_MAX + 64];
 	int		 fd;
 
 	ck_assert_int_eq(mdata_parse_file(md,
@@ -315,12 +314,8 @@ START_TEST(test_mdata_run_program_output)
 
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta03-huge.sh",
 	    NULL), 0);
-	real = realpath(SRCDIR "/test-meta03-huge.sh", NULL);
-	ck_assert_ptr_ne(real, NULL);
-	(void)snprintf(logged, sizeof(logged), "metadata output truncated: %s",
-	    real);
-	free(real);
-	ck_assert_str_eq(hooks_logged(), logged);
+	ck_assert_str_eq(hooks_logged(), "metadata output truncated: " SRCDIR
+	    "/test-meta03-huge.sh");
 	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
 	ck_assert_uint_eq(strlen(mdata_get_songinfo(md)), BUFSIZ - 1);
 	ck_assert_uint_eq(strspn(mdata_get_songinfo(md), "A"), BUFSIZ - 1);
@@ -445,34 +440,46 @@ START_TEST(test_mdata_run_program_world_writeable_dir)
 }
 END_TEST
 
-START_TEST(test_mdata_run_program_popen_error)
+/* Whoever starts the program has said why. */
+START_TEST(test_mdata_run_program_not_started)
 {
-	const struct util_libc	 libc = util_libc;
-	char			*real;
-	char			 start[PATH_MAX + 64];
-
 	hooks_capture_log();
-	real = realpath(SRCDIR "/test-meta01.sh", NULL);
-	ck_assert_ptr_ne(real, NULL);
-	(void)snprintf(start, sizeof(start), "%s artist: execution error: ",
-	    real);
-	free(real);
-
-	util_libc.popen = hooks_popen_fail;
+	programs_fail();
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
 	    -1);
-	ck_assert_int_eq(strncmp(hooks_logged(), start, strlen(start)), 0);
-	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-	util_libc = libc;
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	programs_run_directly();
 	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
 	    0);
 }
 END_TEST
 
+START_TEST(test_mdata_build_cmd)
+{
+	char	 expected[PATH_MAX + 16];
+	char	*real, *command;
+
+	hooks_capture_log();
+	real = realpath(SRCDIR "/test-meta01.sh", NULL);
+	ck_assert_ptr_ne(real, NULL);
+	command = mdata_build_cmd(SRCDIR "/test-meta01.sh", MDATA_ARTIST);
+	(void)snprintf(expected, sizeof(expected), "'%s' artist", real);
+	ck_assert_str_eq(command, expected);
+	xfree(command);
+	command = mdata_build_cmd(SRCDIR "/test-meta01.sh", MDATA_SONGINFO);
+	(void)snprintf(expected, sizeof(expected), "'%s'", real);
+	ck_assert_str_eq(command, expected);
+	xfree(command);
+	free(real);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	ck_assert_ptr_eq(mdata_build_cmd("nonexistent", MDATA_ARTIST), NULL);
+	ck_assert_ptr_ne(hooks_logged(), NULL);
+}
+END_TEST
+
 START_TEST(test_mdata_run_program_read_error)
 {
-	util_libc.popen = hooks_popen_unreadable;
-	util_libc.pclose = hooks_pclose_fclose;
+	programs_unreadable();
 	(void)mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL);
 }
 END_TEST
@@ -675,7 +682,8 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);
 	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
 	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
-	tcase_add_test(tc_mdata, test_mdata_run_program_popen_error);
+	tcase_add_test(tc_mdata, test_mdata_run_program_not_started);
+	tcase_add_test(tc_mdata, test_mdata_build_cmd);
 	tcase_add_test(tc_mdata, test_mdata_format);
 	tcase_add_test(tc_mdata, test_mdata_format_track_charset);
 	tcase_add_test(tc_mdata, test_mdata_format_name);
@@ -695,12 +703,14 @@ setup_checked(void)
 	md = mdata_create();
 	ck_assert_ptr_ne(md, NULL);
 	hooks_trust_environment();
+	programs_run_directly();
 	hooks_codeset("UTF-8");
 }
 
 void
 teardown_checked(void)
 {
+	programs_restore();
 	hooks_restore();
 	mdata_destroy(&md);
 	mdata_destroy(&md);

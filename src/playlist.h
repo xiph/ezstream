@@ -39,6 +39,11 @@ playlist_t	playlist_read(const char * /* filename */);
 playlist_t	playlist_program(const char * /* program name */);
 
 /*
+ * Return the command that runs a playlist program, or NULL if it must not run.
+ */
+char *		playlist_build_cmd(const char * /* program name */);
+
+/*
  * Free all memory used by a playlist handler that was created with
  * playlist_read().
  */

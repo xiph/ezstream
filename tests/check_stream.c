@@ -14,6 +14,7 @@
 #include "xalloc.h"
 
 #include "hooks.h"
+#include "programs.h"
 
 #define NONEXISTENT	BUILDDIR "/check_stream-nonexistent"
 #define LOG_PREFIX	"stream: test-stream: "
@@ -962,6 +963,7 @@ void
 teardown_checked(void)
 {
 	log_set_verbosity(0);
+	programs_restore();
 	hooks_restore();
 	stream_exit();
 	cfg_exit();
@@ -1005,6 +1007,7 @@ setup_metadata(void)
 {
 	setup_checked();
 	hooks_trust_environment();
+	programs_run_directly();
 	hooks_capture_log();
 	log_set_verbosity(3);
 	saved_libshout = stream_libshout;

@@ -33,8 +33,6 @@ struct util_libc {
 	int	(*fflush)(FILE *);
 	int	(*atexit)(void (*)(void));
 	int	(*stat)(const char *, struct stat *);
-	int	(*pclose)(FILE *);
-	FILE *	(*popen)(const char *, const char *);
 	char *	(*nl_langinfo)(nl_item);
 	int	(*open)(const char *, int, ...);
 };
