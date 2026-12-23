@@ -19,6 +19,6 @@
 
 struct imsgbuf;
 
-int	intake_run(struct imsgbuf *);
+int	intake_run(struct imsgbuf *, struct imsgbuf *);
 
 #endif /* EZ_INTAKE_H */

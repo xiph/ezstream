@@ -28,6 +28,7 @@ noinst_HEADERS	 = \
 	playlist.h \
 	process.h \
 	process_private.h \
+	program.h \
 	reencode.h \
 	sender.h \
 	sender_private.h \
@@ -35,7 +36,6 @@ noinst_HEADERS	 = \
 	stream.h \
 	stream_private.h \
 	streamer.h \
-	streamer_private.h \
 	track.h \
 	util.h \
 	util_private.h \
@@ -72,6 +72,7 @@ libezstream_la_SOURCES = \
 	parser.c \
 	playlist.c \
 	process.c \
+	program.c \
 	reencode.c \
 	sender.c \
 	status.c \

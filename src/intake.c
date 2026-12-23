@@ -43,6 +43,7 @@
 #include "log.h"
 #include "mdata.h"
 #include "playlist.h"
+#include "program.h"
 #include "sender.h"
 #include "streamer.h"
 #include "track.h"
@@ -51,6 +52,7 @@
 #include "xalloc.h"
 
 #define INTAKE_MAX_ERRORS	100
+#define INTAKE_PATIENCE_S	2
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -60,17 +62,7 @@ struct intake_libc	 intake_libc = {
 	poll
 };
 
-#ifndef EZ_TEST_HOOKS
-static const
-#endif
-struct intake_programs	 intake_programs = {
-	streamer_reencode,
-	streamer_reencode_end,
-	streamer_metadata,
-	streamer_playlist
-};
-
-/* Alone: the stream process or control has gone, so nothing matters now. */
+/* Alone: another process of ezstream has gone, so nothing matters now. */
 enum intake_result {
 	INTAKE_OK,
 	INTAKE_FAILED,
@@ -80,6 +72,7 @@ enum intake_result {
 
 struct intake {
 	struct imsgbuf	*stream;
+	struct programs  programs;
 	cfg_intake_t	 cfg;
 	int		 is_stdin;
 	int		 is_encoded;
@@ -112,13 +105,30 @@ static int	intake_note_answer_(struct intake *, uint32_t);
 static enum intake_result
 		intake_receive_(struct intake *);
 static enum intake_result
+		intake_receive_programs_(struct intake *);
+static void	intake_watch_(struct pollfd *, struct imsgbuf *);
+static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
 		intake_wait_for_(struct intake *, const int *, int);
-static mdata_t	intake_ask_(const char *);
-static mdata_t	intake_mdata_(struct intake *, const char *);
-static void	intake_query_(struct intake *, const char *);
-static int	intake_open_(struct intake *, const char *, mdata_t *, int *);
+static int	intake_is_over_(const struct intake *);
+static enum intake_result
+		intake_let_go_(struct intake *, struct program *);
+static enum intake_result
+		intake_await_(struct intake *, int);
+static enum intake_result
+		intake_ask_(struct intake *, const char *, mdata_t *);
+static enum intake_result
+		intake_describe_(struct intake *, const char *, mdata_t *);
+static enum intake_result
+		intake_query_(struct intake *, const char *);
+static enum intake_result
+		intake_reencode_(struct intake *, mdata_t, int *);
+static enum intake_result
+		intake_open_(struct intake *, const char *, mdata_t, int *);
+static enum intake_result
+		intake_prepare_(struct intake *, const char *, mdata_t *,
+		    int *);
 static void	intake_describe_position_(struct intake *, char *, size_t);
 static void	intake_log_track_(struct intake *, const char *, mdata_t);
 static int	intake_start_(struct intake *, const char *, mdata_t, int);
@@ -134,8 +144,8 @@ static int	intake_prepare_playlist_(struct intake *);
 static int	intake_reread_(struct intake *, const char *);
 static enum intake_result
 		intake_play_entry_(struct intake *, const char *);
-static const char *
-		intake_next_(struct intake *);
+static enum intake_result
+		intake_next_(struct intake *, const char **);
 static enum intake_result
 		intake_walk_(struct intake *);
 static void	intake_wait_for_end_(struct intake *);
@@ -188,8 +198,12 @@ intake_take_signal_(struct intake *s, int sig)
 			break;
 		}
 		s->skip = 1;
-		if (!s->is_stdin)
-			log_notice("USR1 signal received: skipping current track");
+		/* It goes on, and so does the next track with it. */
+		if (s->is_stdin)
+			break;
+		log_notice("USR1 signal received: skipping current track");
+		if (s->is_open)
+			child_compose(s->stream, SENDER_SKIP, 0, -1, NULL, 0);
 		break;
 	default:
 		s->query = s->is_refreshed;
@@ -257,29 +271,60 @@ intake_receive_(struct intake *s)
 	return (INTAKE_INVALID);
 }
 
+static enum intake_result
+intake_receive_programs_(struct intake *s)
+{
+	const int	ret = program_receive(&s->programs);
+
+	if (0 < ret)
+		return (INTAKE_OK);
+	if (0 == ret)
+		return (INTAKE_ALONE);
+	log_error("the worker process sent an invalid message");
+
+	return (INTAKE_INVALID);
+}
+
+static void
+intake_watch_(struct pollfd *fds, struct imsgbuf *channel)
+{
+	fds->fd = channel->fd;
+	fds->events = POLLIN;
+	if (0 < imsgbuf_queuelen(channel))
+		fds->events |= POLLOUT;
+}
+
 /*
- * Waits until something happens, or for so many ms.  The stream process may
- * not read for as long as its server blocks it, so the channel must not block.
+ * Waits until something happens, or for so many ms.  Nothing else in this
+ * process may wait: the stream process may not read for as long as its server
+ * blocks it, and a program may need any time.
  */
 static enum intake_result
 intake_turn_(struct intake *s, int timeout)
 {
-	struct pollfd		fds[2];
+	struct program		*const query =
+				    &s->programs.kinds[STREAMER_QUERY];
+	struct pollfd		fds[4];
 	enum intake_result	ret;
 
-	fds[0].fd = s->stream->fd;
-	fds[0].events = POLLIN;
-	if (0 < imsgbuf_queuelen(s->stream))
-		fds[0].events |= POLLOUT;
-	fds[1].fd = worker_signals_fd();
-	fds[1].events = POLLIN;
-	if (0 >= intake_libc.poll(fds, 2, timeout))
+	intake_watch_(&fds[0], s->stream);
+	intake_watch_(&fds[1], s->programs.worker);
+	fds[2].fd = worker_signals_fd();
+	fds[2].events = POLLIN;
+	fds[3].fd = query->output;
+	fds[3].events = POLLIN;
+	if (0 >= intake_libc.poll(fds, 4, timeout))
 		return (INTAKE_OK);
 
 	(void)imsgbuf_write(s->stream);
+	(void)imsgbuf_write(s->programs.worker);
 	ret = intake_receive_(s);
-	if (INTAKE_OK == ret && 0 != fds[1].revents)
+	if (INTAKE_OK == ret)
+		ret = intake_receive_programs_(s);
+	if (INTAKE_OK == ret && 0 != fds[2].revents)
 		ret = intake_take_signals_(s);
+	if (INTAKE_OK == ret && 0 != fds[3].revents)
+		program_read(query);
 
 	return (ret);
 }
@@ -295,95 +340,173 @@ intake_wait_for_(struct intake *s, const int *state, int value)
 	return (ret);
 }
 
-static mdata_t
-intake_ask_(const char *filename)
+/* Whatever a program still finds out about the track is of no use then. */
+static int
+intake_is_over_(const struct intake *s)
 {
-	const char	*program = cfg_get_metadata_program();
-	mdata_t 	 md = mdata_create();
-	char		*line;
-	int		 i, ret, status;
+	return (!s->has_track || s->skip);
+}
 
-	mdata_set_normalize_strings(md,
-	    cfg_get_metadata_normalize_strings());
-	mdata_set_unknown(md, filename);
-	for (i = 0; i < MDATA_NUM_REQUESTS; i++) {
-		line = intake_programs.metadata(program,
-		    (enum mdata_request)i, &status);
-		ret = NULL == line ? -1 : mdata_set_answer(md, program,
-		    (enum mdata_request)i, line, status);
-		xfree(line);
-		if (0 > ret) {
-			mdata_destroy(&md);
-			break;
-		}
+/* A program that nobody needs any more gets some time to end by itself. */
+static enum intake_result
+intake_let_go_(struct intake *s, struct program *p)
+{
+	enum intake_result	ret = INTAKE_OK;
+	struct timespec 	due;
+	int			left = 1;
+
+	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &due);
+	due.tv_sec += INTAKE_PATIENCE_S;
+	while (INTAKE_OK == ret && PROGRAM_RUNNING == p->state &&
+	    0 < (left = intake_ms_until_(&due)))
+		ret = intake_turn_(s, left);
+	if (0 == left)
+		log_warning("program still running after its track: %s",
+		    p->command);
+	program_forget(p);
+
+	return (ret);
+}
+
+/* Waits for a playlist or metadata program. */
+static enum intake_result
+intake_await_(struct intake *s, int is_about_track)
+{
+	struct program		*const query =
+				    &s->programs.kinds[STREAMER_QUERY];
+	enum intake_result	ret = INTAKE_OK;
+
+	while (INTAKE_OK == ret && !program_is_done(query)) {
+		if (is_about_track && intake_is_over_(s) &&
+		    PROGRAM_ASKED != query->state)
+			return (intake_let_go_(s, query));
+		ret = intake_turn_(s, -1);
 	}
 
-	return (md);
+	return (ret);
 }
 
-static mdata_t
-intake_mdata_(struct intake *s, const char *filename)
+/* The metadata is NULL if the program fails, or if the track is over. */
+static enum intake_result
+intake_ask_(struct intake *s, const char *filename, mdata_t *md)
 {
-	mdata_t md;
+	struct program		*const query =
+				    &s->programs.kinds[STREAMER_QUERY];
+	const char		*program = cfg_get_metadata_program();
+	enum intake_result	 ret = INTAKE_OK;
+	int			 i;
+
+	*md = mdata_create();
+	mdata_set_normalize_strings(*md,
+	    cfg_get_metadata_normalize_strings());
+	mdata_set_unknown(*md, filename);
+	for (i = 0; i < MDATA_NUM_REQUESTS && NULL != *md; i++) {
+		program_ask_metadata(&s->programs, (enum mdata_request)i);
+		ret = intake_await_(s, 1);
+		if (INTAKE_OK != ret || intake_is_over_(s) ||
+		    NULL == program_line(query) ||
+		    0 > mdata_set_answer(*md, program, (enum mdata_request)i,
+		    program_line(query), query->status))
+			mdata_destroy(md);
+	}
+
+	return (ret);
+}
+
+static enum intake_result
+intake_describe_(struct intake *s, const char *filename, mdata_t *md)
+{
+	enum intake_result	ret = INTAKE_OK;
 
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_started);
-	md = NULL != cfg_get_metadata_program() ? intake_ask_(filename) :
-	    track_mdata(filename);
+	if (NULL != cfg_get_metadata_program())
+		ret = intake_ask_(s, filename, md);
+	else
+		*md = track_mdata(filename);
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_ended);
 
-	return (md);
+	return (ret);
 }
 
-static void
+static enum intake_result
 intake_query_(struct intake *s, const char *filename)
 {
-	mdata_t md;
+	mdata_t 		md;
+	enum intake_result	ret;
 
 	s->query = 0;
 	log_info("running metadata program: %s", cfg_get_metadata_program());
-	md = intake_mdata_(s, filename);
-	if (NULL == md)
-		log_warning("metadata update failed; keeping the current metadata");
-	else
+	ret = intake_describe_(s, filename, &md);
+	if (NULL != md)
 		sender_compose_metadata(s->stream, md);
+	else if (INTAKE_OK == ret && !intake_is_over_(s))
+		log_warning("metadata update failed; keeping the current metadata");
 	mdata_destroy(&md);
+
+	return (ret);
 }
 
-/* The stream process may still have standard input; then fd is -1. */
-static int
-intake_open_(struct intake *s, const char *filename, mdata_t *md, int *fd)
+static enum intake_result
+intake_reencode_(struct intake *s, mdata_t md, int *fd)
 {
-	char	*extension;
+	struct program		*const codec =
+				    &s->programs.kinds[STREAMER_CODEC];
+	enum intake_result	ret = INTAKE_OK;
 
-	*fd = -1;
-	if (s->is_stdin) {
-		if (NULL != cfg_get_metadata_program() &&
-		    NULL == (*md = intake_mdata_(s, NULL)))
-			return (-1);
-		if (s->is_open)
-			return (0);
-		*fd = dup(STDIN_FILENO);
-		if (0 > *fd)
-			log_error("standard input: %s", strerror(errno));
-		return (0 > *fd ? -1 : 0);
-	}
+	if (0 > program_ask_reencode(&s->programs, md))
+		return (INTAKE_OK);
+	while (INTAKE_OK == ret && PROGRAM_ASKED == codec->state)
+		ret = intake_turn_(s, -1);
+	if (INTAKE_OK != ret)
+		return (ret);
+	*fd = codec->output;
+	codec->output = -1;
 
-	extension = track_ext(filename);
-	if (NULL == extension)
-		return (-1);
-	xfree(extension);
-	*md = intake_mdata_(s, filename);
-	if (NULL == *md)
-		return (-1);
+	return (INTAKE_OK);
+}
+
+static enum intake_result
+intake_open_(struct intake *s, const char *filename, mdata_t md, int *fd)
+{
+	enum intake_result	ret = INTAKE_OK;
+
 	if (s->is_encoded)
-		*fd = intake_programs.start(*md);
+		ret = intake_reencode_(s, md, fd);
 	else {
 		*fd = open(filename, O_RDONLY);
 		if (0 > *fd)
 			log_error("%s: %s", filename, strerror(errno));
 	}
+	s->has_failed = 0 > *fd;
 
-	return (0 > *fd ? -1 : 0);
+	return (ret);
+}
+
+/* Nobody describes standard input without a metadata program. */
+static enum intake_result
+intake_prepare_(struct intake *s, const char *filename, mdata_t *md, int *fd)
+{
+	enum intake_result	 ret;
+	char			*extension;
+
+	if (s->is_stdin && NULL == cfg_get_metadata_program())
+		return (INTAKE_OK);
+	if (!s->is_stdin) {
+		extension = track_ext(filename);
+		s->has_failed = NULL == extension;
+		xfree(extension);
+		if (s->has_failed)
+			return (INTAKE_OK);
+	}
+
+	ret = intake_describe_(s, s->is_stdin ? NULL : filename, md);
+	if (INTAKE_OK != ret || intake_is_over_(s))
+		return (ret);
+	s->has_failed = NULL == *md;
+	if (s->has_failed || s->is_stdin)
+		return (INTAKE_OK);
+
+	return (intake_open_(s, filename, *md, fd));
 }
 
 static void
@@ -425,6 +548,14 @@ intake_start_(struct intake *s, const char *filename, mdata_t md, int fd)
 {
 	char	position[PATH_MAX];
 
+	/* The stream process may still have standard input. */
+	if (s->is_stdin && !s->is_open) {
+		fd = dup(STDIN_FILENO);
+		if (0 > fd) {
+			log_error("standard input: %s", strerror(errno));
+			return (-1);
+		}
+	}
 	intake_describe_position_(s, position, sizeof(position));
 	if (0 > sender_compose_track(s->stream, fd, position, md)) {
 		(void)close(fd);
@@ -436,23 +567,19 @@ intake_start_(struct intake *s, const char *filename, mdata_t md, int fd)
 	return (0);
 }
 
-/* Standard input goes on after a skip, and the next track goes on with it. */
 static enum intake_result
 intake_follow_(struct intake *s, const char *filename)
 {
-	enum intake_result	ret;
+	enum intake_result	ret = INTAKE_OK;
 
-	while (s->has_track && !s->skip) {
+	while (INTAKE_OK == ret && !intake_is_over_(s)) {
 		ret = intake_turn_(s, intake_until_query_(s));
-		if (INTAKE_OK != ret)
-			return (ret);
-		if (s->has_track && !s->skip && 0 == intake_until_query_(s))
-			intake_query_(s, filename);
+		if (INTAKE_OK == ret && !intake_is_over_(s) &&
+		    0 == intake_until_query_(s))
+			ret = intake_query_(s, filename);
 	}
-	if (s->is_stdin)
-		return (INTAKE_OK);
-	if (s->is_open)
-		child_compose(s->stream, SENDER_SKIP, 0, -1, NULL, 0);
+	if (INTAKE_OK != ret || s->is_stdin)
+		return (ret);
 
 	return (intake_wait_for_(s, &s->is_open, 0));
 }
@@ -460,7 +587,6 @@ intake_follow_(struct intake *s, const char *filename)
 static enum intake_result
 intake_note_error_(struct intake *s)
 {
-	s->has_track = 0;
 	if (INTAKE_MAX_ERRORS >= ++s->errors)
 		return (INTAKE_OK);
 	log_error("too many errors; giving up");
@@ -473,8 +599,9 @@ intake_stream_(struct intake *s, const char *filename, mdata_t md, int fd)
 {
 	enum intake_result	ret;
 
+	/* A file access may have taken a while. */
 	ret = intake_turn_(s, 0);
-	if (INTAKE_OK != ret || s->skip || !s->has_track) {
+	if (INTAKE_OK != ret || s->has_failed || intake_is_over_(s)) {
 		if (0 <= fd)
 			(void)close(fd);
 		return (ret);
@@ -492,7 +619,7 @@ intake_play_(struct intake *s, const char *filename)
 {
 	mdata_t 		md = NULL;
 	enum intake_result	ret;
-	int			fd;
+	int			fd = -1;
 
 	/* What has been waiting is not about this track. */
 	ret = intake_turn_(s, 0);
@@ -501,17 +628,16 @@ intake_play_(struct intake *s, const char *filename)
 	s->has_track = 1;
 	s->skip = 0;
 	s->has_failed = 0;
-	if (0 > intake_open_(s, filename, &md, &fd)) {
-		mdata_destroy(&md);
-		return (intake_note_error_(s));
-	}
-	ret = intake_stream_(s, filename, md, fd);
+	ret = intake_prepare_(s, filename, &md, &fd);
+	if (INTAKE_OK == ret)
+		ret = intake_stream_(s, filename, md, fd);
 	mdata_destroy(&md);
+	s->has_track = 0;
+	if (INTAKE_OK == ret)
+		ret = intake_let_go_(s, &s->programs.kinds[STREAMER_CODEC]);
 	if (INTAKE_OK != ret)
 		return (ret);
 
-	if (s->is_encoded)
-		intake_programs.end();
 	if (s->has_failed)
 		return (intake_note_error_(s));
 	s->errors = 0;
@@ -578,22 +704,24 @@ intake_play_entry_(struct intake *s, const char *entry)
 	return (ret);
 }
 
-static const char *
-intake_next_(struct intake *s)
+/* The entry is NULL at the end of the playlist. */
+static enum intake_result
+intake_next_(struct intake *s, const char **next)
 {
-	const char	*next = NULL;
-	char		*line;
-	int		 status;
+	const struct program	*query = &s->programs.kinds[STREAMER_QUERY];
+	enum intake_result	 ret;
 
-	if (CFG_INTAKE_PROGRAM != cfg_intake_get_type(s->cfg))
-		return (playlist_get_next(s->playlist));
-	line = intake_programs.playlist(cfg_intake_get_filename(s->cfg),
-	    &status);
-	if (NULL != line)
-		next = playlist_take_answer(s->playlist, line, status);
-	xfree(line);
+	if (CFG_INTAKE_PROGRAM != cfg_intake_get_type(s->cfg)) {
+		*next = playlist_get_next(s->playlist);
+		return (INTAKE_OK);
+	}
+	program_ask_playlist(&s->programs);
+	ret = intake_await_(s, 0);
+	*next = NULL == program_line(query) ? NULL :
+	    playlist_take_answer(s->playlist, program_line(query),
+	    query->status);
 
-	return (next);
+	return (ret);
 }
 
 static enum intake_result
@@ -606,16 +734,17 @@ intake_walk_(struct intake *s)
 
 	if (0 > intake_prepare_playlist_(s))
 		return (INTAKE_FAILED);
-	while (NULL != (next = intake_next_(s))) {
+	ret = intake_next_(s, &next);
+	while (INTAKE_OK == ret && NULL != next) {
 		has_entry = 1;
 		entry = xstrdup(next);
 		ret = intake_play_entry_(s, entry);
 		xfree(entry);
-		if (INTAKE_OK != ret)
-			return (ret);
+		if (INTAKE_OK == ret)
+			ret = intake_next_(s, &next);
 	}
-	if (has_entry)
-		return (INTAKE_OK);
+	if (INTAKE_OK != ret || has_entry)
+		return (ret);
 	log_error("%s: nothing to stream; giving up",
 	    cfg_intake_get_filename(s->cfg));
 
@@ -635,7 +764,7 @@ intake_wait_for_end_(struct intake *s)
 }
 
 int
-intake_run(struct imsgbuf *stream)
+intake_run(struct imsgbuf *stream, struct imsgbuf *worker)
 {
 	const cfg_stream_t	 cfg_stream = cfg_stream_list_get(
 				     cfg_get_streams(), CFG_DEFAULT);
@@ -644,13 +773,16 @@ intake_run(struct imsgbuf *stream)
 	enum intake_result	 ret;
 
 	s->stream = stream;
+	program_init(&s->programs, worker);
 	s->cfg = cfg_intake_list_get(cfg_get_intakes(),
 	    NULL != name ? name : CFG_DEFAULT);
 	s->is_stdin = cfg_intake_reads_stdin(s->cfg);
-	s->is_encoded = NULL != cfg_stream_get_encoder(cfg_stream);
+	s->is_encoded = !s->is_stdin &&
+	    NULL != cfg_stream_get_encoder(cfg_stream);
 	s->is_refreshed = NULL != cfg_get_metadata_program() &&
 	    !cfg_get_metadata_no_updates();
 	(void)fcntl(stream->fd, F_SETFL, O_NONBLOCK);
+	(void)fcntl(worker->fd, F_SETFL, O_NONBLOCK);
 
 	ret = intake_wait_for_(s, &s->is_connected, 1);
 	while (INTAKE_OK == ret && !s->stdin_ended) {
@@ -665,6 +797,7 @@ intake_run(struct imsgbuf *stream)
 	if (INTAKE_FAILED == ret && !s->is_open)
 		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
+	program_exit(&s->programs);
 	xfree(s);
 
 	return (INTAKE_FAILED == ret || INTAKE_INVALID == ret);

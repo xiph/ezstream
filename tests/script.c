@@ -22,6 +22,7 @@
 
 #include <check.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,10 +30,11 @@
 #include "script.h"
 
 #define SCRIPT_FOREVER	1000000000L
+#define SCRIPT_TIMERS	4
 
-static int	script_is_due_(long);
-static int	script_reach_(long);
+static void	script_reach_(long);
 static void	script_step_(void);
+static int	script_advance_(long);
 
 static const struct script	*script;
 static const struct script_step	*script_steps;
@@ -40,10 +42,18 @@ static char			 script_text[262144];
 static size_t			 script_len;
 static long			 script_ms;
 static const char		*script_last = "";
+static struct {
+	long		 at;
+	const char	*what;
+}				 script_timers[SCRIPT_TIMERS];
 
 void
 script_start(const struct script *s, const struct script_step *steps)
 {
+	int	i;
+
+	for (i = 0; i < SCRIPT_TIMERS; i++)
+		script_timers[i].at = LONG_MAX;
 	script = s;
 	script_steps = steps;
 	script_text[0] = '\0';
@@ -90,29 +100,25 @@ script_now(void)
 	return (script_ms);
 }
 
-static int
-script_is_due_(long at)
+/* The other end does something later, besides the steps. */
+void
+script_later(long ms, const char *what)
 {
-	if (NULL == script_steps->when)
-		return (0);
-	if (isdigit((unsigned char)script_steps->when[0]))
-		return (atol(script_steps->when) <= at);
+	int	i = 0;
 
-	return (0 == strcmp(script_steps->when, script_last));
+	while (LONG_MAX != script_timers[i].at) {
+		if (SCRIPT_TIMERS == ++i)
+			abort();
+	}
+	script_timers[i].at = script_ms + ms;
+	script_timers[i].what = what;
 }
 
-/* Moves on to the next step's time if that is not later than `at`. */
-static int
+static void
 script_reach_(long at)
 {
-	if (NULL == script_steps->when ||
-	    !isdigit((unsigned char)script_steps->when[0]) ||
-	    !script_is_due_(at))
-		return (0);
-	if (script_ms < atol(script_steps->when))
-		script_ms = atol(script_steps->when);
-
-	return (1);
+	if (script_ms < at)
+		script_ms = at;
 }
 
 static void
@@ -126,6 +132,38 @@ script_step_(void)
 	script->act(what);
 }
 
+/* Does what comes next, up to this time.  Returns 0 if there is nothing. */
+static int
+script_advance_(long until)
+{
+	const char	*when = script_steps->when;
+	long		 at = LONG_MAX;
+	int		 i, first = 0;
+
+	if (NULL != when && isdigit((unsigned char)when[0]))
+		at = atol(when);
+	else if (NULL != when && 0 == strcmp(when, script_last)) {
+		script_step_();
+		return (1);
+	}
+	for (i = 1; i < SCRIPT_TIMERS; i++) {
+		if (script_timers[i].at < script_timers[first].at)
+			first = i;
+	}
+	if (until < at && until < script_timers[first].at)
+		return (0);
+	if (at <= script_timers[first].at) {
+		script_reach_(at);
+		script_step_();
+	} else {
+		script_reach_(script_timers[first].at);
+		script_timers[first].at = LONG_MAX;
+		script->act(script_timers[first].what);
+	}
+
+	return (1);
+}
+
 /* A call blocks for so long. */
 void
 script_pass(long ms)
@@ -133,8 +171,8 @@ script_pass(long ms)
 	const long	end = script_ms + ms;
 
 	script->look();
-	while (script_reach_(end))
-		script_step_();
+	while (script_advance_(end))
+		;
 	script_ms = end;
 }
 
@@ -147,11 +185,11 @@ script_poll(struct pollfd *fds, nfds_t num, int timeout)
 
 	for (;;) {
 		script->look();
-		while (script_is_due_(script_ms))
-			script_step_();
+		while (script_advance_(script_ms))
+			;
 		if (0 != (ret = poll(fds, num, 0)))
 			return (ret);
-		if (script_reach_(end))
+		if (script_advance_(end))
 			continue;
 		if (0 <= timeout) {
 			script_ms = end;

@@ -20,23 +20,13 @@
 #include <poll.h>
 #include <time.h>
 
-#include "mdata.h"
-
 struct intake_libc {
 	int	(*clock_gettime)(clockid_t, struct timespec *);
 	int	(*poll)(struct pollfd *, nfds_t, int);
 };
 
-struct intake_programs {
-	int	(*start)(mdata_t);
-	void	(*end)(void);
-	char *	(*metadata)(const char *, enum mdata_request, int *);
-	char *	(*playlist)(const char *, int *);
-};
-
 #ifdef EZ_TEST_HOOKS
 extern struct intake_libc	intake_libc;
-extern struct intake_programs	intake_programs;
 #endif
 
 #endif /* EZ_INTAKE_PRIVATE_H */

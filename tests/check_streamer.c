@@ -33,8 +33,8 @@
 #include "playlist.h"
 #include "process.h"
 #include "process_private.h"
+#include "program.h"
 #include "streamer.h"
-#include "streamer_private.h"
 #include "worker.h"
 #include "xalloc.h"
 
@@ -54,8 +54,6 @@
 #define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
 #define PIDS		BUILDDIR "/check_streamer-pids"
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
-#define LET_GO		"intake: 4: program still running after its track:" \
-			    " cat '" TRACK "' | " LINGERS "\n"
 #define RUNNING 	"intake: 6: running command: cat '" TRACK "' | "
 #define INVALID 	"worker: 3: intake process sent an invalid message\n"
 
@@ -70,20 +68,19 @@ static int	stream_stand_in_(const char *, struct imsgbuf *);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
 static int	track_(const char *, size_t);
-static int	report_answer_(char *, int);
+static void	turn_(void);
+static int	start_track_(const char *, size_t);
+static void	read_track_(char *, size_t);
+static int	report_answer_(void);
 static int	ask_metadata_(enum mdata_request);
 static int	ask_playlist_(void);
-static void	expect_line_(enum streamer_msg, const char *, int, int, char);
 static int	queries_(void);
 static int	queries_meanwhile_(void);
 static void	wait_for_message_(void);
-static int	clock_fake_(clockid_t, struct timespec *);
-static int	poll_fake_(struct pollfd *, nfds_t, int);
-static int	poll_nothing_(struct pollfd *, nfds_t, int);
 static pid_t	lingering_(int);
 static void	end_lingering_(int);
 static int	let_go_(void);
-static int	patience_(void);
+static int	let_go_query_(void);
 static void	request_(const char *);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
@@ -97,7 +94,6 @@ static int	socketpair_twice_(int, int, int, int [2]);
 static void	stream_does_(const char *);
 static void	write_program_(const char *, const char *, mode_t);
 static void	configure_queries_(const char *);
-static void	answer_(const char *, int, const char *);
 
 static const int	signals[] = { SIGHUP, SIGUSR1, SIGUSR2 };
 static struct sigaction	saved_actions[3], saved_sigpipe;
@@ -108,8 +104,10 @@ static int		control[2];
 static struct process_libc	saved_process;
 static int		num_forks;
 static int		num_channels;
-static int		num_clocks;
-static char		timeouts[64];
+static struct imsgbuf	worker;
+static struct programs	programs;
+static struct program	*const codec = &programs.kinds[STREAMER_CODEC];
+static struct program	*const query = &programs.kinds[STREAMER_QUERY];
 
 static void
 report_log_(int priority, const char *fmt, va_list ap)
@@ -174,31 +172,64 @@ metadata_(const char *filename, size_t title_len)
 	return (md);
 }
 
+/* What the intake process does while it waits. */
+static void
+turn_(void)
+{
+	struct pollfd	fds[2];
+
+	(void)imsgbuf_flush(&worker);
+	fds[0].fd = worker.fd;
+	fds[1].fd = query->output;
+	fds[0].events = fds[1].events = POLLIN;
+	(void)poll(fds, 2, -1);
+	if (0 != fds[0].revents && 1 != program_receive(&programs))
+		_exit(70);
+	if (0 != fds[1].revents)
+		program_read(query);
+}
+
+static int
+start_track_(const char *filename, size_t title_len)
+{
+	mdata_t md = metadata_(filename, title_len);
+
+	(void)program_ask_reencode(&programs, md);
+	mdata_destroy(&md);
+	while (PROGRAM_ASKED == codec->state)
+		turn_();
+
+	return (PROGRAM_NONE == codec->state ? -1 : 0);
+}
+
+static void
+read_track_(char *text, size_t size)
+{
+	FILE	*file = fdopen(codec->output, "r");
+	size_t	 len;
+
+	if (NULL == file)
+		abort();
+	len = fread(text, 1, size - 1, file);
+	text[len] = '\0';
+	(void)fclose(file);
+	codec->output = -1;
+}
+
 static int
 track_(const char *filename, size_t title_len)
 {
-	mdata_t 	 md = metadata_(filename, title_len);
-	FILE		*file;
-	char		 text[256];
-	size_t		 len;
-	int		 output, closed;
+	char	text[256];
 
 	/* The worker must not take either signal for the end of a program. */
 	(void)kill(getppid(), SIGCHLD);
-	output = streamer_reencode(md);
-	mdata_destroy(&md);
-	if (0 > output)
+	if (0 > start_track_(filename, title_len))
 		return (-1);
-	closed = FD_CLOEXEC == fcntl(output, F_GETFD);
-	file = fdopen(output, "r");
-	if (NULL == file)
-		return (-1);
-	len = fread(text, 1, sizeof(text) - 1, file);
-	text[len] = '\0';
+	read_track_(text, sizeof(text));
 	(void)kill(getppid(), SIGCHLD);
-	(void)fclose(file);
-	streamer_reencode_end();
-	log_error("%s, %s, %s", text, closed ? "closed" : "open",
+	while (PROGRAM_RUNNING == codec->state)
+		turn_();
+	log_error("%s, %s", text,
 	    0 == access(MARKER, F_OK) ? "ended" : "running");
 	(void)unlink(MARKER);
 
@@ -207,41 +238,36 @@ track_(const char *filename, size_t title_len)
 
 /* Shows the end of the line that the program has written as '|'. */
 static int
-report_answer_(char *line, int status)
+report_answer_(void)
 {
-	size_t	i;
+	char	text[64];
 
-	if (NULL == line)
+	while (!program_is_done(query))
+		turn_();
+	if (NULL == program_line(query))
 		return (-2);
-	for (i = 0; '\0' != line[i]; i++) {
-		if ('\n' == line[i])
-			line[i] = '|';
-	}
-	if (64 > i)
-		log_error("%s, %d", line, WEXITSTATUS(status));
-	else
-		log_error("%lu characters, %c", (unsigned long)i, line[i - 1]);
-	xfree(line);
+	(void)snprintf(text, sizeof(text), "%s", program_line(query));
+	if ('\0' != text[0] && '\n' == text[strlen(text) - 1])
+		text[strlen(text) - 1] = '|';
+	log_error("%s, %d", text, WEXITSTATUS(query->status));
 
-	return (WEXITSTATUS(status));
+	return (WEXITSTATUS(query->status));
 }
 
 static int
 ask_metadata_(enum mdata_request request)
 {
-	int	status = -1;
-	char	*line = streamer_metadata("meta", request, &status);
+	program_ask_metadata(&programs, request);
 
-	return (report_answer_(line, status));
+	return (report_answer_());
 }
 
 static int
 ask_playlist_(void)
 {
-	int	status = -1;
-	char	*line = streamer_playlist("pick", &status);
+	program_ask_playlist(&programs);
 
-	return (report_answer_(line, status));
+	return (report_answer_());
 }
 
 static int
@@ -270,60 +296,21 @@ wait_for_message_(void)
 static int
 queries_meanwhile_(void)
 {
-	mdata_t 	 md = metadata_(TRACK, 0);
-	int		 track, i;
+	char	text[64];
+	int	i;
 
 	for (i = 0; i < 3; i++) {
-		track = streamer_reencode(md);
-		if (0 > track)
+		if (0 > start_track_(TRACK, 0))
 			return (7);
 		if (0 == i)
 			wait_for_message_();
 		(void)ask_metadata_(MDATA_ARTIST);
 		if (1 == i)
 			(void)ask_playlist_();
-		(void)close(track);
-		streamer_reencode_end();
+		read_track_(text, sizeof(text));
+		while (PROGRAM_RUNNING == codec->state)
+			turn_();
 	}
-	mdata_destroy(&md);
-
-	return (0);
-}
-
-/* 0, 0, 1.5 and 2.5 seconds after the start. */
-static int
-clock_fake_(clockid_t id, struct timespec *now)
-{
-	static const long	ms[] = { 0, 0, 1500, 2500 };
-
-	if (CLOCK_MONOTONIC != id)
-		return (-1);
-	now->tv_sec = 100 + ms[num_clocks] / 1000;
-	now->tv_nsec = ms[num_clocks++] % 1000 * 1000000L;
-
-	return (0);
-}
-
-static int
-poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
-{
-	const size_t	len = strlen(timeouts);
-
-	(void)snprintf(&timeouts[len], sizeof(timeouts) - len, " %d", timeout);
-	if (PROCESS_PARENT_CHANNEL != fds->fd || POLLIN != fds->events ||
-	    1 != num || 0 == timeout)
-		return (0);
-	errno = EINTR;
-
-	return (-1);
-}
-
-static int
-poll_nothing_(struct pollfd *fds, nfds_t num, int timeout)
-{
-	(void)fds;
-	(void)num;
-	(void)timeout;
 
 	return (0);
 }
@@ -361,42 +348,47 @@ end_lingering_(int number)
 		;
 }
 
-/* The first three don't end in time, and later not in order. */
+/* Nobody waits for the first three, and later they don't end in order. */
 static int
 let_go_(void)
 {
-	mdata_t 	 md = metadata_(TRACK, 0);
-	int		 output;
+	char	text[64];
+	int	i;
 
-	streamer_libc.poll = poll_nothing_;
-	(void)track_(TRACK, 0);
-	(void)track_(TRACK, 0);
-	(void)track_(TRACK, 0);
-	output = streamer_reencode(md);
-	mdata_destroy(&md);
-	if (0 > output)
-		return (7);
+	for (i = 0; i < 4; i++) {
+		if (0 > start_track_(TRACK, 0))
+			return (7);
+		read_track_(text, sizeof(text));
+	}
 	end_lingering_(1);
 	end_lingering_(2);
 	end_lingering_(0);
-	streamer_libc.poll = poll;
 	(void)kill(lingering_(3), SIGKILL);
-	(void)close(output);
-	streamer_reencode_end();
+	while (PROGRAM_RUNNING == codec->state)
+		turn_();
 	/* The last number may be that of another one, which nobody waits for. */
 	end_lingering_(3);
 
 	return (0);
 }
 
+/* The first program ends while the second one runs. */
 static int
-patience_(void)
+let_go_query_(void)
 {
-	streamer_libc.clock_gettime = clock_fake_;
-	streamer_libc.poll = poll_fake_;
-	(void)track_(TRACK, 0);
-	log_error("timeouts%s", timeouts);
+	program_ask_metadata(&programs, MDATA_ARTIST);
+	while (PROGRAM_RUNNING != query->state)
+		turn_();
+	(void)lingering_(0);
+	program_ask_metadata(&programs, MDATA_ARTIST);
+	while (PROGRAM_RUNNING != query->state)
+		turn_();
+	(void)lingering_(1);
 	end_lingering_(0);
+	log_error("%s", PROGRAM_RUNNING == query->state ? "running" : "?");
+	(void)kill(lingering_(1), SIGKILL);
+	while (!program_is_done(query))
+		turn_();
 
 	return (0);
 }
@@ -410,7 +402,6 @@ request_(const char *what)
 	size_t		 len;
 	struct imsgbuf	 channel;
 	uint32_t	 type = STREAMER_REENCODE, id = 0;
-	int		 i, num = NULL != strstr(what, "twice") ? 2 : 1;
 	char		 noise[64];
 	ssize_t 	 n;
 
@@ -432,18 +423,15 @@ request_(const char *what)
 		id = MDATA_SONGINFO + 1;
 	if (0 == strcmp(what, "playlist"))
 		type = STREAMER_PLAYLIST;
-	for (i = 0; i < num; i++) {
-		if (0 == strcmp(what, "type"))
-			(void)imsg_compose(&channel, STREAMER_ENDED, 0, 0, -1,
-			    valid, len);
-		else if (0 == strcmp(what, "empty"))
-			(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0,
-			    -1, NULL, 0);
-		else
-			(void)imsg_compose(&channel, type, id, 0,
-			    -1, valid, len -
-			    (0 == strcmp(what, "damaged") ? 2 : 0));
-	}
+	if (0 == strcmp(what, "type"))
+		(void)imsg_compose(&channel, STREAMER_ENDED, 0, 0, -1, valid,
+		    len);
+	else if (0 == strcmp(what, "empty"))
+		(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0, -1,
+		    NULL, 0);
+	else
+		(void)imsg_compose(&channel, type, id, 0, -1, valid, len -
+		    (0 == strcmp(what, "damaged") ? 2 : 0));
 	free(valid);
 	(void)imsgbuf_flush(&channel);
 }
@@ -489,7 +477,6 @@ stand_in_(int argc, char *argv[])
 	const char		*what = getenv(ROLE_ENV);
 	char			 old[] = "0.0";
 	static struct imsgbuf	 peer;
-	mdata_t 		 md;
 	ssize_t 		 n;
 	int			 ret;
 
@@ -505,9 +492,10 @@ stand_in_(int argc, char *argv[])
 		(void)raise(SIGKILL);
 	if (0 == strcmp(what, "old"))
 		argv[2] = old;
-	ret = streamer_init(argv, &peer);
+	ret = streamer_init(argv, &worker, &peer);
 	if (0 != ret)
 		return (-1 == ret ? 5 : 6);
+	program_init(&programs, &worker);
 	if (STREAMER_STREAM == requested)
 		return (stream_stand_in_(what, &peer));
 	if (0 == strcmp(what, "settings")) {
@@ -531,14 +519,12 @@ stand_in_(int argc, char *argv[])
 	if (0 == strcmp(what, "failed"))
 		return (-1 == track_(TRACK, 0) ? 0 : 1);
 	if (0 == strcmp(what, "long"))
-		return (-1 == track_(TRACK, STREAMER_MSG_MAX) &&
-		    0 == track_(TRACK, STREAMER_MSG_MAX - strlen(TRACK) - 8 -
-		    sizeof(int)) ?
-		    0 : 1);
+		return (0 == track_(TRACK, STREAMER_MSG_MAX - strlen(TRACK) -
+		    8 - sizeof(int)) ? 0 : 1);
 	if (0 == strcmp(what, "let go"))
 		return (let_go_());
-	if (0 == strcmp(what, "patience"))
-		return (patience_());
+	if (0 == strcmp(what, "let go query"))
+		return (let_go_query_());
 	if (0 == strcmp(what, "query"))
 		return (ask_metadata_(MDATA_ARTIST));
 	if (0 == strcmp(what, "pick"))
@@ -560,12 +546,8 @@ stand_in_(int argc, char *argv[])
 	}
 	if (0 == strcmp(what, "noise"))
 		request_(what);
-	if (0 == strcmp(what, "leaves a program")) {
-		md = metadata_(TRACK, 0);
-		ret = streamer_reencode(md);
-		mdata_destroy(&md);
-		return (0 > ret ? 7 : 0);
-	}
+	if (0 == strcmp(what, "leaves a program"))
+		return (0 > start_track_(TRACK, 0) ? 7 : 0);
 	(void)signal(SIGTERM, SIG_IGN);
 	for (;;)
 		(void)pause();
@@ -951,15 +933,15 @@ START_TEST(test_streamer_reencode)
 {
 	configure_("cat");
 	expect_end_("tracks", 0,
-	    RUNNING "cat\nintake: 3: content, closed, running\n"
-	    RUNNING "cat\nintake: 3: content, closed, running\n");
+	    RUNNING "cat\nintake: 3: content, running\n"
+	    RUNNING "cat\nintake: 3: content, running\n");
 
 	configure_("cat; exec >&-; sleep 0.2; echo >" MARKER);
 	expect_end_("tracks", 0,
 	    RUNNING "cat; exec >&-; sleep 0.2; echo >" MARKER
-	    "\nintake: 3: content, closed, ended\n"
+	    "\nintake: 3: content, ended\n"
 	    RUNNING "cat; exec >&-; sleep 0.2; echo >" MARKER
-	    "\nintake: 3: content, closed, ended\n");
+	    "\nintake: 3: content, ended\n");
 }
 END_TEST
 
@@ -980,25 +962,8 @@ START_TEST(test_streamer_reencode_let_go)
 {
 	configure_(LINGERS);
 	(void)unlink(PIDS);
-	expect_end_("let go", 0,
-	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
-	    " running\n"
-	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
-	    " running\n"
-	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
-	    " running\n"
-	    RUNNING LINGERS "\n");
-}
-END_TEST
-
-START_TEST(test_streamer_reencode_patience)
-{
-	configure_(LINGERS);
-	(void)unlink(PIDS);
-	expect_end_("patience", 0,
-	    RUNNING LINGERS "\n" LET_GO "intake: 3: content, closed,"
-	    " running\n"
-	    "intake: 3: timeouts 2000 500 0\n");
+	expect_end_("let go", 0, RUNNING LINGERS "\n" RUNNING LINGERS "\n"
+	    RUNNING LINGERS "\n" RUNNING LINGERS "\n");
 }
 END_TEST
 
@@ -1008,9 +973,9 @@ START_TEST(test_streamer_reencode_skipped)
 	configure_("cat; cat /dev/zero");
 	ck_assert_int_eq(cfg_set_program_quiet_stderr(1, NULL), 0);
 	expect_end_("tracks", 0,
-	    RUNNING "cat; cat /dev/zero\nintake: 3: content, closed,"
+	    RUNNING "cat; cat /dev/zero\nintake: 3: content,"
 	    " running\n"
-	    RUNNING "cat; cat /dev/zero\nintake: 3: content, closed,"
+	    RUNNING "cat; cat /dev/zero\nintake: 3: content,"
 	    " running\n");
 }
 END_TEST
@@ -1022,7 +987,7 @@ START_TEST(test_streamer_reencode_refused)
 	    "worker: 3: cannot decode: a.unknown: unsupported file extension"
 	    " .unknown\n"
 	    "worker: 3: b: cannot determine file type\n"
-	    RUNNING "cat\nintake: 3: content, closed, running\n");
+	    RUNNING "cat\nintake: 3: content, running\n");
 }
 END_TEST
 
@@ -1092,43 +1057,21 @@ START_TEST(test_streamer_queries)
 }
 END_TEST
 
-/* Of a program that nobody listens to any more once the line is long enough. */
-static void
-expect_line_(enum streamer_msg type, const char *start, int num_digits,
-    int num_read, char last)
-{
-	char	script[128], expected[128];
-
-	(void)snprintf(script, sizeof(script),
-	    "(%sprintf '%%0%dd\\n' 0) 2>/dev/null; exit 0", start, num_digits);
-	configure_queries_("exit 0");
-	write_program_(STREAMER_METADATA == type ? METADATA : PLAYLIST,
-	    script, 0700);
-	(void)snprintf(expected, sizeof(expected),
-	    "intake: 3: %d characters, %c\n", num_read, last);
-	expect_end_(STREAMER_METADATA == type ? "query" : "pick", 0, expected);
-}
-
 /* The program need not have ended when its first line is there. */
-START_TEST(test_streamer_query_lines)
+START_TEST(test_streamer_query_output)
 {
-	configure_queries_("printf 'a '; sleep 0.1; printf 'b\\nc\\n'");
-	expect_end_("query", 0, "intake: 3: a b|, 0\n");
 	configure_queries_("echo text; cat /dev/zero 2>/dev/null; exit 0");
 	expect_end_("query", 0, "intake: 3: text|, 0\n");
-	configure_queries_("printf text");
-	expect_end_("query", 0, "intake: 3: text, 0\n");
 	configure_queries_("exit 0");
 	expect_end_("query", 0, "intake: 3: , 0\n");
+}
+END_TEST
 
-	expect_line_(STREAMER_METADATA, "", MDATA_LINE_SIZE - 2,
-	    MDATA_LINE_SIZE - 1, '|');
-	expect_line_(STREAMER_METADATA, "", MDATA_LINE_SIZE - 1,
-	    MDATA_LINE_SIZE - 1, '0');
-	expect_line_(STREAMER_METADATA, "printf 'a '; sleep 0.1; ",
-	    2 * MDATA_LINE_SIZE, MDATA_LINE_SIZE - 1, '0');
-	expect_line_(STREAMER_PLAYLIST, "", PLAYLIST_LINE_SIZE - 1,
-	    PLAYLIST_LINE_SIZE - 1, '0');
+START_TEST(test_streamer_query_let_go)
+{
+	configure_queries_("echo $$ >>" PIDS "; exec sleep 60");
+	(void)unlink(PIDS);
+	expect_end_("let go query", 0, "intake: 3: running\n");
 }
 END_TEST
 
@@ -1178,9 +1121,7 @@ END_TEST
 START_TEST(test_streamer_reencode_long_metadata)
 {
 	configure_("cat");
-	expect_end_("long", 0, "intake: 3: cannot reencode: " TRACK
-	    ": metadata longer than 1048576 bytes\n"
-	    RUNNING "cat\nintake: 3: content, closed, running\n");
+	expect_end_("long", 0, RUNNING "cat\nintake: 3: content, running\n");
 }
 END_TEST
 
@@ -1249,102 +1190,6 @@ START_TEST(test_streamer_requests_invalid)
 }
 END_TEST
 
-/* Control ends a program that is still running then. */
-START_TEST(test_streamer_requests_too_soon)
-{
-	int	status;
-	pid_t	pid;
-
-	configure_queries_("sleep 60");
-	(void)unlink(LOG);
-	(void)fflush(NULL);
-	pid = fork();
-	ck_assert_int_ge(pid, 0);
-	if (0 == pid) {
-		(void)setpgid(0, 0);
-		(void)setenv(ROLE_ENV, "request metadata twice", 1);
-		_exit(streamer_run(self));
-	}
-	ck_assert_int_eq(waitpid(pid, &status, 0), pid);
-	ck_assert_int_eq(kill(-pid, SIGKILL), 0);
-	ck_assert(WIFEXITED(status));
-	ck_assert_int_eq(WEXITSTATUS(status), 1);
-	expect_logged_(INVALID);
-}
-END_TEST
-
-/* The worker is gone, or answers without the output that it promises. */
-static void
-answer_(const char *command, int output, const char *logged)
-{
-	struct child	c;
-	struct imsg	msg;
-
-	start_alone_(&c, "tracks", worker_args[5]);
-	cfg_msg_compose(&c.channel);
-	child_send(&c.channel, STREAMER_PEER, 0, dup(STDIN_FILENO), NULL, 0);
-	ck_assert_int_eq(imsgbuf_read(&c.channel), 1);
-	ck_assert_int_eq(imsgbuf_get(&c.channel, &msg), 1);
-	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_REENCODE);
-	imsg_free(&msg);
-	if (NULL != command)
-		child_send(&c.channel, STREAMER_STARTED, 0, output, command,
-		    strlen(command) + 1);
-	if (0 > output && NULL != command)
-		ck_assert_int_eq(imsgbuf_read(&c.channel), 0);
-	ck_assert_int_eq(child_end(&c), 1);
-	expect_logged_(logged);
-}
-
-START_TEST(test_streamer_reencode_without_worker)
-{
-	const char	expected[] =
-			    "intake: 3: no valid answer from the worker"
-			    " process\n";
-	int		output;
-
-	configure_("cat");
-	answer_(NULL, -1, expected);
-	answer_("command", -1, expected);
-	output = open(TRACK, O_RDONLY);
-	ck_assert_int_ge(output, 0);
-	answer_("command", output, expected);
-}
-END_TEST
-
-/* A descriptor that is only open for writing. */
-START_TEST(test_streamer_query_unreadable)
-{
-	const int	ended = 0;
-	char		expected[256];
-	struct child	c;
-	struct imsg	msg;
-	int		output;
-
-	configure_("cat");
-	output = open(TRACK, O_WRONLY);
-	ck_assert_int_ge(output, 0);
-	start_alone_(&c, "queries refused", worker_args[5]);
-	cfg_msg_compose(&c.channel);
-	child_send(&c.channel, STREAMER_PEER, 0, dup(STDIN_FILENO), NULL, 0);
-	ck_assert_int_eq(imsgbuf_read(&c.channel), 1);
-	ck_assert_int_eq(imsgbuf_get(&c.channel, &msg), 1);
-	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_METADATA);
-	imsg_free(&msg);
-	child_send(&c.channel, STREAMER_STARTED, 0, output, "command", 8);
-	child_send(&c.channel, STREAMER_ENDED, 1, -1, &ended, sizeof(ended));
-	ck_assert_int_eq(imsgbuf_read(&c.channel), 1);
-	ck_assert_int_eq(imsgbuf_get(&c.channel, &msg), 1);
-	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_PLAYLIST);
-	imsg_free(&msg);
-	child_send(&c.channel, STREAMER_REFUSED, 0, -1, NULL, 0);
-	ck_assert_int_eq(child_end(&c), 0);
-	(void)snprintf(expected, sizeof(expected),
-	    "intake: 3: meta: output read error: %s\n", strerror(EBADF));
-	expect_logged_(expected);
-}
-END_TEST
-
 START_TEST(test_streamer_run_fails)
 {
 	struct rlimit	few, saved;
@@ -1386,20 +1231,17 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_reencode);
 	tcase_add_test(tc_streamer, test_streamer_sleeps);
 	tcase_add_test(tc_streamer, test_streamer_reencode_let_go);
-	tcase_add_test(tc_streamer, test_streamer_reencode_patience);
 	tcase_add_test(tc_streamer, test_streamer_reencode_skipped);
 	tcase_add_test(tc_streamer, test_streamer_reencode_refused);
 	tcase_add_test(tc_streamer, test_streamer_reencode_fails);
 	tcase_add_test(tc_streamer, test_streamer_reencode_long_metadata);
 	tcase_add_test(tc_streamer, test_streamer_reencode_quiet);
 	tcase_add_test(tc_streamer, test_streamer_queries);
-	tcase_add_test(tc_streamer, test_streamer_query_lines);
-	tcase_add_test(tc_streamer, test_streamer_query_unreadable);
+	tcase_add_test(tc_streamer, test_streamer_query_output);
+	tcase_add_test(tc_streamer, test_streamer_query_let_go);
 	tcase_add_test(tc_streamer, test_streamer_queries_meanwhile);
 	tcase_add_test(tc_streamer, test_streamer_queries_refused);
 	tcase_add_test(tc_streamer, test_streamer_requests_invalid);
-	tcase_add_test(tc_streamer, test_streamer_requests_too_soon);
-	tcase_add_test(tc_streamer, test_streamer_reencode_without_worker);
 	tcase_add_test(tc_streamer, test_streamer_control_gone);
 	tcase_add_test(tc_streamer, test_streamer_run_fails);
 	tcase_add_test(tc_streamer, test_streamer_start_fails);

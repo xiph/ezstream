@@ -17,8 +17,6 @@
 #ifndef EZ_STREAMER_H
 #define EZ_STREAMER_H
 
-#include "mdata.h"
-
 struct imsgbuf;
 
 /* In the order of their start. */
@@ -28,14 +26,31 @@ enum streamer_role {
 	STREAMER_NONE
 };
 
+/* One program of each kind may run, besides those that were let go. */
+enum streamer_kind {
+	STREAMER_CODEC,
+	STREAMER_QUERY,
+	STREAMER_NUM_KINDS
+};
+
+/* Far more than any command that a system runs. */
+#define STREAMER_MSG_MAX	(1024 * 1024)
+
+enum streamer_msg {
+	STREAMER_PEER,
+	STREAMER_REENCODE,
+	STREAMER_METADATA,
+	STREAMER_PLAYLIST,
+	STREAMER_REFUSED,
+	STREAMER_FAILED,
+	STREAMER_STARTED,
+	STREAMER_ENDED
+};
+
 int	streamer_run(const char *);
 
 enum streamer_role
 	streamer_requested(int, char *[]);
-int	streamer_init(char *[], struct imsgbuf *);
-int	streamer_reencode(mdata_t);
-void	streamer_reencode_end(void);
-char *	streamer_metadata(const char *, enum mdata_request, int *);
-char *	streamer_playlist(const char *, int *);
+int	streamer_init(char *[], struct imsgbuf *, struct imsgbuf *);
 
 #endif /* EZ_STREAMER_H */

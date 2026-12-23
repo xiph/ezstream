@@ -42,6 +42,7 @@ void	script_start(const struct script *, const struct script_step *);
 void	script_note(const char *, ...)
     ATTRIBUTE_FORMAT(printf, 1, 2);
 void	script_event(const char *);
+void	script_later(long, const char *);
 void	script_pass(long);
 const char *
 	script_trace(void);

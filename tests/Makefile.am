@@ -19,6 +19,7 @@ TESTS		 = \
 	check_parser \
 	check_playlist \
 	check_process \
+	check_program \
 	check_reencode \
 	check_sender \
 	check_status \
@@ -114,6 +115,11 @@ check_process_SOURCES = check_process.c hooks.c hooks.h
 check_process_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_process_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_process_LDADD = $(check_process_DEPENDENCIES) @CHECK_LIBS@
+
+check_program_SOURCES = check_program.c hooks.c hooks.h
+check_program_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_program_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_program_LDADD = $(check_program_DEPENDENCIES) @CHECK_LIBS@
 
 check_reencode_SOURCES = check_reencode.c hooks.c hooks.h
 check_reencode_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS

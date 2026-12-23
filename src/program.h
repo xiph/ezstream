@@ -1,0 +1,65 @@
+/*
+ * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifndef EZ_PROGRAM_H
+#define EZ_PROGRAM_H
+
+#include <stddef.h>
+
+#include "mdata.h"
+#include "streamer.h"
+
+struct imsgbuf;
+
+enum program_state {
+	PROGRAM_NONE,		/* or refused, or not started */
+	PROGRAM_ASKED,
+	PROGRAM_RUNNING,
+	PROGRAM_ENDED
+};
+
+/* An external program, as far as the worker has told the intake process. */
+struct program {
+	enum program_state	 state;
+	int			 status;	/* as from waitpid() */
+	int			 output;	/* a descriptor, or -1 */
+	char			*command;
+	char			*line;
+	size_t			 len;
+	size_t			 size;
+};
+
+struct programs {
+	struct imsgbuf	*worker;
+	struct program	*asked;
+	struct program	 kinds[STREAMER_NUM_KINDS];
+};
+
+void	program_init(struct programs *, struct imsgbuf *);
+void	program_exit(struct programs *);
+
+int	program_ask_reencode(struct programs *, mdata_t);
+void	program_ask_metadata(struct programs *, enum mdata_request);
+void	program_ask_playlist(struct programs *);
+int	program_receive(struct programs *);
+
+void	program_read(struct program *);
+int	program_is_done(const struct program *);
+const char *
+	program_line(const struct program *);
+void	program_forget(struct program *);
+
+#endif /* EZ_PROGRAM_H */

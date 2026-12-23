@@ -1854,7 +1854,8 @@ scenarios:
             sends nothing more and exits"
 
   - id: signals-while-stuck
-    title: USR1 and USR2 act while ezstream waits for input or a server
+    title: USR1 and USR2 act while ezstream waits for input, a server or a
+      program
     refs: ["multi-output story 4, R10.2"]
     status: expected
     files:
@@ -1895,6 +1896,21 @@ scenarios:
       - id: stdin-stalls-usr2
         config: "standard input that delivers nothing"
         expect: {log_contains: ["running metadata program: "]}
+      - id: metadata-program-usr1
+        files: {meta.sh: "hangs on its first run"}
+        expect:
+          log_contains: ["USR1 signal received: skipping current track"]
+          log_count: {"program still running after its track: .*/meta.sh": 1,
+            "streaming: ": 1}
+          notes: "ezstream waits for the program for 2 s, then the next track
+            starts"
+      - id: metadata-refresh-usr1
+        files: {meta.sh: "hangs when USR2 asks for the metadata again"}
+        run: {signals: "USR2, then USR1 once the program runs"}
+        expect:
+          log_contains: ["USR1 signal received: skipping current track"]
+          log_count: {"program still running after its track: .*/meta.sh": 1,
+            "streaming: ": 2}
       - id: server-reads-again
         config: "Matroska, and a server that stops reading until USR1 has
           been logged"
@@ -1925,6 +1941,15 @@ scenarios:
         expect:
           log_count: {"streaming: ": 1}
           notes: ""
+      - id: playlist-program-running
+        files: {prog.sh: "sleeps for 5 s, then prints {media:A.ogg}"}
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
+        run:
+          server: "accepts everything"
+          signals: "USR1 while the program sleeps; TERM once the track plays"
+        expect:
+          log_count: {"streaming: ": 1}
+          notes: "ezstream says so at once"
 
   - id: stdin-write-only-fd
     title: A stdin intake whose fd 0 is open for writing only

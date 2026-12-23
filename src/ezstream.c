@@ -93,24 +93,24 @@ run_worker(const char *path, int cfg_fd)
 static int
 run_intake(char *argv[])
 {
-	struct imsgbuf	stream;
+	struct imsgbuf	worker, stream;
 
 	if (0 > playlist_init() ||
-	    0 > streamer_init(argv, &stream))
+	    0 > streamer_init(argv, &worker, &stream))
 		return (ez_shutdown(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
-	return (ez_shutdown(intake_run(&stream)));
+	return (ez_shutdown(intake_run(&stream, &worker)));
 }
 
 static int
 run_stream(char *argv[])
 {
-	struct imsgbuf	intake;
+	struct imsgbuf	worker, intake;
 	stream_t	stream;
 	int		ret = 1;
 
-	if (0 > streamer_init(argv, &intake) ||
+	if (0 > streamer_init(argv, &worker, &intake) ||
 	    0 > stream_init())
 		return (ez_shutdown(1));
 	log_set_verbosity(cfg_get_program_verbosity());
