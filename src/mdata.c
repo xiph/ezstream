@@ -292,7 +292,7 @@ mdata_set_unknown(struct mdata *md, const char *filename)
 
 /*
  * Takes the first line that a metadata program has written, and how it has
- * ended.  Returns -1 if it has failed.
+ * ended. Returns -1 if it has failed.
  */
 int
 mdata_set_answer(struct mdata *md, const char *program,

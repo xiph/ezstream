@@ -212,7 +212,7 @@ sender_receive_metadata_(struct sender *s, struct imsg *msg)
 
 /*
  * What is about a track may arrive when it has just ended, and counts for
- * nothing then.  Returns 1, or -1 for an invalid message.
+ * nothing then. Returns 1, or -1 for an invalid message.
  */
 static int
 sender_obey_(struct sender *s, struct imsg *msg)
@@ -415,7 +415,7 @@ sender_act_(struct sender *s)
 }
 
 /*
- * libshout may block for as long as the server does.  What has arrived in the
+ * libshout may block for as long as the server does. What has arrived in the
  * meantime comes first, so there is only one call at a time.
  */
 static int

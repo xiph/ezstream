@@ -214,7 +214,7 @@ program_receive(struct programs *p)
 
 /*
  * Reads a piece of the output, up to the end of the first line or as much as
- * fits.  Nobody waits for the end of the output, because a program may leave
+ * fits. Nobody waits for the end of the output, because a program may leave
  * something behind that keeps it open.
  */
 void

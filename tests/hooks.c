@@ -208,7 +208,7 @@ hooks_exchange_settings(void)
 
 /*
  * What mdata_pack() makes: the length, then each string after whether it is
- * set.  Child processes use this, too, and must not reach Check's assertions.
+ * set. Child processes use this, too, and must not reach Check's assertions.
  */
 char *
 hooks_pack(size_t *len, int length, const char *const strings[6])
@@ -251,7 +251,7 @@ hooks_capture_stdout(const char *path)
 	ck_assert_int_eq(close(fd), 0);
 }
 
-/* Ends the capture, too.  The code under test has to flush its output. */
+/* Ends the capture, too. The code under test has to flush its output. */
 char *
 hooks_stdout(const char *path)
 {

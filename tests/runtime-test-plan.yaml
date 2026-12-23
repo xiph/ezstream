@@ -31,7 +31,7 @@ environment:
   fake_server:
     description: >
       A minimal Icecast stand-in, one thread per connection, on
-      127.0.0.1:{port}.  It must speak just enough HTTP for libshout 2.4.x.
+      127.0.0.1:{port}. It must speak just enough HTTP for libshout 2.4.x.
     behaviour:
       - "OPTIONS (libshout sends 'OPTIONS *' first): answer 'HTTP/1.1 200 OK'
         with 'Content-Length: 0' and keep reading the same connection; a
@@ -55,7 +55,7 @@ environment:
         count only connections that received data"
       - "libshout sends every metadata update twice (the first request
         without credentials; real Icecast rejects it, then accepts the
-        second).  Count distinct updates, not requests"
+        second). Count distinct updates, not requests"
       - "libshout removes ID3v2 tags from MP3 data"
       - "libshout paces Ogg, WebM and Matroska in real time; data it cannot
         parse in the configured format is dropped silently (0 bytes sent,
@@ -104,7 +104,7 @@ environment:
 
 media:
   # Generated with ffmpeg, oggenc, opusenc; exact sizes vary by tool version,
-  # so expectations are relative to the generated files.  Tracks are as short
+  # so expectations are relative to the generated files. Tracks are as short
   # as a scenario allows: ezstream plays them in real time.
   tone8.ogg:
     make: "ffmpeg -f lavfi -i sine=frequency=440:duration=8:sample_rate=44100
@@ -242,13 +242,13 @@ scenarios:
       log_contains: ["streaming: standard input"]
       server: {bytes: 0}
       duration_s: "well under 1"
-      notes: "as with an empty stdin.  Before, whatever ezstream opened first
+      notes: "as with an empty stdin. Before, whatever ezstream opened first
         took fd 0 and was read as input: the syslog socket with glibc and a
         running syslog daemon (hang until SIGKILL), otherwise /etc/hosts or
         the pidfile"
     pitfalls:
       - "Start ezstream itself with the descriptor closed, not under GNU
-        timeout: timeout reopened a closed fd 2 on /dev/null.  Enforce the
+        timeout: timeout reopened a closed fd 2 on /dev/null. Enforce the
         time limit from outside"
     variants:
       - id: with-pidfile
@@ -261,7 +261,7 @@ scenarios:
           log_contains: []
           server: {bytes: "equal to the file size"}
           duration_s: "about the playing time of the file"
-          notes: "fd 2 is /dev/null, so log output is discarded.  Before, the
+          notes: "fd 2 is /dev/null, so log output is discarded. Before, the
             syslog socket (glibc) or whatever was opened first took fd 2 and
             received the log lines"
 

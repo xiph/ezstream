@@ -295,7 +295,7 @@ intake_watch_(struct pollfd *fds, struct imsgbuf *channel)
 }
 
 /*
- * Waits until something happens, or for so many ms.  Nothing else in this
+ * Waits until something happens, or for so many ms. Nothing else in this
  * process may wait: the stream process may not read for as long as its server
  * blocks it, and a program may need any time.
  */

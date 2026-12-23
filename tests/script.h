@@ -24,7 +24,7 @@
 #include "attributes.h"
 
 /*
- * Runs a loop around poll() against a scripted other end.  Time is virtual:
+ * Runs a loop around poll() against a scripted other end. Time is virtual:
  * it passes only while there is nothing to do, or in script_pass().
  */
 struct script_step {

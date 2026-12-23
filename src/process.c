@@ -148,8 +148,8 @@ process_limit_time_(unsigned int seconds)
 
 /*
  * On some systems, a process that is just being created misses a signal to its
- * group.  It joins the group before its parent can leave it, so an empty group
- * means that nobody was missed.  Ended processes stay in their group until
+ * group. It joins the group before its parent can leave it, so an empty group
+ * means that nobody was missed. Ended processes stay in their group until
  * they are collected, and nobody has to collect orphans, hence the limit.
  */
 static int
@@ -279,7 +279,7 @@ process_start_watcher_(struct process *p, const char *path,
 	return (process_started_(p->watcher, report, ENOEXEC));
 }
 
-/* Expects every signal to be held.  The watcher keeps it that way. */
+/* Expects every signal to be held. The watcher keeps it that way. */
 static int
 process_add_watcher_(struct process *p, const char *path)
 {

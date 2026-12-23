@@ -138,7 +138,7 @@ control_ended_as_asked_(int status)
 
 /*
  * A log write that blocks while ezstream is streaming must not keep it from
- * ending.  Here, only async-signal-safe functions are allowed.  The watcher
+ * ending. Here, only async-signal-safe functions are allowed. The watcher
  * kills what is left as soon as control has ended.
  */
 static void

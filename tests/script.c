@@ -132,7 +132,7 @@ script_step_(void)
 	script->act(what);
 }
 
-/* Does what comes next, up to this time.  Returns 0 if there is nothing. */
+/* Does what comes next, up to this time. Returns 0 if there is nothing. */
 static int
 script_advance_(long until)
 {

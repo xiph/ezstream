@@ -188,8 +188,8 @@ streamer_encodes_(void)
 
 /*
  * The intake process parses media files, so it never gets to choose a
- * command.  These functions return -1 for an invalid
- * request.  A command that must not run is NULL, and has been logged.
+ * command. These functions return -1 for an invalid request. A command that
+ * must not run is NULL, and has been logged.
  */
 static int
 streamer_build_reencode_(struct imsg *msg, char **command)
@@ -378,7 +378,7 @@ streamer_end_child_(struct child *c, int is_valid)
 
 /*
  * A process that loses the other one ends with 0, so the first status that
- * isn't says what happened.  Without control, nobody could end ezstream any
+ * isn't says what happened. Without control, nobody could end ezstream any
  * more, so everything ends.
  */
 static int

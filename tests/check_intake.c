@@ -1252,7 +1252,7 @@ START_TEST(test_intake_file_missing)
 }
 END_TEST
 
-/* The stream names its intake.  A program may know no name for the track. */
+/* The stream names its intake. A program may know no name for the track. */
 START_TEST(test_intake_named)
 {
 	const struct script_step	steps[] = {
@@ -1625,7 +1625,7 @@ START_TEST(test_intake_usr1_at_once)
 }
 END_TEST
 
-/* The worker answers nothing for a while.  Signals act nevertheless. */
+/* The worker answers nothing for a while. Signals act nevertheless. */
 START_TEST(test_intake_worker_stopped)
 {
 	const struct script_step	steps[] = {

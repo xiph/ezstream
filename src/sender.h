@@ -24,7 +24,7 @@ struct imsgbuf;
 
 /*
  * Every track that comes with a descriptor gets one answer: it has ended, the
- * server has refused its metadata, or the connection was lost.  A track
+ * server has refused its metadata, or the connection was lost. A track
  * without one goes on with the same data.
  */
 enum sender_msg {

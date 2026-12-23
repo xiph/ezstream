@@ -750,7 +750,7 @@ start_member_(void)
 
 /*
  * Watches in a process of its own, with every signal blocked as control does
- * it.  Whatever that process logs goes to the returned descriptor.
+ * it. Whatever that process logs goes to the returned descriptor.
  */
 static int
 start_watch_(struct process *p)

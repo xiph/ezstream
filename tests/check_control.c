@@ -111,7 +111,7 @@ static char		*self;
 
 /*
  * The suite's own program stands in for the worker: control starts it again,
- * as ezstream does.  Its first argument says what it does.  What it starts
+ * as ezstream does. Its first argument says what it does. What it starts
  * reports to the test through a pipe that all of them hold open.
  */
 static void
@@ -662,8 +662,8 @@ wait_exit_(pid_t pid)
 
 /*
  * Runs control in a process of its own, because it may end that process.
- * Every process must be gone wait_for_end_ms after control.  Without an
- * expected report, only the way it ends counts.  Returns how many milliseconds
+ * Every process must be gone wait_for_end_ms after control. Without an
+ * expected report, only the way it ends counts. Returns how many milliseconds
  * that took.
  */
 static long
