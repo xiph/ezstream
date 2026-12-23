@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "process.h"
@@ -50,6 +51,7 @@ static void	process_hold_signals_(sigset_t *);
 static int	process_pipe_(int [2]);
 static void	process_close_(const int [2]);
 static void	process_reap_(pid_t);
+static void	process_kill_group_(pid_t);
 static void	process_exec_(const char *, char *const [], int,
 		    const sigset_t *);
 static void	process_watch_(const int [2], pid_t);
@@ -105,6 +107,21 @@ process_reap_(pid_t pid)
 }
 
 /*
+ * On some systems, a process that is just being created misses a signal to its
+ * group.  It joins the group before its parent can leave it, so an empty group
+ * means that nobody was missed.  Ended processes stay in their group until
+ * they are collected, and nobody has to collect orphans, hence the limit.
+ */
+static void
+process_kill_group_(pid_t group)
+{
+	const time_t	end = time(NULL) + 2;
+
+	while (0 == kill(-group, SIGKILL) && time(NULL) < end)
+		(void)waitpid(-group, NULL, WNOHANG);
+}
+
+/*
  * This and process_watch_() run in forked children, where only
  * async-signal-safe functions are sure to work on every platform.
  */
@@ -131,15 +148,15 @@ static void
 process_watch_(const int lifeline[2], pid_t pid)
 {
 	char	c;
+	int	fd;
 
 	(void)setsid();
 	(void)close(lifeline[1]);
-	(void)close(STDIN_FILENO);
-	(void)close(STDOUT_FILENO);
-	(void)close(STDERR_FILENO);
+	for (fd = 0; fd < lifeline[0]; fd++)
+		(void)close(fd);
 	while (0 < read(lifeline[0], &c, sizeof(c)))
 		;
-	(void)kill(-pid, SIGKILL);
+	process_kill_group_(pid);
 	_exit(0);
 }
 
@@ -178,7 +195,7 @@ process_guard_(struct process *p, const int lifeline[2])
 		process_watch_(lifeline, p->pid);
 	if (0 > p->watcher) {
 		error = errno;
-		(void)kill(-p->pid, SIGKILL);
+		process_kill_group_(p->pid);
 		process_reap_(p->pid);
 		return (error);
 	}

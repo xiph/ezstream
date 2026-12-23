@@ -23,6 +23,8 @@
 #define TIMEOUT_MS	5000
 #define FIRST_FD	20
 #define NUM_FDS 	64
+#define TEST_TIMEOUT_S	30
+#define STAND_IN_TIMEOUT_S	10
 
 Suite * process_suite(void);
 void	setup_checked(void);
@@ -42,9 +44,12 @@ static pid_t	fork_fail_(void);
 static pid_t	fork_fail_late_(void);
 static void	expect_failure_(const char *, int);
 static void	interrupt_(int);
+static void	report_joined_(void);
+static int	stand_in_(void);
 
 static struct process_libc	saved_libc;
 static char			*saved_path;
+static char			*self;
 static int			calls_left;
 static int			next_fd;
 static int			started_fd;
@@ -427,6 +432,76 @@ START_TEST(test_process_watcher_waits_for_the_end)
 }
 END_TEST
 
+START_TEST(test_process_watcher_descriptors)
+{
+	struct process	p;
+	int		output[2], inherited[2];
+
+	ck_assert_int_eq(pipe(inherited), 0);
+	ck_assert_int_eq(fcntl(inherited[1], F_SETFD, FD_CLOEXEC), 0);
+	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
+	ck_assert_int_eq(close(inherited[1]), 0);
+	expect_output_(inherited[0], "");
+	ck_assert_int_eq(close(output[0]), 0);
+	end_(&p);
+}
+END_TEST
+
+static void
+report_joined_(void)
+{
+	ssize_t	written;
+
+	written = write(STDOUT_FILENO, "joined\n", 7);
+	(void)written;
+}
+
+/*
+ * The suite's own program stands in for one that is creating a process while
+ * its group is killed: the new process enters the group only afterwards.
+ */
+static int
+stand_in_(void)
+{
+	const pid_t	group = getpgrp(), parent = getpid();
+
+	(void)alarm(STAND_IN_TIMEOUT_S);
+	if (0 == fork()) {
+		(void)alarm(STAND_IN_TIMEOUT_S);
+		if (0 != setpgid(0, 0) ||
+		    6 != write(STDOUT_FILENO, "ready\n", 6))
+			return (1);
+		while (parent == getppid())
+			(void)poll(NULL, 0, 1);
+		if (0 == setpgid(0, group))
+			report_joined_();
+	}
+	for (;;)
+		(void)pause();
+}
+
+START_TEST(test_process_watcher_late_member)
+{
+	struct process	p;
+	char		script[BUFSIZ], line[sizeof("joined\n") - 1];
+	int		output[2], status;
+
+	(void)snprintf(script, sizeof(script), "exec '%s' late", self);
+	ck_assert_int_eq(start_(&p, script, output), 0);
+	ck_assert_int_eq(read(output[0], line, sizeof("ready\n") - 1),
+	    (int)sizeof("ready\n") - 1);
+	ck_assert_int_eq(close(p.lifeline), 0);
+	/* It may be killed before it can say that it has joined. */
+	ck_assert_int_ge(read(output[0], line, sizeof(line)), 0);
+	ck_assert_int_eq(waitpid(p.pid, &status, 0), p.pid);
+	ck_assert(WIFSIGNALED(status));
+	ck_assert_int_eq(WTERMSIG(status), SIGKILL);
+	expect_output_(output[0], "");
+	ck_assert_int_eq(waitpid(p.watcher, &status, 0), p.watcher);
+	ck_assert_int_eq(status, 0);
+}
+END_TEST
+
 static int
 pipe_fail_(int fds[2])
 {
@@ -527,6 +602,7 @@ process_suite(void)
 
 	tc_process = tcase_create("Process");
 	tcase_add_checked_fixture(tc_process, setup_checked, teardown_checked);
+	tcase_set_timeout(tc_process, TEST_TIMEOUT_S);
 	tcase_add_test(tc_process, test_process_path);
 	tcase_add_test(tc_process, test_process_start);
 	tcase_add_test(tc_process, test_process_start_descriptors);
@@ -536,6 +612,8 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_watcher);
 	tcase_add_test(tc_process, test_process_watcher_signals);
 	tcase_add_test(tc_process, test_process_watcher_waits_for_the_end);
+	tcase_add_test(tc_process, test_process_watcher_descriptors);
+	tcase_add_test(tc_process, test_process_watcher_late_member);
 	tcase_add_test(tc_process, test_process_start_fails);
 	tcase_add_test(tc_process, test_process_start_fails_late);
 	suite_add_tcase(s, tc_process);
@@ -559,12 +637,16 @@ teardown_checked(void)
 }
 
 int
-main(void)
+main(int argc, char *argv[])
 {
 	int	 num_failed;
 	Suite	*s;
 	SRunner *sr;
 
+	if (1 < argc)
+		return (stand_in_());
+
+	self = argv[0];
 	s = process_suite();
 	sr = srunner_create(s);
 

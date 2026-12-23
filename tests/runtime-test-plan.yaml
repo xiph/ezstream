@@ -720,6 +720,11 @@ scenarios:
       - id: decoder-stalls
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
+      - id: restart-at-once
+        run: {signals: "KILL; then start ezstream again at once, with the same
+          pidfile"}
+        expect: {notes: "the second ezstream streams, and its PID is in the
+          pidfile"}
 
   - id: worker-dies
     title: ezstream ends with an error when the process that streams dies
