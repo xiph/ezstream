@@ -48,7 +48,7 @@ int			 playlistMode;
 unsigned int		 resource_errors;
 
 const int		 ezstream_signals[] = {
-	SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2
+	SIGHUP, SIGUSR1, SIGUSR2
 };
 
 volatile sig_atomic_t	 rereadPlaylist;

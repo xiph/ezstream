@@ -33,6 +33,7 @@ const char *
 	util_get_progname(const char *);
 int	util_open_std_fds(void);
 int	util_write_pid_file(const char *);
+void	util_remove_pid_file(void);
 int	util_strrcmp(const char *, const char *);
 int	util_strrcasecmp(const char *, const char *);
 char *	util_char2utf8(const char *);

@@ -386,6 +386,30 @@ START_TEST(test_util_write_pid_file)
 }
 END_TEST
 
+START_TEST(test_util_remove_pid_file)
+{
+	const char	*path = BUILDDIR "/check_util-remove_pid_file.pid";
+	int		 fd, other;
+
+	util_remove_pid_file();
+	fd = hooks_next_fd();
+	ck_assert_int_eq(util_write_pid_file(path), 0);
+	util_remove_pid_file();
+	ck_assert_int_ne(access(path, F_OK), 0);
+	ck_assert_int_eq(hooks_next_fd(), fd);
+
+	other = open(path, O_CREAT | O_WRONLY, 0600);
+	ck_assert_int_ge(other, 0);
+	ck_assert_int_eq(close(other), 0);
+	util_remove_pid_file();
+	ck_assert_int_eq(access(path, F_OK), 0);
+
+	ck_assert_int_eq(util_write_pid_file(path), 0);
+	util_remove_pid_file();
+	ck_assert_int_ne(access(path, F_OK), 0);
+}
+END_TEST
+
 START_TEST(test_util_write_pid_file_errors)
 {
 	const char		*path = BUILDDIR "/check_util-write_pid_file3.pid";
@@ -908,6 +932,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_open_std_fds_error);
 	tcase_add_test(tc_util, test_util_pid_file_lifetime);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
+	tcase_add_test(tc_util, test_util_remove_pid_file);
 	tcase_add_test(tc_util, test_util_write_pid_file);
 	tcase_add_test(tc_util, test_util_strrcmp);
 	tcase_add_test(tc_util, test_util_utf8sanity);

@@ -75,9 +75,6 @@ environment:
       - "Find leftover processes by an environment variable that is unique
         to the run: programs inherit it, but may leave ezstream's process
         group and session"
-      - "'still_running_after_s: N' means that ezstream has not ended N
-        seconds after the signal; the harness then kills it, and
-        expectations about the end don't apply"
       - "Character set conversion meets real locales only here; the unit
         tests pin the codeset. Scenarios marked with an ISO-8859-1 locale need
         one; if only C and C.UTF-8 are installed, build a private one with
@@ -557,70 +554,67 @@ scenarios:
           dec.sh: |
             #!/bin/sh
             while cat "$1"; do :; done
+      - id: every-process
+        config: "as programs-running"
+        files: "as programs-running"
+        run: {signals: "to every ezstream process, as killall does and as
+          systemd does by default"}
+      - id: worker-only
+        config: "as programs-running"
+        files: "as programs-running"
+        run: {signals: "only to the process that streams"}
+      - id: program-cleans-up
+        config: "as programs-running"
+        files:
+          dec.sh: |
+            #!/bin/sh
+            trap 'sleep 0.3; echo x > {dir}/cleaned-up; exit' INT TERM
+            while cat "$1"; do :; done
+        expect: {notes: "{dir}/cleaned-up exists"}
+      - id: program-ignores-signals
+        config: "as programs-running"
+        files:
+          dec.sh: |
+            #!/bin/sh
+            trap "" INT TERM
+            while cat "$1"; do :; done
+        expect: {exit_after_s: "below 1"}
       - id: decoder-ignores-write-errors
-        status: known-issue
         config: "as programs-running"
         files:
           dec.sh: |
             #!/bin/sh
             cat "$1"
             while :; do echo x 2>/dev/null; sleep 0.2; done
-        expect:
-          still_running_after_s: 3
-          notes: "programs inherit ezstream's ignored SIGPIPE, and ezstream
-            waits for them. INT reaches the programs, too, and ends
-            everything at once"
       - id: stdin-stalls
-        status: known-issue
         config: {intake: "<type>stdin</type>"}
         run: {stdin: "a pipe whose writer sends nothing and exits after 5 s"}
-        expect:
-          exit_after_s: "only once the writer closes the pipe"
-          notes: "SA_RESTART restarts the blocked read() (since ea8d29f)"
       - id: fifo-without-writer
-        status: known-issue
         config: {intake: "<filename>{dir}/live.ogg</filename>"}
         setup: "mkfifo {dir}/live.ogg"
-        expect: {still_running_after_s: 3}
       - id: decoder-stalls
-        status: known-issue
         config: "as programs-running"
         files:
           dec.sh: |
             #!/bin/sh
             sleep 5
             exec cat "$1"
-        expect:
-          exit_after_s: "only once the decoder's first data arrives"
-          server: {bytes: "one read of up to 4 KiB, sent after the data
-            arrives"}
-          notes: "INT ends everything at once, before any data is sent"
+        expect: {server: {bytes: 0}}
       - id: decoder-stalls-ctrl-c
         config: "as programs-running"
         files: "as decoder-stalls"
         run: {signals: "INT to the process group ezstream was started in, as
           a terminal does for Ctrl-C"}
       - id: connect-server-silent
-        status: known-issue
         run: {server: {answer_delay: "longer than the run"}}
-        expect:
-          exit: 1
-          log_contains: ["initial server connection failed"]
-          log_absent: ["INT or TERM signal received"]
+        expect: {log_absent: ["initial server connection failed"]}
       - id: connect-tcp-unanswered
-        status: known-issue
         run: {server: "a listening socket whose queue is full, so that the
           connection is never established"}
-        expect: {still_running_after_s: 3}
       - id: connect-lookup-unanswered
-        status: known-issue
         run: {environment: "getaddrinfo() takes 5 s, signals or not, then
           fails"}
-        expect:
-          exit: 1
-          exit_after_s: "only once the lookup has failed"
-          log_contains: ["initial server connection failed"]
-          log_absent: ["INT or TERM signal received"]
+        expect: {log_absent: ["initial server connection failed"]}
       - id: configuration-stalls
         setup: "mkfifo -m 0600 {dir}/fifo.xml; write only the start of the
           configuration into it and keep it open"
@@ -629,14 +623,9 @@ scenarios:
         run: {server: "stops at 2 s; signal 0.5 s after the failed attempt #1"}
         expect: {log_absent: ["attempt #3"]}
       - id: between-reconnects-then-server-silent
-        status: known-issue
         run: {server: "stops at 2 s and comes back after the failed attempt
           #1, but never answers; signal 0.5 s after the attempt"}
-        expect:
-          log_contains: ["attempt #2"]
-          still_running_after_s: 3
-          notes: "the signal ends the wait between the attempts, and nothing
-            ends the next attempt"
+        expect: {log_absent: ["attempt #3"]}
       - id: reconnect-server-silent
         run: {server: {drop_after_bytes: 4000, answer_delay_after_drop: "longer than the run"}}
         expect: {log_contains: ["attempt #1"]}
@@ -644,42 +633,35 @@ scenarios:
         config: {format: MP3, intake: "<filename>{media:a44.mp3}</filename>"}
         run: {server: {metadata_delay: "longer than the run"}}
       - id: server-stops-reading
-        status: known-issue
         config: {format: Matroska, intake: "<filename>{media:noise.mkv}</filename>"}
         run: {server: {stop_reading: true}, signals: "once the kernel takes no
           more data"}
-        expect: {still_running_after_s: 3}
       - id: playlist-program-running
-        status: known-issue
         config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
         files:
           prog.sh: |
             #!/bin/sh
             sleep 5
             echo "{media:A.ogg}"
-        expect:
-          exit_after_s: "only once the program has ended"
-          notes: "INT ends everything at once"
       - id: metadata-program-running
-        status: known-issue
         config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
         files:
           meta.sh: |
             #!/bin/sh
             sleep 5
             echo x
-        expect:
-          still_running_after_s: 3
-          notes: "it runs four times: artist, album, title, everything. INT
-            ends everything at once"
       - id: stderr-blocked
-        status: known-issue
         run: {stderr: "a pipe that is full and never read"}
-        expect: {still_running_after_s: 3}
+        expect:
+          exit_after_s: "below 1"
+          log_contains: []
+          notes: "nobody can read the notice"
       - id: stdout-blocked
-        status: known-issue
         run: {args: "-r", stdout: "a pipe that is full and never read"}
-        expect: {still_running_after_s: 3}
+        expect:
+          exit_after_s: "below 1"
+          notes: "the carriage return before the notice blocks, see
+            option-quiet-stderr"
 
   - id: nothing-left-behind
     title: Nothing a program started outlives ezstream
@@ -695,8 +677,9 @@ scenarios:
         if [ -e "$m" ]; then echo ""; else touch "$m"; echo "{media:A.ogg}"; fi
     variants:
       - id: after-term
+        status: expected
         run: {signals: [{after_log: "streaming: ", signal: TERM}]}
-        expect: {exit: 0, processes_left: ["sleep, 1 s after the exit"]}
+        expect: {exit: 0, processes_left: none}
       - id: after-the-last-track
         config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
         expect: {exit: 0, processes_left: ["sleep, twice, 1 s after the exit"]}
@@ -715,7 +698,7 @@ scenarios:
             #!/bin/sh
             setsid sleep 30 >/dev/null 2>&1 &
             echo "{media:A.ogg}"
-        run: {signals: [{after_log: "streaming: ", signal: TERM}]}
+        run: {signals: "TERM, 0.5 s after the job was started"}
         expect:
           exit: 0
           processes_left: ["sleep, 1 s after the exit"]

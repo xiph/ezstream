@@ -113,7 +113,19 @@ restarts the current track when streaming a single file.
 .It Cd SIGUSR2
 Triggers rereading of metadata for the stream by running the configured
 program or script.
-This is the only meaningful signal when streaming from standard input.
+Apart from
+.Cd SIGINT
+and
+.Cd SIGTERM ,
+this is the only meaningful signal when streaming from standard input.
+.It Cd SIGINT , SIGTERM
+Ends
+.Nm
+and all programs it has started, including those that these programs have left
+running in the background.
+The programs receive
+.Cd SIGTERM
+and are killed if they are still running shortly afterwards.
 .El
 .Pp
 .Sh CONFIGURATION FILE SYNTAX
@@ -719,6 +731,16 @@ and must not be writable by others
 .Pq except directories with the sticky bit set .
 .It
 The program must write one line to standard output and exit with status 0.
+.It
+A program that has to clean up must do so promptly when it receives
+.Cd SIGTERM ,
+see
+.Sx Runtime control .
+.It
+A background process that has to outlive
+.Nm
+must run in a session of its own, see
+.Xr setsid 2 .
 .It
 The program must not require arbitrary command line options to function.
 A wrapper script must be used if there is no other way.

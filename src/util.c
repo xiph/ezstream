@@ -69,7 +69,6 @@ static pid_t		 pidfile_pid;
 static unsigned int	 pidfile_numlocks;
 
 static char *	util_iconvert_(const char *, const char *, const char *);
-static void	util_cleanup_pidfile_(void);
 static int	util_others_can_modify_(const struct stat *);
 static int	util_check_trusted_(const char *, struct stat *);
 static struct util_dict *
@@ -153,15 +152,6 @@ util_iconvert_(const char *in_str, const char *from, const char *to)
 
 	return (xstrdup(in_str));
 #endif /* HAVE_ICONV */
-}
-
-static void
-util_cleanup_pidfile_(void)
-{
-	if (NULL != pidfile_path && getpid() == pidfile_pid) {
-		(void)unlink(pidfile_path);
-		(void)fclose(pidfile_file);
-	}
 }
 
 static int
@@ -285,7 +275,7 @@ util_write_pid_file(const char *path)
 
 	if (0 == pidfile_numlocks) {
 		pidfile_pid = pid;
-		if (0 != util_libc.atexit(util_cleanup_pidfile_))
+		if (0 != util_libc.atexit(util_remove_pid_file))
 			goto error;
 		pidfile_numlocks++;
 	}
@@ -303,6 +293,18 @@ error:
 	errno = save_errno;
 
 	return (-1);
+}
+
+void
+util_remove_pid_file(void)
+{
+	if (NULL != pidfile_path && getpid() == pidfile_pid) {
+		(void)unlink(pidfile_path);
+		xfree(pidfile_path);
+		pidfile_path = NULL;
+		(void)fclose(pidfile_file);
+		pidfile_file = NULL;
+	}
 }
 
 int

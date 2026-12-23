@@ -21,21 +21,32 @@
 #include "compat.h"
 
 #include <sys/types.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 
 #include <errno.h>
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "cfg.h"
 #include "control.h"
 #include "log.h"
 #include "process.h"
+#include "util.h"
 #include "worker.h"
 #include "xalloc.h"
 
 #define CONTROL_NUM_SIGNALS	\
 	(sizeof(control_signals) / sizeof(control_signals[0]))
+
+/* Milliseconds after TERM or INT; everything has to end within a second. */
+#define CONTROL_KILL_MS		700
+#define CONTROL_GIVE_UP_MS	850
+#define CONTROL_DEADLINE_MS	950
+#define CONTROL_POLL_MS		5
 
 static const int		 control_signals[] = {
 	SIGHUP, SIGUSR1, SIGUSR2, SIGTERM, SIGINT, SIGCHLD
@@ -44,8 +55,12 @@ static volatile sig_atomic_t	 control_received[CONTROL_NUM_SIGNALS];
 static int			 control_quit;
 
 static void	control_handler_(int);
+static void	control_deadline_handler_(int);
+static void	control_set_deadline_(int);
 static void	control_pass_on_(pid_t, int);
 static int	control_wait_(pid_t, int);
+static long	control_elapsed_ms_(const struct timespec *);
+static void	control_end_group_(pid_t);
 static int	control_exit_status_(int);
 
 static void
@@ -57,6 +72,27 @@ control_handler_(int sig)
 		if (sig == control_signals[i])
 			control_received[i] = 1;
 	}
+}
+
+static void
+control_deadline_handler_(int sig)
+{
+	(void)sig;
+	_exit(0);
+}
+
+static void
+control_set_deadline_(int ms)
+{
+	struct sigaction	act;
+	struct itimerval	timer;
+
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = control_deadline_handler_;
+	(void)sigaction(SIGALRM, &act, NULL);
+	memset(&timer, 0, sizeof(timer));
+	timer.it_value.tv_usec = ms * 1000;
+	(void)setitimer(ITIMER_REAL, &timer, NULL);
 }
 
 static void
@@ -72,12 +108,8 @@ control_pass_on_(pid_t worker, int fd)
 		case SIGCHLD:
 			break;
 		case SIGTERM:
-			control_quit = 1;
-			(void)kill(worker, SIGTERM);
-			break;
 		case SIGINT:
 			control_quit = 1;
-			(void)kill(-worker, SIGINT);
 			break;
 		default:
 			worker_send_signal(fd, control_signals[i]);
@@ -90,32 +122,69 @@ control_pass_on_(pid_t worker, int fd)
 static int
 control_wait_(pid_t worker, int fd)
 {
-	sigset_t	all, none, previous;
-	int		status;
+	sigset_t	none;
+	int		status = 0;
 
-	(void)sigfillset(&all);
 	(void)sigemptyset(&none);
-	(void)sigprocmask(SIG_SETMASK, &all, &previous);
 	for (;;) {
 		control_pass_on_(worker, fd);
-		if (worker == waitpid(worker, &status, WNOHANG))
+		if (control_quit ||
+		    worker == waitpid(worker, &status, WNOHANG))
 			break;
 		(void)sigsuspend(&none);
 	}
-	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
+	if (WIFSIGNALED(status) &&
+	    (SIGTERM == WTERMSIG(status) || SIGINT == WTERMSIG(status)))
+		control_quit = 1;
 
 	return (status);
+}
+
+static long
+control_elapsed_ms_(const struct timespec *start)
+{
+	struct timespec	now;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &now);
+
+	return ((long)(now.tv_sec - start->tv_sec) * 1000 +
+	    (now.tv_nsec - start->tv_nsec) / 1000000);
+}
+
+static void
+control_end_group_(pid_t group)
+{
+	static const struct timespec	interval = {
+		0, CONTROL_POLL_MS * 1000000L
+	};
+	struct timespec 		start;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &start);
+	(void)kill(-group, SIGTERM);
+	do {
+		(void)nanosleep(&interval, NULL);
+		while (0 < waitpid(-group, NULL, WNOHANG))
+			;
+		if (CONTROL_KILL_MS <= control_elapsed_ms_(&start))
+			(void)kill(-group, SIGKILL);
+	} while (0 == kill(-group, 0) &&
+	    CONTROL_GIVE_UP_MS > control_elapsed_ms_(&start));
 }
 
 static int
 control_exit_status_(int status)
 {
-	if (WIFEXITED(status))
-		return (WEXITSTATUS(status));
 	if (control_quit) {
+		if (cfg_get_program_quiet_stderr() &&
+		    cfg_get_program_verbosity())
+			printf("\r");
 		log_notice("INT or TERM signal received");
+		log_info("exiting");
+		(void)fflush(stdout);
 		return (0);
 	}
+	if (WIFEXITED(status))
+		return (WEXITSTATUS(status));
 	log_error("worker process ended by signal %d", WTERMSIG(status));
 
 	return (1);
@@ -141,6 +210,7 @@ int
 control_run(char *argv[], int cfg_fd)
 {
 	struct process	  worker;
+	sigset_t	  all, previous;
 	char		 *path, **args;
 	int		  signals[2], ret, status;
 
@@ -171,9 +241,20 @@ control_run(char *argv[], int cfg_fd)
 		return (1);
 	}
 
+	(void)sigfillset(&all);
+	(void)sigprocmask(SIG_SETMASK, &all, &previous);
 	status = control_wait_(worker.pid, signals[1]);
+	if (control_quit) {
+		control_set_deadline_(CONTROL_DEADLINE_MS);
+		control_end_group_(worker.pid);
+		util_remove_pid_file();
+	}
+	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 	process_unwatch(&worker);
 	(void)close(signals[1]);
 
-	return (control_exit_status_(status));
+	ret = control_exit_status_(status);
+	control_set_deadline_(0);
+
+	return (ret);
 }
