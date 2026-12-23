@@ -60,6 +60,11 @@ maintainer in the current conversation take precedence over this file.
   known defects); then the new behaviour, test-first.
 - Correct compiled behaviour comes first. Avoid undefined and
   implementation-defined behaviour, and identifiers the C standard reserves.
+- Before relying on how processes, signals or descriptors behave, read what
+  [POSIX](https://pubs.opengroup.org/onlinepubs/9799919799/) and the
+  platforms' manuals say. Neither memory nor what one system does is evidence.
+  Where the standard has a gap or a system deviates from it, the code must
+  notice: it recovers, or it logs what went wrong and ends with an error.
 - Enforce every real trust boundary, even if the normal path never touches
   it. Input validation is not a security control; separating code from data
   is (e.g. exact shell quoting with `util_shellquote()`). Size limits protect
@@ -114,6 +119,10 @@ maintainer in the current conversation take precedence over this file.
   the locale, on where the tree lives (absolute or non-ASCII paths), or on
   who owns the directories above it. Create fixtures only inside the build
   tree, and fake the environment through hooks.
+- A test waits for a state, such as the end of a file or a status from
+  `waitpid()`. It lets time pass only to show that nothing happens. Unless it
+  tests a duration, its time limits only catch hangs and must suit slow
+  machines.
 - Hooks are per-module function tables in `src/<module>_private.h`, e.g.
   `util_libc`. They are `static const` in production and writable only with
   `-DEZ_TEST_HOOKS`, in the test libraries `libcommon_test.la` and

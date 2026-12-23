@@ -761,7 +761,7 @@ scenarios:
     refs: ["multi-output story 3, R6.3"]
     status: expected
     config: {intake: "<filename>{dir}/list.m3u</filename>"}
-    files: {list.m3u: "{media:tone8.ogg}, repeated 6 times"}
+    files: {list.m3u: "{media:tone60.ogg}, repeated 6 times"}
     run:
       signals: "USR1 to every ezstream process of the run at 2 s, as killall
         does; TERM to the pidfile's process at 5 s"
