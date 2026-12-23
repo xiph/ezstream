@@ -37,6 +37,7 @@ static int	has_own_session_(pid_t);
 static int	start_(struct process *, const char *, int [2]);
 static void	expect_output_(int, const char *);
 static void	end_(struct process *);
+static void	expect_killed_(struct process *);
 static pid_t	start_control_(struct process *, int [2]);
 static int	pipe_numbered_(int [2]);
 static int	pipe_fail_(int [2]);
@@ -166,6 +167,18 @@ end_(struct process *p)
 	process_unwatch(p);
 	ck_assert_int_eq(kill(-p->pid, SIGKILL), 0);
 	ck_assert_int_eq(waitpid(p->pid, NULL, 0), p->pid);
+}
+
+static void
+expect_killed_(struct process *p)
+{
+	int	status;
+
+	ck_assert_int_eq(waitpid(p->pid, &status, 0), p->pid);
+	ck_assert(WIFSIGNALED(status));
+	ck_assert_int_eq(WTERMSIG(status), SIGKILL);
+	ck_assert_int_eq(waitpid(p->watcher, &status, 0), p->watcher);
+	ck_assert_int_eq(status, 0);
 }
 
 START_TEST(test_process_path)
@@ -393,22 +406,25 @@ END_TEST
 START_TEST(test_process_watcher_signals)
 {
 	static const int	ignored[] = {
-		SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2, SIGSTOP, SIGCONT
+		SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2
 	};
 	struct process		p;
 	size_t			i;
-	int			alive[2];
-	pid_t			control;
+	int			output[2], status;
 
-	control = start_control_(&p, alive);
+	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
 	for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++)
 		ck_assert_int_eq(kill(p.watcher, ignored[i]), 0);
+	ck_assert_int_eq(kill(p.watcher, SIGSTOP), 0);
+	ck_assert_int_eq(waitpid(p.watcher, &status, WUNTRACED), p.watcher);
+	ck_assert(WIFSTOPPED(status));
+	ck_assert_int_eq(kill(p.watcher, SIGCONT), 0);
 	(void)poll(NULL, 0, 100);
-	ck_assert_int_eq(kill(p.watcher, 0), 0);
-	ck_assert_int_eq(kill(-p.pid, 0), 0);
-	ck_assert_int_eq(kill(control, SIGKILL), 0);
-	ck_assert_int_eq(waitpid(control, NULL, 0), control);
-	expect_output_(alive[0], "");
+	ck_assert_int_eq(waitpid(p.watcher, NULL, WNOHANG), 0);
+	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(close(p.lifeline), 0);
+	expect_killed_(&p);
+	expect_output_(output[0], "");
 }
 END_TEST
 
@@ -484,7 +500,7 @@ START_TEST(test_process_watcher_late_member)
 {
 	struct process	p;
 	char		script[BUFSIZ], line[sizeof("joined\n") - 1];
-	int		output[2], status;
+	int		output[2];
 
 	(void)snprintf(script, sizeof(script), "exec '%s' late", self);
 	ck_assert_int_eq(start_(&p, script, output), 0);
@@ -493,12 +509,8 @@ START_TEST(test_process_watcher_late_member)
 	ck_assert_int_eq(close(p.lifeline), 0);
 	/* It may be killed before it can say that it has joined. */
 	ck_assert_int_ge(read(output[0], line, sizeof(line)), 0);
-	ck_assert_int_eq(waitpid(p.pid, &status, 0), p.pid);
-	ck_assert(WIFSIGNALED(status));
-	ck_assert_int_eq(WTERMSIG(status), SIGKILL);
+	expect_killed_(&p);
 	expect_output_(output[0], "");
-	ck_assert_int_eq(waitpid(p.watcher, &status, 0), p.watcher);
-	ck_assert_int_eq(status, 0);
 }
 END_TEST
 

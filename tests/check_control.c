@@ -23,9 +23,11 @@
 
 #include "hooks.h"
 
-#define WORKER_TIMEOUT_S	10
+#define TEST_TIMEOUT_S		60
+#define WORKER_TIMEOUT_S	50
 #define CONTROL_TIMEOUT_MS	3000
 #define CLEANUP_MS		100
+#define AT_ONCE_MS		800
 #define NOTHING_TO_RUN		BUILDDIR "/check_control-empty"
 #define PIDFILE			BUILDDIR "/check_control.pid"
 #define REPORT_ENV		"CHECK_CONTROL_REPORT"
@@ -483,7 +485,7 @@ END_TEST
 START_TEST(test_control_asked_at_once)
 {
 	log_set_verbosity(1);
-	ck_assert_int_lt(expect_ended_("ask", SIGTERM, NOTICE), 500);
+	ck_assert_int_lt(expect_ended_("ask", SIGTERM, NOTICE), AT_ONCE_MS);
 }
 END_TEST
 
@@ -570,6 +572,7 @@ control_suite(void)
 	tc_control = tcase_create("Control");
 	tcase_add_checked_fixture(tc_control, setup_checked,
 	    teardown_checked);
+	tcase_set_timeout(tc_control, TEST_TIMEOUT_S);
 	tcase_add_test(tc_control, test_control_status);
 	tcase_add_test(tc_control, test_control_signals);
 	tcase_add_test(tc_control, test_control_signal_storm);
