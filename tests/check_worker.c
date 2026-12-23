@@ -51,6 +51,8 @@ START_TEST(test_worker_argv)
 	memcpy(copy, created, sizeof(copy));
 	argc = 7;
 	ck_assert_int_eq(worker_init(&argc, &args, &cfg_fd), 1);
+	/* ps(1) may show the arguments as they are now. */
+	ck_assert_int_eq(memcmp(copy, created, sizeof(copy)), 0);
 	ck_assert_int_eq(cfg_fd, cfg[0]);
 	ck_assert_int_eq(argc, 3);
 	ck_assert_ptr_eq(args[0], created[0]);

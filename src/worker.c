@@ -43,6 +43,7 @@ struct worker_libc	 worker_libc = {
 };
 
 static char	worker_name[] = "ezstream: worker";
+static char	**worker_args;
 static int	worker_signals = -1;
 
 static char *	worker_fd2str_(int);
@@ -120,9 +121,12 @@ worker_init(int *argc, char **argv[], int *cfg_fd)
 	}
 	(void)fcntl(worker_signals, F_SETFD, FD_CLOEXEC);
 
-	args[WORKER_NUM_ARGS] = args[0];
-	*argv = &args[WORKER_NUM_ARGS];
 	*argc -= WORKER_NUM_ARGS;
+	worker_args = xcalloc((size_t)*argc + 1, sizeof(*worker_args));
+	worker_args[0] = args[0];
+	memcpy(&worker_args[1], &args[WORKER_NUM_ARGS + 1],
+	    (size_t)(*argc - 1) * sizeof(*worker_args));
+	*argv = worker_args;
 
 	return (1);
 }
