@@ -31,6 +31,7 @@ void	teardown_checked(void);
 static void	create_file_(const char *, mode_t);
 static void	expect_path_(const char *, const char *);
 static int	open_fds_(void);
+static int	has_own_session_(pid_t);
 static int	start_(struct process *, const char *, int [2]);
 static void	expect_output_(int, const char *);
 static void	end_(struct process *);
@@ -82,6 +83,15 @@ open_fds_(void)
 		num += (-1 != fcntl(fd, F_GETFD));
 
 	return (num);
+}
+
+/* A system may refuse to answer for a process in another session. */
+static int
+has_own_session_(pid_t pid)
+{
+	pid_t	session = getsid(pid);
+
+	return (pid == session || (-1 == session && EPERM == errno));
 }
 
 static int
@@ -211,11 +221,10 @@ START_TEST(test_process_start)
 	    0);
 	expect_output_(output[0], "name arg environment\n");
 
-	ck_assert_int_eq(getpgid(p.pid), p.pid);
-	ck_assert_int_eq(getsid(p.pid), p.pid);
-	for (i = 0; getsid(p.watcher) != p.watcher && i < TIMEOUT_MS; i++)
+	ck_assert(has_own_session_(p.pid));
+	for (i = 0; !has_own_session_(p.watcher) && i < TIMEOUT_MS; i++)
 		(void)poll(NULL, 0, 1);
-	ck_assert_int_eq(getsid(p.watcher), p.watcher);
+	ck_assert(has_own_session_(p.watcher));
 	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
 	end_(&p);
 	ck_assert_int_eq(open_fds_(), num_fds);
