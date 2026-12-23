@@ -81,6 +81,7 @@ void	teardown_checked(void);
 
 static void	log_fake_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
+static void	model_look_(void);
 
 static struct intake_libc	 saved_libc;
 static struct intake_programs	 saved_programs;
@@ -370,13 +371,13 @@ open_fds_(void)
 static const struct script	 other_end = { act_, look_, hang_up_ };
 
 static int
-run_(const struct script_step *steps)
+run_with_(const struct script *other, const struct script_step *steps)
 {
 	struct imsgbuf	channel;
 	char		number[16];
 	int		pair[2], num_fds = open_fds_(), ret;
 
-	script_start(&other_end, steps);
+	script_start(other, steps);
 	deaf = 0;
 	num_clocks = 0;
 	num_queries = 0;
@@ -395,7 +396,7 @@ run_(const struct script_step *steps)
 	if (0 > fcntl(STDIN_FILENO, F_GETFD))
 		ck_assert_int_eq(open("/dev/null", O_RDONLY), STDIN_FILENO);
 
-	look_();
+	other->look();
 	if (0 <= peer.fd)
 		hang_up_();
 	imsgbuf_clear(&channel);
@@ -406,6 +407,12 @@ run_(const struct script_step *steps)
 	ck_assert_int_eq(open_fds_(), num_fds);
 
 	return (ret);
+}
+
+static int
+run_(const struct script_step *steps)
+{
+	return (run_with_(&other_end, steps));
 }
 
 static void
@@ -981,6 +988,28 @@ START_TEST(test_intake_stdin_metadata)
 }
 END_TEST
 
+/* The stream process has no input any more when the program has ended. */
+START_TEST(test_intake_stdin_lost_meanwhile)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "1500", "USR1" },
+		{ "2000", "lost" },
+		{ "7000", "connected" },
+		{ "8500", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_("stdin", "ignored", "no");
+	use_queries_(NULL, 1000);
+	expect_(steps, 0, START "0 query\n"
+	    "1000 log 5: streaming: S1 (stdin)\n1000 < track [] T1 s\n"
+	    "1500 > USR1\n1500 query\n2000 > lost\n7000 > connected\n"
+	    "7000 query\n8000 log 5: streaming: S3 (stdin)\n"
+	    "8000 < track [] T3 t\n8500 > ended\n");
+}
+END_TEST
+
 /* 100 errors in a row are fine. */
 START_TEST(test_intake_errors)
 {
@@ -1277,6 +1306,241 @@ START_TEST(test_intake_stdin_closed)
 }
 END_TEST
 
+/*
+ * A model of the stream process, which notes what must not happen in any
+ * order of events.
+ */
+static struct {
+	int		 is_connected;
+	int		 has_input;
+	int		 is_busy;
+	int		 must_skip;
+	int		 num_queries;	/* before USR2, or -1 */
+	int		 num_tracks;	/* until HUP has to act, or -1 */
+	const char	*mistake;
+} model;
+
+static const struct {
+	const char	*what;
+	const char	*then;
+	long		 ms;
+} events[] = {
+	{ "USR1", NULL, 0 },
+	{ "USR2", NULL, 0 },
+	{ "HUP", NULL, 0 },
+	{ "ended", NULL, 0 },
+	{ "lost", "connected", 5000 },
+	{ "busy", "free", 1500 }
+};
+
+static const struct {
+	const char	*type;
+	const char	*filename;
+	int		 is_queried;
+	const char	*interval;
+	int		 is_encoded;
+} setups[] = {
+	{ "stdin", "ignored", 0, NULL, 0 },
+	{ "stdin", "ignored", 1, NULL, 0 },
+	{ "stdin", "ignored", 1, "1", 0 },
+	{ "playlist", LIST, 0, NULL, 0 },
+	{ "playlist", LIST, 1, NULL, 0 },
+	{ "playlist", LIST, 1, "1", 0 },
+	{ "playlist", LIST, 1, NULL, 1 },
+	{ "program", "/some/pick", 1, NULL, 0 }
+};
+
+#define NUM_EVENTS	((int)(sizeof(events) / sizeof(events[0])))
+#define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
+#define NUM_MOMENTS	9
+#define MOMENT_MS	500
+#define MAX_STEPS	8
+
+static struct script_step	 pair[MAX_STEPS + 1];
+static char			 pair_times[MAX_STEPS][16];
+static int			 pair_len;
+
+static void
+model_log_(int priority, const char *fmt, va_list ap)
+{
+	(void)priority;
+	(void)ap;
+	if (0 == strncmp(fmt, "HUP signal received", 19) &&
+	    CFG_INTAKE_PLAYLIST == cfg_intake_get_type(intake) &&
+	    0 > model.num_tracks)
+		model.num_tracks = model.has_input ? 0 : 1;
+	else if (0 == strcmp(fmt, "rereading playlist"))
+		model.num_tracks = -1;
+}
+
+static void
+model_end_track_(uint32_t answer)
+{
+	model.has_input = 0;
+	model.must_skip = 0;
+	send_(answer);
+}
+
+static void
+model_check_(void)
+{
+	if (NULL != model.mistake)
+		return;
+	if (!model.is_connected || !model.has_input)
+		model.mistake = "nothing plays";
+	else if (model.must_skip)
+		model.mistake = "USR1 was lost";
+	else if (0 <= model.num_queries && num_queries <= model.num_queries)
+		model.mistake = "USR2 was lost";
+}
+
+static void
+model_act_(const char *what)
+{
+	if (0 == strcmp(what, "connected")) {
+		if (!model.is_connected)
+			send_(SENDER_CONNECTED);
+		model.is_connected = 1;
+	} else if (0 == strcmp(what, "ended") || 0 == strcmp(what, "lost")) {
+		if (!model.has_input || model.is_busy)
+			return;
+		if ('l' == what[0])
+			model.is_connected = 0;
+		model_end_track_('l' == what[0] ? SENDER_LOST : SENDER_ENDED);
+	} else if (0 == strcmp(what, "busy"))
+		model.is_busy = 1;
+	else if (0 == strcmp(what, "free")) {
+		model.is_busy = 0;
+		model_look_();
+	} else if (0 == strcmp(what, "check"))
+		model_check_();
+	else {
+		if (0 == strcmp(what, "USR1"))
+			model.must_skip = model.has_input &&
+			    !cfg_intake_reads_stdin(intake);
+		else if (0 == strcmp(what, "USR2") &&
+		    NULL != cfg_get_metadata_program())
+			model.num_queries = num_queries;
+		act_(what);
+	}
+}
+
+static void
+model_take_track_(int fd)
+{
+	if (!model.is_connected)
+		model.mistake = "a track before the connection";
+	if (0 > fd)
+		return;
+	ck_assert_int_eq(close(fd), 0);
+	if (model.has_input)
+		model.mistake = "a second input";
+	model.has_input = 1;
+	if (0 == model.num_tracks)
+		model.mistake = "HUP acts too late";
+	else if (0 < model.num_tracks)
+		model.num_tracks--;
+}
+
+static void
+model_look_(void)
+{
+	struct pollfd	fds;
+	struct imsg	msg;
+
+	fds.fd = peer.fd;
+	fds.events = POLLIN;
+	while (!model.is_busy && 0 <= peer.fd && 1 == poll(&fds, 1, 0) &&
+	    0 < imsgbuf_read(&peer)) {
+		while (1 == imsgbuf_get(&peer, &msg)) {
+			if (SENDER_TRACK == imsg_get_type(&msg))
+				model_take_track_(imsg_get_fd(&msg));
+			else if (SENDER_SKIP == imsg_get_type(&msg) &&
+			    model.has_input)
+				model_end_track_(SENDER_ENDED);
+			imsg_free(&msg);
+		}
+	}
+}
+
+static const struct script	 model_end = {
+	model_act_, model_look_, hang_up_
+};
+
+/* Behind the steps that aren't later. */
+static void
+add_step_(long at, const char *what)
+{
+	int	i = pair_len;
+
+	ck_assert_int_lt(pair_len, MAX_STEPS);
+	(void)snprintf(pair_times[pair_len], sizeof(pair_times[0]), "%ld",
+	    at);
+	for (; 0 < i && at < atol(pair[i - 1].when); i--)
+		pair[i] = pair[i - 1];
+	pair[i].when = pair_times[pair_len];
+	pair[i].what = what;
+	pair_len++;
+}
+
+static long
+add_event_(int number)
+{
+	const int	event = number % NUM_EVENTS;
+	const long	at = MOMENT_MS / 2 + number / NUM_EVENTS * MOMENT_MS;
+
+	add_step_(at, events[event].what);
+	if (NULL != events[event].then)
+		add_step_(at + events[event].ms, events[event].then);
+
+	return (at);
+}
+
+static void
+try_pair_(int first, int second)
+{
+	long	last;
+	int	ret;
+
+	memset(pair, 0, sizeof(pair));
+	pair_len = 0;
+	add_step_(0, "connected");
+	(void)add_event_(first);
+	last = add_event_(second);
+	add_step_(last + 30000, "check");
+	add_step_(last + 30000, "hang-up");
+
+	memset(&model, 0, sizeof(model));
+	model.num_queries = model.num_tracks = -1;
+	picks = "abcdefghij";
+	ret = run_with_(&model_end, pair);
+	ck_assert_msg(NULL == model.mistake, "%s:\n%s", model.mistake,
+	    script_trace());
+	ck_assert_int_eq(ret, 0);
+}
+
+/* At the same moment, they come in both orders. */
+START_TEST(test_intake_event_pairs)
+{
+	const int	num = NUM_MOMENTS * NUM_EVENTS;
+	int		first, second;
+
+	write_list_("abc");
+	use_(setups[_i].type, setups[_i].filename, "no");
+	if (setups[_i].is_queried)
+		use_queries_(setups[_i].interval, 1000);
+	if (setups[_i].is_encoded)
+		use_encoder_();
+	pick_ms = 700;
+	log_libc.vsyslog = model_log_;
+	for (first = 0; first < num; first++) {
+		for (second = first - first % NUM_EVENTS; second < num;
+		    second++)
+			try_pair_(first, second);
+	}
+}
+END_TEST
+
 Suite *
 intake_suite(void)
 {
@@ -1307,6 +1571,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_stdin);
 	tcase_add_test(tc_intake, test_intake_stdin_metadata);
 	tcase_add_test(tc_intake, test_intake_stdin_closed);
+	tcase_add_test(tc_intake, test_intake_stdin_lost_meanwhile);
 	tcase_add_test(tc_intake, test_intake_errors);
 	tcase_add_test(tc_intake, test_intake_gives_up_while_playing);
 	tcase_add_test(tc_intake, test_intake_file_missing);
@@ -1316,6 +1581,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_long_metadata);
 	tcase_add_test(tc_intake, test_intake_alone);
 	tcase_add_test(tc_intake, test_intake_invalid);
+	tcase_add_loop_test(tc_intake, test_intake_event_pairs, 0, NUM_SETUPS);
 	suite_add_tcase(s, tc_intake);
 
 	return (s);

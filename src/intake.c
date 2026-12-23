@@ -474,7 +474,7 @@ intake_stream_(struct intake *s, const char *filename, mdata_t md, int fd)
 	enum intake_result	ret;
 
 	ret = intake_turn_(s, 0);
-	if (INTAKE_OK != ret || s->skip || s->stdin_ended) {
+	if (INTAKE_OK != ret || s->skip || !s->has_track) {
 		if (0 <= fd)
 			(void)close(fd);
 		return (ret);

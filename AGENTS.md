@@ -104,7 +104,8 @@ maintainer in the current conversation take precedence over this file.
   New code needs 100% branch coverage, and its tests are part of the change.
   The one exception is the failure branch of an `assert()` for a condition
   no test can produce. An assertion never has side effects: `-DNDEBUG`
-  removes it.
+  removes it. Coverage can't see the order of events: a loop that waits for
+  several things also needs a test like `test_intake_event_pairs`.
 - A test asserts every effect of the branches it runs: the exact return
   value, the error string or `errno` the caller reads, and the state the
   module's interface shows afterwards, after a failure too. Where a log
