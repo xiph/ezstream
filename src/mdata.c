@@ -23,7 +23,6 @@
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -32,8 +31,6 @@
 #include "cfg.h"
 #include "log.h"
 #include "mdata.h"
-#include "mdata_private.h"
-#include "streamer.h"
 #include "util.h"
 #include "xalloc.h"
 
@@ -50,14 +47,6 @@ struct mdata {
 	int	 normalize_strings;
 };
 
-#ifndef EZ_TEST_HOOKS
-static const
-#endif
-struct mdata_programs	 mdata_programs = {
-	streamer_metadata,
-	streamer_query_end
-};
-
 static const char *const	 mdata_args[] = {
 	" artist", " album", " title", ""
 };
@@ -68,7 +57,6 @@ static char *	mdata_get_name_from_filename_(const char *);
 static void	mdata_generate_songinfo_(struct mdata *);
 static void	mdata_normalize_string_(char **);
 static void	mdata_normalize_strings_(struct mdata *);
-static char *	mdata_run_(const char *, enum mdata_request);
 
 static void
 mdata_clear_(struct mdata *md)
@@ -200,37 +188,6 @@ mdata_normalize_strings_(struct mdata *md)
 	mdata_normalize_string_(&md->songinfo);
 }
 
-static char *
-mdata_run_(const char *program, enum mdata_request request)
-{
-	char	 buf[BUFSIZ];
-	FILE	*fp;
-
-	fp = mdata_programs.start(program, request);
-	if (NULL == fp)
-		return (NULL);
-
-	memset(buf, 0, sizeof(buf));
-	if (NULL == fgets(buf, (int)sizeof(buf), fp) &&
-	    ferror(fp)) {
-		log_alert("%s: output read error: %s", program,
-		    strerror(errno));
-		(void)mdata_programs.end(fp, program);
-		exit(1);
-	}
-	if (0 > mdata_programs.end(fp, program))
-		return (NULL);
-
-	if (strlen(buf) == sizeof(buf) - 1 && buf[sizeof(buf) - 2] != '\n')
-		log_warning("metadata output truncated: %s%s", program,
-		    mdata_args[request]);
-
-	buf[strcspn(buf, "\n")] = '\0';
-	buf[strcspn(buf, "\r")] = '\0';
-
-	return (xstrdup(buf));
-}
-
 struct mdata *
 mdata_create(void)
 {
@@ -323,55 +280,47 @@ mdata_parse_file(struct mdata *md, const char *filename)
 	return (0);
 }
 
-int
-mdata_run_program(struct mdata *md, const char *program, const char *filename)
+/* A metadata program describes the track, but not the file. */
+void
+mdata_set_unknown(struct mdata *md, const char *filename)
 {
-	char	*artist, *album, *title, *songinfo;
-
-	artist = album = title = songinfo = NULL;
-	if (NULL == (artist   = mdata_run_(program, MDATA_ARTIST)) ||
-	    NULL == (album    = mdata_run_(program, MDATA_ALBUM)) ||
-	    NULL == (title    = mdata_run_(program, MDATA_TITLE)) ||
-	    NULL == (songinfo = mdata_run_(program, MDATA_SONGINFO)))
-		goto error;
-
 	mdata_clear_(md);
-	if (filename)
+	if (NULL != filename)
 		md->filename = xstrdup(filename);
 	md->name = xstrdup("[unknown]");
+}
 
-	if (0 == strlen(artist))
-		xfree(artist);
-	else
-		md->artist = artist;
+/*
+ * Takes the first line that a metadata program has written, and how it has
+ * ended.  Returns -1 if it has failed.
+ */
+int
+mdata_set_answer(struct mdata *md, const char *program,
+    enum mdata_request request, const char *line, int status)
+{
+	char	**const fields[] = {
+		&md->artist, &md->album, &md->title, &md->songinfo
+	};
+	char	**const field = fields[request];
+	const size_t	len = strcspn(line, "\r\n");
 
-	if (0 == strlen(album))
-		xfree(album);
-	else
-		md->album = album;
+	if (0 > util_check_status(program, status))
+		return (-1);
+	if (MDATA_LINE_SIZE - 1 == strlen(line) &&
+	    '\n' != line[MDATA_LINE_SIZE - 2])
+		log_warning("metadata output truncated: %s%s", program,
+		    mdata_args[request]);
 
-	if (0 == strlen(title))
-		xfree(title);
-	else
-		md->title = title;
-
-	if (0 == strlen(songinfo))
-		xfree(songinfo);
-	else
-		md->songinfo = songinfo;
-
+	xfree(*field);
+	*field = NULL;
+	if (0 == len)
+		return (0);
+	*field = xstrdup(line);
+	(*field)[len] = '\0';
 	if (md->normalize_strings)
-		mdata_normalize_strings_(md);
+		mdata_normalize_string_(field);
 
 	return (0);
-
-error:
-	xfree(artist);
-	xfree(album);
-	xfree(title);
-	xfree(songinfo);
-
-	return (-1);
 }
 
 /* Returns NULL for a program that must not run. */

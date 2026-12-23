@@ -17,6 +17,8 @@
 #ifndef EZ_PLAYLIST_H
 #define EZ_PLAYLIST_H
 
+#include <limits.h>
+
 typedef struct playlist *	playlist_t;
 
 /*
@@ -32,9 +34,9 @@ int		playlist_init(void);
 playlist_t	playlist_read(const char * /* filename */);
 
 /*
- * For each call to playlist_get_next(), the specified program is run. This
- * program is supposed to print one line to standard output, containing the
- * path and filename of a media file.
+ * The entries come from a program that prints one line to standard output for
+ * each of them, containing the path and filename of a media file. Whoever runs
+ * it hands them over with playlist_take_answer().
  */
 playlist_t	playlist_program(const char * /* program name */);
 
@@ -54,6 +56,16 @@ void		playlist_free(playlist_t *);
  * playlist entry, or NULL if the end of the list has been reached.
  */
 const char *	playlist_get_next(playlist_t);
+
+/*
+ * Get the item that a playlist program has written: the first line of its
+ * output, of at most PLAYLIST_LINE_SIZE - 1 characters with the newline, and
+ * its status as from waitpid(). Returns NULL if the program has failed, or if
+ * the line is empty, which is the end of the list.
+ */
+#define PLAYLIST_LINE_SIZE	(PATH_MAX + 1)
+const char *	playlist_take_answer(playlist_t, const char * /* line */,
+		    int /* status */);
 
 /*
  * The functions below work on playlist handlers obtained with playlist_read()

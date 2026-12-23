@@ -111,9 +111,11 @@ static int	streamer_await_(struct imsg *, const struct timespec *);
 static void	streamer_note_end_(struct imsg *);
 static void	streamer_await_answer_(struct imsg *);
 static int	streamer_end_(enum streamer_kind, const struct timespec *);
+static int	streamer_read_line_(int, char *, size_t);
+static char *	streamer_query_(enum streamer_msg, uint32_t, const char *,
+		    size_t, int *);
 static int	streamer_request_(enum streamer_msg, uint32_t, const char *,
 		    size_t);
-static FILE *	streamer_query_(enum streamer_msg, uint32_t);
 
 static void
 streamer_child_ended_(int sig)
@@ -596,14 +598,6 @@ streamer_request_(enum streamer_msg type, uint32_t id, const char *data,
 	return (output);
 }
 
-static FILE *
-streamer_query_(enum streamer_msg type, uint32_t id)
-{
-	const int	output = streamer_request_(type, id, NULL, 0);
-
-	return (0 > output ? NULL : fdopen(output, "r"));
-}
-
 /* Returns 1 when the program has ended, or 0 if it doesn't in time. */
 static int
 streamer_end_(enum streamer_kind kind, const struct timespec *start)
@@ -617,6 +611,49 @@ streamer_end_(enum streamer_kind kind, const struct timespec *start)
 	}
 
 	return (1);
+}
+
+/* Reads up to the end of the first line, or as much as fits. */
+static int
+streamer_read_line_(int output, char *line, size_t size)
+{
+	size_t	 len = 0;
+	ssize_t  num;
+	char	*end = NULL;
+
+	do {
+		num = read(output, &line[len], size - 1 - len);
+		if (0 > num)
+			return (-1);
+		end = memchr(&line[len], '\n', (size_t)num);
+		len += (size_t)num;
+	} while (NULL == end && 0 < num && size - 1 > len);
+	line[NULL != end ? (size_t)(end + 1 - line) : len] = '\0';
+
+	return (0);
+}
+
+/* Returns the line that the program has written, or NULL. */
+static char *
+streamer_query_(enum streamer_msg type, uint32_t id, const char *name,
+    size_t size, int *status)
+{
+	const int	 output = streamer_request_(type, id, NULL, 0);
+	char		*line;
+
+	if (0 > output)
+		return (NULL);
+	line = xcalloc(size, sizeof(char));
+	if (0 > streamer_read_line_(output, line, size)) {
+		log_error("%s: output read error: %s", name, strerror(errno));
+		xfree(line);
+		line = NULL;
+	}
+	(void)close(output);
+	(void)streamer_end_(STREAMER_QUERY, NULL);
+	*status = streamer_status[STREAMER_QUERY];
+
+	return (line);
 }
 
 static int
@@ -686,30 +723,22 @@ streamer_reencode_end(void)
 		    streamer_codec);
 }
 
-/* Which programs these are is up to the worker's configuration. */
-FILE *
-streamer_metadata(const char *not_used, enum mdata_request request)
+/*
+ * Which program runs is up to the worker's configuration; the name is only
+ * for messages.
+ */
+char *
+streamer_metadata(const char *name, enum mdata_request request, int *status)
 {
-	(void)not_used;
-
-	return (streamer_query_(STREAMER_METADATA, request));
+	return (streamer_query_(STREAMER_METADATA, request, name,
+	    MDATA_LINE_SIZE, status));
 }
 
-FILE *
-streamer_playlist(const char *not_used)
+char *
+streamer_playlist(const char *name, int *status)
 {
-	(void)not_used;
-
-	return (streamer_query_(STREAMER_PLAYLIST, 0));
-}
-
-int
-streamer_query_end(FILE *output, const char *name)
-{
-	(void)fclose(output);
-	(void)streamer_end_(STREAMER_QUERY, NULL);
-
-	return (util_check_status(name, streamer_status[STREAMER_QUERY]));
+	return (streamer_query_(STREAMER_PLAYLIST, 0, name,
+	    PLAYLIST_LINE_SIZE, status));
 }
 
 enum streamer_role

@@ -13,7 +13,6 @@
 #include "xalloc.h"
 
 #include "hooks.h"
-#include "programs.h"
 
 #define NONEXISTENT	BUILDDIR "/check_stream-nonexistent"
 #define LOG_PREFIX	"stream: test-stream: "
@@ -28,6 +27,7 @@ static shout_t *
 static int	shout_has_tls_(void);
 static void	expect_logged_(int, const char *);
 static void	expect_logged_prefix_(int, const char *);
+static void	describe_(const char *, const char *, const char *);
 
 Suite * stream_suite(void);
 void	setup_checked(void);
@@ -699,6 +699,18 @@ START_TEST(test_stream_metadata_unparsed)
 }
 END_TEST
 
+/* As a metadata program does. */
+static void
+describe_(const char *artist, const char *title, const char *songinfo)
+{
+	mdata_set_unknown(md, NULL);
+	ck_assert_int_eq(mdata_set_answer(md, "", MDATA_ARTIST, artist, 0),
+	    0);
+	ck_assert_int_eq(mdata_set_answer(md, "", MDATA_TITLE, title, 0), 0);
+	ck_assert_int_eq(mdata_set_answer(md, "", MDATA_SONGINFO, songinfo,
+	    0), 0);
+}
+
 START_TEST(test_stream_metadata_changed)
 {
 	char	*m_str = NULL;
@@ -707,13 +719,13 @@ START_TEST(test_stream_metadata_changed)
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 
-	ck_assert_int_eq(mdata_run_program(md,
-	    SRCDIR "/test-meta06-other-title.sh", NULL), 0);
+	describe_("test artist\n", "other title\n",
+	    "test artist - other title\n");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 2);
 
-	ck_assert_int_eq(mdata_run_program(md,
-	    SRCDIR "/test-meta07-other-artist.sh", NULL), 0);
+	describe_("other artist\n", "other title\n",
+	    "other artist - other title\n");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 3);
 
@@ -894,7 +906,6 @@ void
 teardown_checked(void)
 {
 	log_set_verbosity(0);
-	programs_restore();
 	hooks_restore();
 	stream_exit();
 	cfg_exit();
@@ -937,8 +948,6 @@ void
 setup_metadata(void)
 {
 	setup_checked();
-	hooks_trust_environment();
-	programs_run_directly();
 	hooks_capture_log();
 	log_set_verbosity(3);
 	saved_libshout = stream_libshout;

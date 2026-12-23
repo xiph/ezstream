@@ -16,18 +16,15 @@
 #include "util_private.h"
 
 #include "hooks.h"
-#include "programs.h"
+#include "xalloc.h"
 
 Suite * playlist_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
-static void	check_program_at_(const char *);
 static playlist_t
 		read_long_entry_(size_t);
-static void	write_program_(const char *, const char *);
 static void	expect_error_(const char *);
-static void	expect_no_entry_(const char *);
 static playlist_t
 		read_numbered_entries_(int);
 static int	count_moved_(playlist_t);
@@ -332,245 +329,92 @@ START_TEST(test_playlist_file_too_long_entry)
 }
 END_TEST
 
-static void
-expect_no_entry_(const char *program)
-{
-	playlist_t	p = playlist_program(program);
-
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	playlist_free(&p);
-}
-
 START_TEST(test_playlist_program)
 {
-	playlist_t	p;
+	playlist_t	p = playlist_program("/some/pick");
 
-	expect_no_entry_("nonexistent.sh");
-	expect_no_entry_(SRCDIR "/playlist.txt");
-
-	p = playlist_program(EXAMPLESDIR "/play.sh");
 	ck_assert_ptr_ne(p, NULL);
-	ck_assert_str_eq(playlist_get_next(p),
-	    "Great_Artist_-_Great_Song.ogg");
+	ck_assert_str_eq(playlist_get_location(p), "/some");
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+	ck_assert_str_eq(playlist_take_answer(p, "a.ogg\n", 0), "a.ogg");
+	ck_assert_ptr_eq(playlist_get_next(p), NULL);
 	ck_assert_uint_eq(playlist_get_num_items(p), 0);
 	ck_assert_uint_eq(playlist_get_position(p), 0);
-	ck_assert_int_eq(playlist_goto_entry(p,
-	    "Great_Artist_-_Great_Song.ogg"), 0);
+	ck_assert_int_eq(playlist_goto_entry(p, "a.ogg"), 0);
 	ck_assert_int_eq(playlist_reread(&p), 0);
 	playlist_free(&p);
-
-	p = playlist_program(SRCDIR "/play-bad.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	playlist_free(&p);
-
-	p = playlist_program(SRCDIR "/play-bad2.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	playlist_free(&p);
-
-	p = playlist_program(SRCDIR "/play-bad3.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	playlist_free(&p);
 }
 END_TEST
 
-static void
-check_program_at_(const char *path)
+START_TEST(test_playlist_take_answer)
 {
-	char		*target;
-	playlist_t	 p;
-
-	(void)unlink(path);
-	target = realpath(EXAMPLESDIR "/play.sh", NULL);
-	ck_assert_ptr_ne(target, NULL);
-	ck_assert_int_eq(symlink(target, path), 0);
-	free(target);
-
-	p = playlist_program(path);
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_str_eq(playlist_get_next(p), "Great_Artist_-_Great_Song.ogg");
-	playlist_free(&p);
-	ck_assert_int_eq(unlink(path), 0);
-}
-
-START_TEST(test_playlist_program_space)
-{
-	(void)unlink(BUILDDIR "/check_playlist-space dir/play.sh");
-	(void)rmdir(BUILDDIR "/check_playlist-space dir");
-	ck_assert_int_eq(mkdir(BUILDDIR "/check_playlist-space dir", 0755), 0);
-	check_program_at_(BUILDDIR "/check_playlist-space dir/play.sh");
-	ck_assert_int_eq(rmdir(BUILDDIR "/check_playlist-space dir"), 0);
-}
-END_TEST
-
-START_TEST(test_playlist_program_relative)
-{
-	check_program_at_("check_playlist-play.sh");
-}
-END_TEST
-
-static void
-write_program_(const char *path, const char *body)
-{
-	FILE	*fp;
-
-	(void)unlink(path);
-	fp = fopen(path, "w");
-	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_ge(fputs("#!/bin/sh\n", fp), 0);
-	ck_assert_int_ge(fputs(body, fp), 0);
-	ck_assert_int_eq(fclose(fp), 0);
-	ck_assert_int_eq(chmod(path, 0755), 0);
-}
-
-START_TEST(test_playlist_program_world_writeable_dir)
-{
-	(void)unlink(BUILDDIR "/check_playlist-shared/play.sh");
-	(void)rmdir(BUILDDIR "/check_playlist-shared");
-	ck_assert_int_eq(mkdir(BUILDDIR "/check_playlist-shared", 0700), 0);
-	write_program_(BUILDDIR "/check_playlist-shared/play.sh",
-	    "echo track.ogg\n");
-	ck_assert_int_eq(chmod(BUILDDIR "/check_playlist-shared", 0777), 0);
-
-	expect_no_entry_(BUILDDIR "/check_playlist-shared/play.sh");
-
-	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-shared/play.sh"), 0);
-	ck_assert_int_eq(rmdir(BUILDDIR "/check_playlist-shared"), 0);
-}
-END_TEST
-
-START_TEST(test_playlist_program_recheck)
-{
-	playlist_t	p;
-
-	write_program_(BUILDDIR "/check_playlist-recheck.sh", "echo track.ogg\n");
-	p = playlist_program(BUILDDIR "/check_playlist-recheck.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_str_eq(playlist_get_next(p), "track.ogg");
-
-	ck_assert_int_eq(chmod(BUILDDIR "/check_playlist-recheck.sh", 0777), 0);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-
-	playlist_free(&p);
-	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-recheck.sh"), 0);
-}
-END_TEST
-
-START_TEST(test_playlist_program_failure)
-{
-	playlist_t	p;
-
-	write_program_(BUILDDIR "/check_playlist-exit1.sh",
-	    "echo track.ogg\nexit 1\n");
-	p = playlist_program(BUILDDIR "/check_playlist-exit1.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	playlist_free(&p);
-	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-exit1.sh"), 0);
-
-	write_program_(BUILDDIR "/check_playlist-killed.sh",
-	    "echo track.ogg\nkill -9 $$\n");
-	p = playlist_program(BUILDDIR "/check_playlist-killed.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	playlist_free(&p);
-	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-killed.sh"), 0);
-}
-END_TEST
-
-START_TEST(test_playlist_program_output)
-{
-	playlist_t	p;
-	int		fd;
+	playlist_t	p = playlist_program("/some/pick");
 
 	hooks_capture_log();
-	fd = hooks_next_fd();
-
-	write_program_(BUILDDIR "/check_playlist-crlf.sh",
-	    "printf 'track.ogg\\r\\n'\n");
-	p = playlist_program(BUILDDIR "/check_playlist-crlf.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_str_eq(playlist_get_location(p), BUILDDIR);
-	ck_assert_str_eq(playlist_get_next(p), "track.ogg");
-	playlist_free(&p);
-	ck_assert_int_eq(unlink(BUILDDIR "/check_playlist-crlf.sh"), 0);
-
-	p = playlist_program(SRCDIR "/play-bad3.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	ck_assert_str_eq(hooks_logged(),
-	    SRCDIR "/play-bad3.sh: output read error: EOF");
-	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-	playlist_free(&p);
-
-	p = playlist_program(SRCDIR "/play-bad.sh");
-	ck_assert_ptr_ne(p, NULL);
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	ck_assert_str_eq(hooks_logged(),
-	    SRCDIR "/play-bad.sh: output too long");
-	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-	playlist_free(&p);
-
-	ck_assert_int_eq(hooks_next_fd(), fd);
-}
-END_TEST
-
-START_TEST(test_playlist_program_long_output)
-{
-	const char	*path = BUILDDIR "/check_playlist-long.sh";
-	playlist_t	 p;
-	const char	*entry;
-	char		 body[64];
-	size_t		 len;
-
-	hooks_capture_log();
-	for (len = PATH_MAX - 2; len <= PATH_MAX; len++) {
-		(void)snprintf(body, sizeof(body), "printf '%%0%dd\\n' 0\n",
-		    (int)len);
-		write_program_(path, body);
-		p = playlist_program(path);
-		ck_assert_ptr_ne(p, NULL);
-		entry = playlist_get_next(p);
-		if (PATH_MAX == len) {
-			ck_assert_ptr_eq(entry, NULL);
-			ck_assert_str_eq(hooks_logged(), BUILDDIR
-			    "/check_playlist-long.sh: output too long");
-			ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-		} else {
-			ck_assert_ptr_eq(hooks_logged(), NULL);
-			ck_assert_ptr_ne(entry, NULL);
-			ck_assert_uint_eq(strlen(entry), len);
-			ck_assert_uint_eq(strspn(entry, "0"), len);
-		}
-		playlist_free(&p);
-	}
-	ck_assert_int_eq(unlink(path), 0);
-}
-END_TEST
-
-START_TEST(test_playlist_program_errors)
-{
-	playlist_t	p;
-
-	p = playlist_program(EXAMPLESDIR "/play.sh");
-	ck_assert_ptr_ne(p, NULL);
-	hooks_capture_log();
-	programs_fail();
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
+	ck_assert_str_eq(playlist_take_answer(p, "a b.ogg\r\n", 0),
+	    "a b.ogg");
+	ck_assert_str_eq(playlist_take_answer(p, "no end", 0), "no end");
+	ck_assert_ptr_eq(playlist_take_answer(p, "\n", 0), NULL);
+	ck_assert_ptr_eq(playlist_take_answer(p, "\r\n", 0), NULL);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 
-	programs_unreadable();
-	ck_assert_ptr_eq(playlist_get_next(p), NULL);
-	expect_error_(EXAMPLESDIR "/play.sh: output read error: ");
-	ck_assert_str_ne(hooks_logged(),
-	    EXAMPLESDIR "/play.sh: output read error: EOF");
-
-	programs_run_directly();
-	ck_assert_ptr_ne(playlist_get_next(p), NULL);
+	ck_assert_ptr_eq(playlist_take_answer(p, "", 0), NULL);
+	expect_error_("/some/pick: output read error: EOF");
+	ck_assert_ptr_eq(playlist_take_answer(p, "a.ogg\n",
+	    system("exit 3")), NULL);
+	expect_error_("/some/pick: exited with error code 3");
 	playlist_free(&p);
+}
+END_TEST
+
+START_TEST(test_playlist_take_answer_long)
+{
+	playlist_t	 p = playlist_program("/some/pick");
+	const char	*entry;
+	char		 line[PATH_MAX + 1];
+
+	hooks_capture_log();
+	memset(line, '0', sizeof(line));
+	line[PATH_MAX - 1] = '\n';
+	line[PATH_MAX] = '\0';
+	entry = playlist_take_answer(p, line, 0);
+	ck_assert_ptr_ne(entry, NULL);
+	ck_assert_uint_eq(strlen(entry), PATH_MAX - 1);
+	ck_assert_uint_eq(strspn(entry, "0"), PATH_MAX - 1);
+	line[PATH_MAX - 1] = '\0';
+	ck_assert_ptr_ne(playlist_take_answer(p, line, 0), NULL);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+
+	line[PATH_MAX - 1] = '0';
+	ck_assert_ptr_eq(playlist_take_answer(p, line, 0), NULL);
+	expect_error_("/some/pick: output too long");
+	playlist_free(&p);
+}
+END_TEST
+
+START_TEST(test_playlist_build_cmd)
+{
+	const char	*path = BUILDDIR "/check_playlist-a program.sh";
+	char		 real[PATH_MAX], expected[PATH_MAX + 2];
+	char		*command;
+	FILE		*file;
+
+	hooks_capture_log();
+	file = fopen(path, "w");
+	ck_assert_ptr_ne(file, NULL);
+	ck_assert_int_eq(fclose(file), 0);
+	ck_assert_int_eq(chmod(path, 0700), 0);
+	ck_assert_ptr_ne(realpath(path, real), NULL);
+	command = playlist_build_cmd(path);
+	(void)snprintf(expected, sizeof(expected), "'%s'", real);
+	ck_assert_str_eq(command, expected);
+	xfree(command);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+
+	ck_assert_int_eq(chmod(path, 0777), 0);
+	ck_assert_ptr_eq(playlist_build_cmd(path), NULL);
+	ck_assert_ptr_ne(hooks_logged(), NULL);
+	ck_assert_int_eq(unlink(path), 0);
 }
 END_TEST
 
@@ -671,14 +515,9 @@ playlist_suite(void)
 	tcase_add_test(tc_playlist, test_playlist_file_long_entry);
 	tcase_add_test(tc_playlist, test_playlist_file_too_long_entry);
 	tcase_add_test(tc_playlist, test_playlist_program);
-	tcase_add_test(tc_playlist, test_playlist_program_space);
-	tcase_add_test(tc_playlist, test_playlist_program_relative);
-	tcase_add_test(tc_playlist, test_playlist_program_world_writeable_dir);
-	tcase_add_test(tc_playlist, test_playlist_program_recheck);
-	tcase_add_test(tc_playlist, test_playlist_program_failure);
-	tcase_add_test(tc_playlist, test_playlist_program_output);
-	tcase_add_test(tc_playlist, test_playlist_program_long_output);
-	tcase_add_test(tc_playlist, test_playlist_program_errors);
+	tcase_add_test(tc_playlist, test_playlist_take_answer);
+	tcase_add_test(tc_playlist, test_playlist_take_answer_long);
+	tcase_add_test(tc_playlist, test_playlist_build_cmd);
 	tcase_add_test(tc_playlist, test_playlist_free);
 	tcase_add_test(tc_playlist, test_playlist_entry_path);
 	tcase_add_test(tc_playlist, test_playlist_entry_path_long);
@@ -696,13 +535,11 @@ setup_checked(void)
 	    0 < playlist_init())
 		ck_abort_msg("setup_checked failed");
 	hooks_trust_environment();
-	programs_run_directly();
 }
 
 void
 teardown_checked(void)
 {
-	programs_restore();
 	hooks_restore();
 }
 

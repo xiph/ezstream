@@ -30,6 +30,7 @@
 #include "log.h"
 #include "log_private.h"
 #include "mdata.h"
+#include "playlist.h"
 #include "process.h"
 #include "process_private.h"
 #include "streamer.h"
@@ -69,7 +70,10 @@ static int	stream_stand_in_(const char *, struct imsgbuf *);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
 static int	track_(const char *, size_t);
-static int	query_(FILE *, const char *);
+static int	report_answer_(char *, int);
+static int	ask_metadata_(enum mdata_request);
+static int	ask_playlist_(void);
+static void	expect_line_(enum streamer_msg, const char *, int, int, char);
 static int	queries_(void);
 static int	queries_meanwhile_(void);
 static void	wait_for_message_(void);
@@ -201,31 +205,53 @@ track_(const char *filename, size_t title_len)
 	return (0);
 }
 
+/* Shows the end of the line that the program has written as '|'. */
 static int
-query_(FILE *output, const char *name)
+report_answer_(char *line, int status)
 {
-	char	text[64];
-	int	ret;
+	size_t	i;
 
-	if (NULL == output)
+	if (NULL == line)
 		return (-2);
-	if (NULL == fgets(text, (int)sizeof(text), output))
-		text[0] = '\0';
-	text[strcspn(text, "\n")] = '\0';
-	ret = streamer_query_end(output, name);
-	log_error("%s, %d", text, ret);
+	for (i = 0; '\0' != line[i]; i++) {
+		if ('\n' == line[i])
+			line[i] = '|';
+	}
+	if (64 > i)
+		log_error("%s, %d", line, WEXITSTATUS(status));
+	else
+		log_error("%lu characters, %c", (unsigned long)i, line[i - 1]);
+	xfree(line);
 
-	return (ret);
+	return (WEXITSTATUS(status));
+}
+
+static int
+ask_metadata_(enum mdata_request request)
+{
+	int	status = -1;
+	char	*line = streamer_metadata("meta", request, &status);
+
+	return (report_answer_(line, status));
+}
+
+static int
+ask_playlist_(void)
+{
+	int	status = -1;
+	char	*line = streamer_playlist("pick", &status);
+
+	return (report_answer_(line, status));
 }
 
 static int
 queries_(void)
 {
-	(void)query_(streamer_metadata("", MDATA_ARTIST), "a");
-	(void)query_(streamer_metadata("", MDATA_ALBUM), "b");
-	(void)query_(streamer_metadata("", MDATA_TITLE), "c");
-	(void)query_(streamer_metadata("", MDATA_SONGINFO), "d");
-	(void)query_(streamer_playlist(""), "e");
+	(void)ask_metadata_(MDATA_ARTIST);
+	(void)ask_metadata_(MDATA_ALBUM);
+	(void)ask_metadata_(MDATA_TITLE);
+	(void)ask_metadata_(MDATA_SONGINFO);
+	(void)ask_playlist_();
 
 	return (0);
 }
@@ -253,9 +279,9 @@ queries_meanwhile_(void)
 			return (7);
 		if (0 == i)
 			wait_for_message_();
-		(void)query_(streamer_metadata("", MDATA_ARTIST), "a");
+		(void)ask_metadata_(MDATA_ARTIST);
 		if (1 == i)
-			(void)query_(streamer_playlist(""), "e");
+			(void)ask_playlist_();
 		(void)close(track);
 		streamer_reencode_end();
 	}
@@ -514,14 +540,16 @@ stand_in_(int argc, char *argv[])
 	if (0 == strcmp(what, "patience"))
 		return (patience_());
 	if (0 == strcmp(what, "query"))
-		return (query_(streamer_metadata("", MDATA_ARTIST), "a"));
+		return (ask_metadata_(MDATA_ARTIST));
+	if (0 == strcmp(what, "pick"))
+		return (ask_playlist_());
 	if (0 == strcmp(what, "queries"))
 		return (queries_());
 	if (0 == strcmp(what, "queries meanwhile"))
 		return (queries_meanwhile_());
 	if (0 == strcmp(what, "queries refused"))
-		return (-2 == query_(streamer_metadata("", MDATA_ARTIST), "")
-		    && -2 == query_(streamer_playlist(""), "") ? 0 : 7);
+		return (-2 == ask_metadata_(MDATA_ARTIST) &&
+		    -2 == ask_playlist_() ? 0 : 7);
 	if (0 == strncmp(what, "request ", 8))
 		request_(&what[8]);
 	if (0 == strncmp(what, "raise ", 6))
@@ -1039,14 +1067,14 @@ START_TEST(test_streamer_queries)
 	real = realpath(METADATA, NULL);
 	(void)snprintf(expected, sizeof(expected),
 	    "intake: 7: running command: '%s' artist\n"
-	    "intake: 3: <artist>, 0\n", real);
+	    "intake: 3: <artist>|, 0\n", real);
 	free(real);
 	expect_end_("query", 0, expected);
 	ck_assert_int_eq(cfg_set_program_verbosity(2, NULL), 0);
 	expect_end_("queries", 0,
-	    "intake: 3: <artist>, 0\nintake: 3: <album>, 0\n"
-	    "intake: 3: <title>, 0\nintake: 3: <>, 0\n"
-	    "intake: 3: next, 0\n");
+	    "intake: 3: <artist>|, 0\nintake: 3: <album>|, 0\n"
+	    "intake: 3: <title>|, 0\nintake: 3: <>|, 0\n"
+	    "intake: 3: next|, 0\n");
 
 	configure_queries_("echo text; exit 3");
 	s = cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT);
@@ -1058,14 +1086,49 @@ START_TEST(test_streamer_queries)
 	ck_assert_int_eq(cfg_intake_set_filename(i, cfg_get_intakes(),
 	    METADATA, NULL), 0);
 	expect_end_("queries", 0,
-	    "intake: 3: a: exited with error code 3\nintake: 3: text, -1\n"
-	    "intake: 3: b: exited with error code 3\nintake: 3: text, -1\n"
-	    "intake: 3: c: exited with error code 3\nintake: 3: text, -1\n"
-	    "intake: 3: d: exited with error code 3\nintake: 3: text, -1\n"
-	    "intake: 3: e: exited with error code 3\nintake: 3: text, -1\n");
+	    "intake: 3: text|, 3\nintake: 3: text|, 3\n"
+	    "intake: 3: text|, 3\nintake: 3: text|, 3\n"
+	    "intake: 3: text|, 3\n");
+}
+END_TEST
 
+/* Of a program that nobody listens to any more once the line is long enough. */
+static void
+expect_line_(enum streamer_msg type, const char *start, int num_digits,
+    int num_read, char last)
+{
+	char	script[128], expected[128];
+
+	(void)snprintf(script, sizeof(script),
+	    "(%sprintf '%%0%dd\\n' 0) 2>/dev/null; exit 0", start, num_digits);
+	configure_queries_("exit 0");
+	write_program_(STREAMER_METADATA == type ? METADATA : PLAYLIST,
+	    script, 0700);
+	(void)snprintf(expected, sizeof(expected),
+	    "intake: 3: %d characters, %c\n", num_read, last);
+	expect_end_(STREAMER_METADATA == type ? "query" : "pick", 0, expected);
+}
+
+/* The program need not have ended when its first line is there. */
+START_TEST(test_streamer_query_lines)
+{
+	configure_queries_("printf 'a '; sleep 0.1; printf 'b\\nc\\n'");
+	expect_end_("query", 0, "intake: 3: a b|, 0\n");
 	configure_queries_("echo text; cat /dev/zero 2>/dev/null; exit 0");
+	expect_end_("query", 0, "intake: 3: text|, 0\n");
+	configure_queries_("printf text");
 	expect_end_("query", 0, "intake: 3: text, 0\n");
+	configure_queries_("exit 0");
+	expect_end_("query", 0, "intake: 3: , 0\n");
+
+	expect_line_(STREAMER_METADATA, "", MDATA_LINE_SIZE - 2,
+	    MDATA_LINE_SIZE - 1, '|');
+	expect_line_(STREAMER_METADATA, "", MDATA_LINE_SIZE - 1,
+	    MDATA_LINE_SIZE - 1, '0');
+	expect_line_(STREAMER_METADATA, "printf 'a '; sleep 0.1; ",
+	    2 * MDATA_LINE_SIZE, MDATA_LINE_SIZE - 1, '0');
+	expect_line_(STREAMER_PLAYLIST, "", PLAYLIST_LINE_SIZE - 1,
+	    PLAYLIST_LINE_SIZE - 1, '0');
 }
 END_TEST
 
@@ -1073,9 +1136,9 @@ START_TEST(test_streamer_queries_meanwhile)
 {
 	configure_queries_("echo text; exec >&-; sleep 0.2");
 	expect_end_("queries meanwhile", 0,
-	    RUNNING "cat\nintake: 3: text, 0\n"
-	    RUNNING "cat\nintake: 3: text, 0\nintake: 3: next, 0\n"
-	    RUNNING "cat\nintake: 3: text, 0\n");
+	    RUNNING "cat\nintake: 3: text|, 0\n"
+	    RUNNING "cat\nintake: 3: text|, 0\nintake: 3: next|, 0\n"
+	    RUNNING "cat\nintake: 3: text|, 0\n");
 }
 END_TEST
 
@@ -1249,6 +1312,39 @@ START_TEST(test_streamer_reencode_without_worker)
 }
 END_TEST
 
+/* A descriptor that is only open for writing. */
+START_TEST(test_streamer_query_unreadable)
+{
+	const int	ended = 0;
+	char		expected[256];
+	struct child	c;
+	struct imsg	msg;
+	int		output;
+
+	configure_("cat");
+	output = open(TRACK, O_WRONLY);
+	ck_assert_int_ge(output, 0);
+	start_alone_(&c, "queries refused", worker_args[5]);
+	cfg_msg_compose(&c.channel);
+	child_send(&c.channel, STREAMER_PEER, 0, dup(STDIN_FILENO), NULL, 0);
+	ck_assert_int_eq(imsgbuf_read(&c.channel), 1);
+	ck_assert_int_eq(imsgbuf_get(&c.channel, &msg), 1);
+	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_METADATA);
+	imsg_free(&msg);
+	child_send(&c.channel, STREAMER_STARTED, 0, output, "command", 8);
+	child_send(&c.channel, STREAMER_ENDED, 1, -1, &ended, sizeof(ended));
+	ck_assert_int_eq(imsgbuf_read(&c.channel), 1);
+	ck_assert_int_eq(imsgbuf_get(&c.channel, &msg), 1);
+	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_PLAYLIST);
+	imsg_free(&msg);
+	child_send(&c.channel, STREAMER_REFUSED, 0, -1, NULL, 0);
+	ck_assert_int_eq(child_end(&c), 0);
+	(void)snprintf(expected, sizeof(expected),
+	    "intake: 3: meta: output read error: %s\n", strerror(EBADF));
+	expect_logged_(expected);
+}
+END_TEST
+
 START_TEST(test_streamer_run_fails)
 {
 	struct rlimit	few, saved;
@@ -1297,6 +1393,8 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_reencode_long_metadata);
 	tcase_add_test(tc_streamer, test_streamer_reencode_quiet);
 	tcase_add_test(tc_streamer, test_streamer_queries);
+	tcase_add_test(tc_streamer, test_streamer_query_lines);
+	tcase_add_test(tc_streamer, test_streamer_query_unreadable);
 	tcase_add_test(tc_streamer, test_streamer_queries_meanwhile);
 	tcase_add_test(tc_streamer, test_streamer_queries_refused);
 	tcase_add_test(tc_streamer, test_streamer_requests_invalid);

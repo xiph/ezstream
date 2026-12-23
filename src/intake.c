@@ -65,7 +65,9 @@ static const
 #endif
 struct intake_programs	 intake_programs = {
 	streamer_reencode,
-	streamer_reencode_end
+	streamer_reencode_end,
+	streamer_metadata,
+	streamer_playlist
 };
 
 /* Alone: the stream process or control has gone, so nothing matters now. */
@@ -113,6 +115,7 @@ static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
 		intake_wait_for_(struct intake *, const int *, int);
+static mdata_t	intake_ask_(const char *);
 static mdata_t	intake_mdata_(struct intake *, const char *);
 static void	intake_query_(struct intake *, const char *);
 static int	intake_open_(struct intake *, const char *, mdata_t *, int *);
@@ -131,6 +134,8 @@ static int	intake_prepare_playlist_(struct intake *);
 static int	intake_reread_(struct intake *, const char *);
 static enum intake_result
 		intake_play_entry_(struct intake *, const char *);
+static const char *
+		intake_next_(struct intake *);
 static enum intake_result
 		intake_walk_(struct intake *);
 static void	intake_wait_for_end_(struct intake *);
@@ -291,12 +296,39 @@ intake_wait_for_(struct intake *s, const int *state, int value)
 }
 
 static mdata_t
+intake_ask_(const char *filename)
+{
+	const char	*program = cfg_get_metadata_program();
+	mdata_t 	 md = mdata_create();
+	char		*line;
+	int		 i, ret, status;
+
+	mdata_set_normalize_strings(md,
+	    cfg_get_metadata_normalize_strings());
+	mdata_set_unknown(md, filename);
+	for (i = 0; i < MDATA_NUM_REQUESTS; i++) {
+		line = intake_programs.metadata(program,
+		    (enum mdata_request)i, &status);
+		ret = NULL == line ? -1 : mdata_set_answer(md, program,
+		    (enum mdata_request)i, line, status);
+		xfree(line);
+		if (0 > ret) {
+			mdata_destroy(&md);
+			break;
+		}
+	}
+
+	return (md);
+}
+
+static mdata_t
 intake_mdata_(struct intake *s, const char *filename)
 {
 	mdata_t md;
 
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_started);
-	md = track_mdata(filename);
+	md = NULL != cfg_get_metadata_program() ? intake_ask_(filename) :
+	    track_mdata(filename);
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_ended);
 
 	return (md);
@@ -546,6 +578,24 @@ intake_play_entry_(struct intake *s, const char *entry)
 	return (ret);
 }
 
+static const char *
+intake_next_(struct intake *s)
+{
+	const char	*next = NULL;
+	char		*line;
+	int		 status;
+
+	if (CFG_INTAKE_PROGRAM != cfg_intake_get_type(s->cfg))
+		return (playlist_get_next(s->playlist));
+	line = intake_programs.playlist(cfg_intake_get_filename(s->cfg),
+	    &status);
+	if (NULL != line)
+		next = playlist_take_answer(s->playlist, line, status);
+	xfree(line);
+
+	return (next);
+}
+
 static enum intake_result
 intake_walk_(struct intake *s)
 {
@@ -556,7 +606,7 @@ intake_walk_(struct intake *s)
 
 	if (0 > intake_prepare_playlist_(s))
 		return (INTAKE_FAILED);
-	while (NULL != (next = playlist_get_next(s->playlist))) {
+	while (NULL != (next = intake_next_(s))) {
 		has_entry = 1;
 		entry = xstrdup(next);
 		ret = intake_play_entry_(s, entry);

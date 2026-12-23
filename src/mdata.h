@@ -17,14 +17,20 @@
 #ifndef EZ_MDATA_H
 #define EZ_MDATA_H
 
+#include <stdio.h>
+
 typedef struct mdata * mdata_t;
 
 enum mdata_request {
 	MDATA_ARTIST,
 	MDATA_ALBUM,
 	MDATA_TITLE,
-	MDATA_SONGINFO
+	MDATA_SONGINFO,
+	MDATA_NUM_REQUESTS
 };
+
+/* For the first line that a metadata program writes, with '\n' and '\0'. */
+#define MDATA_LINE_SIZE BUFSIZ
 
 mdata_t mdata_create(void);
 void	mdata_destroy(mdata_t *);
@@ -32,7 +38,9 @@ void	mdata_destroy(mdata_t *);
 void	mdata_set_normalize_strings(mdata_t, int);
 
 int	mdata_parse_file(mdata_t, const char *);
-int	mdata_run_program(mdata_t, const char *, const char *);
+void	mdata_set_unknown(mdata_t, const char *);
+int	mdata_set_answer(mdata_t, const char *, enum mdata_request,
+	    const char *, int);
 char *	mdata_build_cmd(const char *, enum mdata_request);
 
 const char *

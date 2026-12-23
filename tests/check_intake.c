@@ -43,12 +43,10 @@
 #include "log.h"
 #include "log_private.h"
 #include "mdata.h"
-#include "mdata_private.h"
-#include "playlist.h"
-#include "playlist_private.h"
 #include "sender.h"
 #include "sender_private.h"
 #include "worker.h"
+#include "xalloc.h"
 
 #include "hooks.h"
 #include "script.h"
@@ -86,8 +84,6 @@ static void	log_fake_(int, const char *, va_list)
 
 static struct intake_libc	 saved_libc;
 static struct intake_programs	 saved_programs;
-static struct mdata_programs	 saved_mdata;
-static struct playlist_programs  saved_playlist;
 static char			 real[PATH_MAX];
 static cfg_intake_t		 intake;
 static struct imsgbuf		 peer;
@@ -100,6 +96,7 @@ static int			 num_queries;
 static int			 failed_query;
 static int			 fails_on;
 static const char		*names;
+static const char		*spaces;
 static long			 query_ms;
 static int			 refuses;
 static int			 num_messages;
@@ -164,8 +161,8 @@ output_(const char *text)
 	return (fds[0]);
 }
 
-static FILE *
-query_fake_(const char *program, enum mdata_request request)
+static char *
+query_fake_(const char *program, enum mdata_request request, int *status)
 {
 	char	text[16];
 
@@ -175,25 +172,28 @@ query_fake_(const char *program, enum mdata_request request)
 		num_queries++;
 		script_pass(query_ms);
 	}
-	if (num_queries == failed_query || 0 > failed_query ||
-	    (fails_on && num_queries > failed_query))
+	if (0 > failed_query || (fails_on && num_queries > failed_query))
 		return (NULL);
-	(void)snprintf(text, sizeof(text), "%c%d\n", names[request],
-	    num_queries);
+	*status = num_queries == failed_query ? system("exit 3") : 0;
+	(void)snprintf(text, sizeof(text), "%s%c%d%s\n", spaces,
+	    names[request], num_queries, spaces);
 	if (' ' == names[request])
 		text[0] = '\n';
 
-	return (fdopen(output_(text), "r"));
+	return (xstrdup(text));
 }
 
-static FILE *
-pick_fake_(const char *program)
+static char *
+pick_fake_(const char *program, int *status)
 {
 	char	text[64];
 
 	ck_assert_str_eq(program, "/some/pick");
 	script_note("pick");
 	script_pass(pick_ms);
+	*status = 0;
+	if (NULL == picks)
+		return (NULL);
 	(void)snprintf(text, sizeof(text), "%s/" PREFIX "%c.raw\n", BUILDDIR,
 	    *picks);
 	if ('\0' == *picks)
@@ -201,15 +201,7 @@ pick_fake_(const char *program)
 	else
 		picks++;
 
-	return (fdopen(output_(text), "r"));
-}
-
-static int
-end_fake_(FILE *output, const char *name)
-{
-	(void)name;
-
-	return (fclose(output));
+	return (xstrdup(text));
 }
 
 static int
@@ -589,6 +581,9 @@ START_TEST(test_intake_nothing_to_play)
 	expect_(steps, 1, START "0 pick\n0 log 3: /some/pick: output read"
 	    " error: EOF\n0 log 3: /some/pick: nothing to stream; giving up"
 	    "\n" GOODBYE(0));
+	picks = NULL;
+	expect_(steps, 1, START "0 pick\n0 log 3: /some/pick: nothing to"
+	    " stream; giving up\n" GOODBYE(0));
 }
 END_TEST
 
@@ -739,7 +734,8 @@ START_TEST(test_intake_usr1_not_opened)
 	write_list_("ab");
 	use_queries_(NULL, 1000);
 	failed_query = 1;
-	expect_(steps, 0, START "0 query\n500 > USR1\n1000" NO_TRACK
+	expect_(steps, 0, START "0 query\n500 > USR1\n"
+	    "1000 log 3: meta: exited with error code 3\n1000" NO_TRACK
 	    "1000 query\n2000 log 5: streaming: S2 (" PREFIX "b.raw)\n"
 	    "2000 < track [   2/2   ] T2 b\n2000 > ended\n");
 }
@@ -829,6 +825,7 @@ START_TEST(test_intake_usr2)
 	    "500 > USR2\n500 log 6: running metadata program: meta\n"
 	    "500 query\n500 < update T3\n500 > nothing\n900 > USR2\n"
 	    "900 log 6: running metadata program: meta\n900 query\n"
+	    "900 log 3: meta: exited with error code 3\n"
 	    "900 log 4: metadata update failed; keeping the current metadata"
 	    "\n1000 > ended\n");
 
@@ -919,7 +916,6 @@ START_TEST(test_intake_never_blocks)
 	write_list_("a");
 	use_queries_("0", 0);
 	log_set_verbosity(1);
-	mdata_programs.start = query_fake_;
 	ck_assert_int_eq(run_(steps), 0);
 	/* One for each full second before USR1, a track and a skip. */
 	ck_assert_int_eq(num_messages, 2999 + 2);
@@ -1095,6 +1091,25 @@ START_TEST(test_intake_named)
 	use_queries_(NULL, 0);
 	names = "ALT ";
 	expect_(steps, 0, START "0 query\n0 log 5: streaming: [unknown] ("
+	    FILE_A ")\n0 < track [] T1 a\n0 > ended\n");
+}
+END_TEST
+
+START_TEST(test_intake_normalizes_metadata)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_("file", FILE_A, "yes");
+	use_queries_(NULL, 0);
+	spaces = "  ";
+	expect_(steps, 0, START "0 query\n0 log 5: streaming:   S1   ("
+	    FILE_A ")\n0 < track []   T1   a\n0 > ended\n");
+	ck_assert_int_eq(cfg_set_metadata_normalize_strings("yes", NULL), 0);
+	expect_(steps, 0, START "0 query\n0 log 5: streaming: S1 ("
 	    FILE_A ")\n0 < track [] T1 a\n0 > ended\n");
 }
 END_TEST
@@ -1296,6 +1311,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_gives_up_while_playing);
 	tcase_add_test(tc_intake, test_intake_file_missing);
 	tcase_add_test(tc_intake, test_intake_named);
+	tcase_add_test(tc_intake, test_intake_normalizes_metadata);
 	tcase_add_test(tc_intake, test_intake_refused);
 	tcase_add_test(tc_intake, test_intake_long_metadata);
 	tcase_add_test(tc_intake, test_intake_alone);
@@ -1326,12 +1342,8 @@ setup_checked(void)
 	saved_programs = intake_programs;
 	intake_programs.start = start_fake_;
 	intake_programs.end = wait_fake_;
-	saved_mdata = mdata_programs;
-	mdata_programs.start = query_fake_;
-	mdata_programs.end = end_fake_;
-	saved_playlist = playlist_programs;
-	playlist_programs.start = pick_fake_;
-	playlist_programs.end = end_fake_;
+	intake_programs.metadata = query_fake_;
+	intake_programs.playlist = pick_fake_;
 
 	for (letter = 'a'; letter <= 'j'; letter++) {
 		path[strlen(path) - 5] = letter;
@@ -1352,6 +1364,7 @@ setup_checked(void)
 	failed_query = 0;
 	fails_on = 0;
 	names = "ALTS";
+	spaces = "";
 	refuses = 0;
 }
 
@@ -1362,8 +1375,6 @@ teardown_checked(void)
 
 	intake_libc = saved_libc;
 	intake_programs = saved_programs;
-	mdata_programs = saved_mdata;
-	playlist_programs = saved_playlist;
 	for (letter = 'a'; letter <= 'j'; letter++) {
 		path[strlen(path) - 5] = letter;
 		(void)unlink(path);

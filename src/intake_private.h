@@ -30,6 +30,8 @@ struct intake_libc {
 struct intake_programs {
 	int	(*start)(mdata_t);
 	void	(*end)(void);
+	char *	(*metadata)(const char *, enum mdata_request, int *);
+	char *	(*playlist)(const char *, int *);
 };
 
 #ifdef EZ_TEST_HOOKS

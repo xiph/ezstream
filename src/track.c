@@ -60,14 +60,8 @@ track_mdata(const char *filename)
 	md = mdata_create();
 	mdata_set_normalize_strings(md,
 	    cfg_get_metadata_normalize_strings());
-	if (cfg_get_metadata_program()) {
-		if (0 > mdata_run_program(md, cfg_get_metadata_program(),
-			filename))
-			mdata_destroy(&md);
-	} else {
-		if (0 > mdata_parse_file(md, filename))
-			mdata_destroy(&md);
-	}
+	if (0 > mdata_parse_file(md, filename))
+		mdata_destroy(&md);
 
 	return (md);
 }

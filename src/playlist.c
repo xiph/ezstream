@@ -38,8 +38,6 @@
 
 #include "log.h"
 #include "playlist.h"
-#include "playlist_private.h"
-#include "streamer.h"
 #include "util.h"
 #include "xalloc.h"
 
@@ -54,18 +52,9 @@ struct playlist {
 	char	 *prog_track;
 };
 
-#ifndef EZ_TEST_HOOKS
-static const
-#endif
-struct playlist_programs	 playlist_programs = {
-	streamer_playlist,
-	streamer_query_end
-};
-
 static struct playlist * playlist_create_(const char *);
 static void		playlist_add_(struct playlist *, const char *);
 static unsigned int	playlist_random_(void);
-static const char *	playlist_run_program_(struct playlist *);
 
 static struct playlist *
 playlist_create_(const char *filename)
@@ -123,45 +112,6 @@ playlist_random_(void)
 #endif
 
 	return (ret);
-}
-
-static const char *
-playlist_run_program_(struct playlist *pl)
-{
-	FILE	*filep;
-	char	 buf[PATH_MAX + 1];
-
-	filep = playlist_programs.start(pl->filename);
-	if (NULL == filep)
-		return (NULL);
-
-	if (NULL == fgets(buf, (int)sizeof(buf), filep)) {
-		if (ferror(filep))
-			log_error("%s: output read error: %s", pl->filename,
-			    strerror(errno));
-		else
-			log_error("%s: output read error: EOF", pl->filename);
-		(void)playlist_programs.end(filep, pl->filename);
-		return (NULL);
-	}
-	if (0 > playlist_programs.end(filep, pl->filename))
-		return (NULL);
-
-	if (strlen(buf) == sizeof(buf) - 1 && buf[sizeof(buf) - 2] != '\n') {
-		log_error("%s: output too long", pl->filename);
-		return (NULL);
-	}
-
-	buf[strcspn(buf, "\n")] = '\0';
-	buf[strcspn(buf, "\r")] = '\0';
-	if (buf[0] == '\0')
-		/* Empty line (end of playlist.) */
-		return (NULL);
-
-	xfree(pl->prog_track);
-	pl->prog_track = xstrdup(buf);
-
-	return ((const char *)pl->prog_track);
 }
 
 int
@@ -306,13 +256,34 @@ playlist_free(struct playlist **pl_p)
 const char *
 playlist_get_next(struct playlist *pl)
 {
-	if (pl->program)
-		return (playlist_run_program_(pl));
-
 	if (pl->index >= pl->num)
 		return (NULL);
 
 	return ((const char *)pl->list[pl->index++]);
+}
+
+const char *
+playlist_take_answer(struct playlist *pl, const char *line, int status)
+{
+	const size_t	len = strcspn(line, "\r\n");
+
+	if ('\0' == line[0])
+		log_error("%s: output read error: EOF", pl->filename);
+	if (0 > util_check_status(pl->filename, status))
+		return (NULL);
+	if (PLAYLIST_LINE_SIZE - 1 == strlen(line) &&
+	    '\n' != line[PLAYLIST_LINE_SIZE - 2]) {
+		log_error("%s: output too long", pl->filename);
+		return (NULL);
+	}
+	if (0 == len)
+		return (NULL);
+
+	xfree(pl->prog_track);
+	pl->prog_track = xstrdup(line);
+	pl->prog_track[len] = '\0';
+
+	return ((const char *)pl->prog_track);
 }
 
 void

@@ -9,7 +9,6 @@
 #include "xalloc.h"
 
 #include "hooks.h"
-#include "programs.h"
 
 #define TEST01	SRCDIR "/test01-artist+album+title.ogg"
 #define TEST02	SRCDIR "/test02-whitespace.ogg"
@@ -97,31 +96,6 @@ START_TEST(test_track_mdata_file)
 }
 END_TEST
 
-START_TEST(test_track_mdata_program)
-{
-	mdata_t	md;
-
-	ck_assert_int_eq(cfg_set_metadata_program(SRCDIR "/test-meta01.sh",
-	    NULL), 0);
-	md = track_mdata(TEST01);
-	ck_assert_ptr_ne(md, NULL);
-	ck_assert_str_eq(mdata_get_filename(md), TEST01);
-	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
-	mdata_destroy(&md);
-
-	ck_assert_int_eq(cfg_set_metadata_normalize_strings("yes", NULL), 0);
-	md = track_mdata(NULL);
-	ck_assert_ptr_ne(md, NULL);
-	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
-	ck_assert_str_eq(mdata_get_artist(md), "artist");
-	mdata_destroy(&md);
-
-	ck_assert_int_eq(cfg_set_metadata_program(SRCDIR
-	    "/test-meta02-error.sh", NULL), 0);
-	ck_assert_ptr_eq(track_mdata(TEST01), NULL);
-}
-END_TEST
-
 Suite *
 track_suite(void)
 {
@@ -136,7 +110,6 @@ track_suite(void)
 	tcase_add_test(tc_track, test_track_ext_long);
 	tcase_add_test(tc_track, test_track_ext_directory);
 	tcase_add_test(tc_track, test_track_mdata_file);
-	tcase_add_test(tc_track, test_track_mdata_program);
 	suite_add_tcase(s, tc_track);
 
 	return (s);
@@ -150,8 +123,6 @@ setup_checked(void)
 	    0 < log_init(cfg_get_program_name()))
 		ck_abort_msg("setup_checked failed");
 
-	hooks_trust_environment();
-	programs_run_directly();
 	hooks_codeset("UTF-8");
 	hooks_capture_log();
 }
@@ -159,7 +130,6 @@ setup_checked(void)
 void
 teardown_checked(void)
 {
-	programs_restore();
 	hooks_restore();
 	log_exit();
 	cfg_exit();

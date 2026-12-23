@@ -21,14 +21,15 @@
 #include "xalloc.h"
 
 #include "hooks.h"
-#include "programs.h"
 
 Suite * mdata_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
-static void	check_run_program_at_(const char *);
-static void	write_program_(const char *, const char *);
+static int	answer_(enum mdata_request, const char *, int);
+static void	describe_(const char *);
+static void	expect_command_(const char *, enum mdata_request, const char *,
+		    const char *);
 static void	write_id3_frame_(FILE *, const char *, char);
 
 mdata_t md;
@@ -231,256 +232,137 @@ START_TEST(test_mdata_parse_file_invalid)
 }
 END_TEST
 
-START_TEST(test_mdata_run_program)
+static int
+answer_(enum mdata_request request, const char *line, int status)
 {
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/nonexistent",
-	    SRCDIR "/test01-artist+album+title.ogg"), -1);
-	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
+	return (mdata_set_answer(md, "program", request, line, status));
+}
 
-	ck_assert_int_eq(mdata_run_program(md,
-	    SRCDIR "/test01-artist+album+title.ogg", NULL), -1);
-	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
+/* What a metadata program knows about a track. */
+static void
+describe_(const char *filename)
+{
+	mdata_set_unknown(md, filename);
+	ck_assert_int_eq(answer_(MDATA_ARTIST, "  artist  \n", 0), 0);
+	ck_assert_int_eq(answer_(MDATA_ALBUM, "  album  \n", 0), 0);
+	ck_assert_int_eq(answer_(MDATA_TITLE, "  title  \n", 0), 0);
+	ck_assert_int_eq(answer_(MDATA_SONGINFO, "  songinfo  \n", 0), 0);
+}
 
-	mdata_set_normalize_strings(md, 1);
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
+START_TEST(test_mdata_set_answer)
+{
+	hooks_capture_log();
+	ck_assert_int_eq(mdata_parse_file(md,
 	    SRCDIR "/test01-artist+album+title.ogg"), 0);
-	ck_assert_str_eq(mdata_get_filename(md),
-	    SRCDIR "/test01-artist+album+title.ogg");
+	ck_assert_int_eq(mdata_get_length(md), 1);
+	mdata_set_unknown(md, "/music/a.ogg");
+	ck_assert_str_eq(mdata_get_filename(md), "/music/a.ogg");
 	ck_assert_str_eq(mdata_get_name(md), "[unknown]");
-	ck_assert_str_eq(mdata_get_artist(md), "artist");
-	ck_assert_str_eq(mdata_get_album(md), "album");
-	ck_assert_str_eq(mdata_get_title(md), "title");
-	ck_assert_str_eq(mdata_get_songinfo(md), "songinfo");
-	mdata_set_normalize_strings(md, 0);
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    SRCDIR "/test01-artist+album+title.ogg"), 0);
-	ck_assert_str_eq(mdata_get_filename(md),
-	    SRCDIR "/test01-artist+album+title.ogg");
+	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
+	ck_assert_ptr_eq(mdata_get_album(md), NULL);
+	ck_assert_ptr_eq(mdata_get_title(md), NULL);
+	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
+	ck_assert_int_eq(mdata_get_length(md), -1);
+
+	describe_(NULL);
+	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
+	ck_assert_str_eq(mdata_get_name(md), "[unknown]");
 	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
 	ck_assert_str_eq(mdata_get_album(md), "  album  ");
 	ck_assert_str_eq(mdata_get_title(md), "  title  ");
 	ck_assert_str_eq(mdata_get_songinfo(md), "  songinfo  ");
 
 	mdata_set_normalize_strings(md, 1);
-
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta02-error.sh",
-	    NULL), -1);
-	ck_assert_str_eq(mdata_get_filename(md),
-	    SRCDIR "/test01-artist+album+title.ogg");
-
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta03-huge.sh",
-	    NULL), 0);
-
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta04-kill.sh",
-	    NULL), -1);
-
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta05-empty.sh",
-	    NULL), 0);
-	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
-	ck_assert_str_eq(mdata_get_name(md), "[unknown]");
-	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
-	ck_assert_ptr_eq(mdata_get_album(md), NULL);
-	ck_assert_ptr_eq(mdata_get_title(md), NULL);
-	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
-
-	mdata_set_normalize_strings(md, 0);
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
-	    0);
-	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
-	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
-}
-END_TEST
-
-START_TEST(test_mdata_run_program_output)
-{
-	const char	*path = BUILDDIR "/check_mdata-crlf.sh";
-	int		 fd;
-
-	ck_assert_int_eq(mdata_parse_file(md,
-	    SRCDIR "/test01-artist+album+title.ogg"), 0);
-	ck_assert_int_eq(mdata_get_length(md), 1);
-
-	hooks_capture_log();
-	fd = hooks_next_fd();
-	write_program_(path, "printf '%s\\r\\n' \"${1:-song}\"\n");
-	ck_assert_int_eq(mdata_run_program(md, path, NULL), 0);
-	ck_assert_ptr_eq(hooks_logged(), NULL);
+	describe_(NULL);
 	ck_assert_str_eq(mdata_get_artist(md), "artist");
 	ck_assert_str_eq(mdata_get_album(md), "album");
 	ck_assert_str_eq(mdata_get_title(md), "title");
-	ck_assert_str_eq(mdata_get_songinfo(md), "song");
-	ck_assert_int_eq(mdata_get_length(md), -1);
-	ck_assert_int_eq(unlink(path), 0);
+	ck_assert_str_eq(mdata_get_songinfo(md), "songinfo");
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta03-huge.sh",
-	    NULL), 0);
-	ck_assert_str_eq(hooks_logged(), "metadata output truncated: " SRCDIR
-	    "/test-meta03-huge.sh");
-	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
-	ck_assert_uint_eq(strlen(mdata_get_songinfo(md)), BUFSIZ - 1);
-	ck_assert_uint_eq(strspn(mdata_get_songinfo(md), "A"), BUFSIZ - 1);
-	ck_assert_int_eq(hooks_next_fd(), fd);
-}
-END_TEST
-
-START_TEST(test_mdata_run_program_long_output)
-{
-	const char	*path = BUILDDIR "/check_mdata-long.sh";
-	const char	*songinfo;
-	char		 body[64];
-	size_t		 len;
-
-	hooks_capture_log();
-	for (len = BUFSIZ - 3; len <= BUFSIZ - 2; len++) {
-		(void)snprintf(body, sizeof(body), "printf '%%0%dd\\n' 0\n",
-		    (int)len);
-		write_program_(path, body);
-		ck_assert_int_eq(mdata_run_program(md, path, NULL), 0);
-		ck_assert_ptr_eq(hooks_logged(), NULL);
-		songinfo = mdata_get_songinfo(md);
-		ck_assert_ptr_ne(songinfo, NULL);
-		ck_assert_uint_eq(strlen(songinfo), len);
-		ck_assert_uint_eq(strspn(songinfo, "0"), len);
-	}
-	ck_assert_int_eq(unlink(path), 0);
-}
-END_TEST
-
-START_TEST(test_mdata_run_program_partial_failure)
-{
-	const char	*args[] = { "artist", "album", "title", "" };
-	const char	*path = BUILDDIR "/check_mdata-partial.sh";
-	char		 body[128];
-	size_t		 i;
-
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    "/music/a.ogg"), 0);
-	for (i = 0; i < sizeof(args) / sizeof(args[0]); i++) {
-		(void)snprintf(body, sizeof(body),
-		    "echo new\ntest \"${1}\" != \"%s\"\n", args[i]);
-		write_program_(path, body);
-		ck_assert_int_eq(mdata_run_program(md, path, NULL), -1);
-		ck_assert_str_eq(mdata_get_filename(md), "/music/a.ogg");
-		ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
-		ck_assert_str_eq(mdata_get_album(md), "  album  ");
-		ck_assert_str_eq(mdata_get_title(md), "  title  ");
-		ck_assert_str_eq(mdata_get_songinfo(md), "  songinfo  ");
-	}
-	ck_assert_int_eq(unlink(path), 0);
-}
-END_TEST
-
-static void
-check_run_program_at_(const char *path)
-{
-	char	*target;
-
-	(void)unlink(path);
-	target = realpath(SRCDIR "/test-meta01.sh", NULL);
-	ck_assert_ptr_ne(target, NULL);
-	ck_assert_int_eq(symlink(target, path), 0);
-	free(target);
-
-	ck_assert_int_eq(mdata_run_program(md, path, NULL), 0);
-	ck_assert_str_eq(mdata_get_artist(md), "  artist  ");
-	ck_assert_int_eq(unlink(path), 0);
-}
-
-START_TEST(test_mdata_run_program_space)
-{
-	(void)unlink(BUILDDIR "/check_mdata-space dir/meta.sh");
-	(void)rmdir(BUILDDIR "/check_mdata-space dir");
-	ck_assert_int_eq(mkdir(BUILDDIR "/check_mdata-space dir", 0755), 0);
-	check_run_program_at_(BUILDDIR "/check_mdata-space dir/meta.sh");
-	ck_assert_int_eq(rmdir(BUILDDIR "/check_mdata-space dir"), 0);
-}
-END_TEST
-
-START_TEST(test_mdata_run_program_metachar)
-{
-	(void)unlink(BUILDDIR "/check_mdata-injected");
-	check_run_program_at_(BUILDDIR "/check_mdata-meta;touch check_mdata-injected");
-	ck_assert_int_ne(access(BUILDDIR "/check_mdata-injected", F_OK), 0);
-}
-END_TEST
-
-START_TEST(test_mdata_run_program_relative)
-{
-	check_run_program_at_("check_mdata-meta.sh");
-}
-END_TEST
-
-static void
-write_program_(const char *path, const char *body)
-{
-	FILE	*fp;
-
-	(void)unlink(path);
-	fp = fopen(path, "w");
-	ck_assert_ptr_ne(fp, NULL);
-	ck_assert_int_ge(fputs("#!/bin/sh\n", fp), 0);
-	ck_assert_int_ge(fputs(body, fp), 0);
-	ck_assert_int_eq(fclose(fp), 0);
-	ck_assert_int_eq(chmod(path, 0755), 0);
-}
-
-START_TEST(test_mdata_run_program_world_writeable_dir)
-{
-	(void)unlink(BUILDDIR "/check_mdata-shared/meta.sh");
-	(void)rmdir(BUILDDIR "/check_mdata-shared");
-	ck_assert_int_eq(mkdir(BUILDDIR "/check_mdata-shared", 0700), 0);
-	write_program_(BUILDDIR "/check_mdata-shared/meta.sh", "exit 0\n");
-	ck_assert_int_eq(chmod(BUILDDIR "/check_mdata-shared", 0777), 0);
-
-	ck_assert_int_eq(mdata_run_program(md,
-	    BUILDDIR "/check_mdata-shared/meta.sh", NULL), -1);
-
-	ck_assert_int_eq(unlink(BUILDDIR "/check_mdata-shared/meta.sh"), 0);
-	ck_assert_int_eq(rmdir(BUILDDIR "/check_mdata-shared"), 0);
-}
-END_TEST
-
-/* Whoever starts the program has said why. */
-START_TEST(test_mdata_run_program_not_started)
-{
-	hooks_capture_log();
-	programs_fail();
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
-	    -1);
+	ck_assert_int_eq(answer_(MDATA_ARTIST, "crlf\r\n", 0), 0);
+	ck_assert_int_eq(answer_(MDATA_ALBUM, "no end", 0), 0);
+	ck_assert_int_eq(answer_(MDATA_TITLE, "", 0), 0);
+	ck_assert_int_eq(answer_(MDATA_SONGINFO, "\n", 0), 0);
+	ck_assert_str_eq(mdata_get_artist(md), "crlf");
+	ck_assert_str_eq(mdata_get_album(md), "no end");
+	ck_assert_ptr_eq(mdata_get_title(md), NULL);
+	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
-	programs_run_directly();
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
-	    0);
 }
 END_TEST
+
+START_TEST(test_mdata_set_answer_long)
+{
+	char	line[BUFSIZ];
+
+	hooks_capture_log();
+	memset(line, 'A', sizeof(line));
+	line[BUFSIZ - 2] = '\n';
+	line[BUFSIZ - 1] = '\0';
+	ck_assert_int_eq(answer_(MDATA_ARTIST, line, 0), 0);
+	ck_assert_uint_eq(strlen(mdata_get_artist(md)), BUFSIZ - 2);
+	line[BUFSIZ - 2] = '\0';
+	ck_assert_int_eq(answer_(MDATA_ARTIST, line, 0), 0);
+	ck_assert_uint_eq(strlen(mdata_get_artist(md)), BUFSIZ - 2);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+
+	line[BUFSIZ - 2] = 'A';
+	ck_assert_int_eq(answer_(MDATA_ARTIST, line, 0), 0);
+	ck_assert_str_eq(hooks_logged(),
+	    "metadata output truncated: program artist");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
+	ck_assert_uint_eq(strlen(mdata_get_artist(md)), BUFSIZ - 1);
+	ck_assert_uint_eq(strspn(mdata_get_artist(md), "A"), BUFSIZ - 1);
+	ck_assert_int_eq(answer_(MDATA_SONGINFO, line, 0), 0);
+	ck_assert_str_eq(hooks_logged(), "metadata output truncated: program");
+}
+END_TEST
+
+START_TEST(test_mdata_set_answer_failed)
+{
+	hooks_capture_log();
+	describe_(NULL);
+	ck_assert_int_eq(answer_(MDATA_TITLE, "new\n", system("exit 3")), -1);
+	ck_assert_str_eq(hooks_logged(), "program: exited with error code 3");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_str_eq(mdata_get_title(md), "  title  ");
+}
+END_TEST
+
+static void
+expect_command_(const char *program, enum mdata_request request,
+    const char *real, const char *args)
+{
+	char	 expected[PATH_MAX + 16];
+	char	*command = mdata_build_cmd(program, request);
+
+	(void)snprintf(expected, sizeof(expected), "'%s'%s", real, args);
+	ck_assert_str_eq(command, expected);
+	xfree(command);
+}
 
 START_TEST(test_mdata_build_cmd)
 {
-	char	 expected[PATH_MAX + 16];
-	char	*real, *command;
+	const char	*path = BUILDDIR "/check_mdata-a program.sh";
+	char		 real[PATH_MAX];
+	FILE		*file;
 
 	hooks_capture_log();
-	real = realpath(SRCDIR "/test-meta01.sh", NULL);
-	ck_assert_ptr_ne(real, NULL);
-	command = mdata_build_cmd(SRCDIR "/test-meta01.sh", MDATA_ARTIST);
-	(void)snprintf(expected, sizeof(expected), "'%s' artist", real);
-	ck_assert_str_eq(command, expected);
-	xfree(command);
-	command = mdata_build_cmd(SRCDIR "/test-meta01.sh", MDATA_SONGINFO);
-	(void)snprintf(expected, sizeof(expected), "'%s'", real);
-	ck_assert_str_eq(command, expected);
-	xfree(command);
-	free(real);
+	file = fopen(path, "w");
+	ck_assert_ptr_ne(file, NULL);
+	ck_assert_int_eq(fclose(file), 0);
+	ck_assert_int_eq(chmod(path, 0700), 0);
+	ck_assert_ptr_ne(realpath(path, real), NULL);
+	expect_command_(path, MDATA_ARTIST, real, " artist");
+	expect_command_(path, MDATA_ALBUM, real, " album");
+	expect_command_(path, MDATA_TITLE, real, " title");
+	expect_command_(path, MDATA_SONGINFO, real, "");
 	ck_assert_ptr_eq(hooks_logged(), NULL);
-	ck_assert_ptr_eq(mdata_build_cmd("nonexistent", MDATA_ARTIST), NULL);
-	ck_assert_ptr_ne(hooks_logged(), NULL);
-}
-END_TEST
 
-START_TEST(test_mdata_run_program_read_error)
-{
-	programs_unreadable();
-	(void)mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL);
+	ck_assert_int_eq(chmod(path, 0777), 0);
+	ck_assert_ptr_eq(mdata_build_cmd(path, MDATA_ARTIST), NULL);
+	ck_assert_ptr_ne(hooks_logged(), NULL);
+	ck_assert_int_eq(unlink(path), 0);
 }
 END_TEST
 
@@ -519,8 +401,7 @@ START_TEST(test_mdata_format)
 	ck_assert_str_eq(str, "///");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    "/music/a.ogg"), 0);
+	describe_("/music/a.ogg");
 	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
 	ck_assert_str_eq(str,
 	    "  artist  /  album  /  title  //music/a.ogg/  songinfo  ");
@@ -530,8 +411,7 @@ START_TEST(test_mdata_format)
 	ck_assert_str_eq(str, "/music/a.ogg /music/a.ogg");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
-	    0);
+	describe_(NULL);
 	str = mdata_format(md, "@a@/@b@/@t@/@T@/@s@");
 	ck_assert_str_eq(str, "  artist  /  album  /  title  //  songinfo  ");
 	xfree(str);
@@ -561,8 +441,7 @@ START_TEST(test_mdata_format_track_charset)
 #endif
 	char		*str;
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    track), 0);
+	describe_(track);
 	ck_assert_str_eq(mdata_get_filename(md), track);
 
 	hooks_codeset("ISO-8859-1");
@@ -586,27 +465,23 @@ START_TEST(test_mdata_format_name)
 	ck_assert_str_eq(str, "test01-artist+album+title");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    "/music/a.b.ogg"), 0);
+	describe_("/music/a.b.ogg");
 	ck_assert_str_eq(mdata_get_name(md), "[unknown]");
 	str = mdata_format(md, "@n@|@n@");
 	ck_assert_str_eq(str, "a.b|a.b");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", "a"),
-	    0);
+	describe_("a");
 	str = mdata_format(md, "@n@");
 	ck_assert_str_eq(str, "a");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh",
-	    "/music/.ogg"), 0);
+	describe_("/music/.ogg");
 	str = mdata_format(md, "[@n@]");
 	ck_assert_str_eq(str, "[]");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_run_program(md, SRCDIR "/test-meta01.sh", NULL),
-	    0);
+	describe_(NULL);
 	str = mdata_format(md, "[@n@]");
 	ck_assert_str_eq(str, "[]");
 	xfree(str);
@@ -709,15 +584,9 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_parse_file_unreadable);
 	tcase_add_test(tc_mdata, test_mdata_parse_file_long_tags);
 	tcase_add_test(tc_mdata, test_mdata_parse_file_invalid);
-	tcase_add_test(tc_mdata, test_mdata_run_program);
-	tcase_add_test(tc_mdata, test_mdata_run_program_output);
-	tcase_add_test(tc_mdata, test_mdata_run_program_long_output);
-	tcase_add_test(tc_mdata, test_mdata_run_program_partial_failure);
-	tcase_add_test(tc_mdata, test_mdata_run_program_space);
-	tcase_add_test(tc_mdata, test_mdata_run_program_metachar);
-	tcase_add_test(tc_mdata, test_mdata_run_program_relative);
-	tcase_add_test(tc_mdata, test_mdata_run_program_world_writeable_dir);
-	tcase_add_test(tc_mdata, test_mdata_run_program_not_started);
+	tcase_add_test(tc_mdata, test_mdata_set_answer);
+	tcase_add_test(tc_mdata, test_mdata_set_answer_long);
+	tcase_add_test(tc_mdata, test_mdata_set_answer_failed);
 	tcase_add_test(tc_mdata, test_mdata_build_cmd);
 	tcase_add_test(tc_mdata, test_mdata_format);
 	tcase_add_test(tc_mdata, test_mdata_format_track_charset);
@@ -738,14 +607,12 @@ setup_checked(void)
 	md = mdata_create();
 	ck_assert_ptr_ne(md, NULL);
 	hooks_trust_environment();
-	programs_run_directly();
 	hooks_codeset("UTF-8");
 }
 
 void
 teardown_checked(void)
 {
-	programs_restore();
 	hooks_restore();
 	mdata_destroy(&md);
 	mdata_destroy(&md);
@@ -764,16 +631,6 @@ main(void)
 
 	s = mdata_suite();
 	sr = srunner_create(s);
-	if (CK_NOFORK != srunner_fork_status(sr)) {
-		TCase	*tc_exit;
-
-		tc_exit = tcase_create("MDataExit");
-		tcase_add_checked_fixture(tc_exit, setup_checked,
-		    teardown_checked);
-		tcase_add_exit_test(tc_exit, test_mdata_run_program_read_error,
-		    1);
-		suite_add_tcase(s, tc_exit);
-	}
 
 	srunner_run_all(sr, CK_NORMAL);
 	num_failed = srunner_ntests_failed(sr);

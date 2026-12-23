@@ -23,11 +23,9 @@ noinst_HEADERS	 = \
 	log.h \
 	log_private.h \
 	mdata.h \
-	mdata_private.h \
 	parser.h \
 	parser_private.h \
 	playlist.h \
-	playlist_private.h \
 	process.h \
 	process_private.h \
 	reencode.h \

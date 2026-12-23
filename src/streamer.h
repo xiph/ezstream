@@ -17,8 +17,6 @@
 #ifndef EZ_STREAMER_H
 #define EZ_STREAMER_H
 
-#include <stdio.h>
-
 #include "mdata.h"
 
 struct imsgbuf;
@@ -37,8 +35,7 @@ enum streamer_role
 int	streamer_init(char *[], struct imsgbuf *);
 int	streamer_reencode(mdata_t);
 void	streamer_reencode_end(void);
-FILE *	streamer_metadata(const char *, enum mdata_request);
-FILE *	streamer_playlist(const char *);
-int	streamer_query_end(FILE *, const char *);
+char *	streamer_metadata(const char *, enum mdata_request, int *);
+char *	streamer_playlist(const char *, int *);
 
 #endif /* EZ_STREAMER_H */
