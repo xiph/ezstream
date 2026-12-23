@@ -97,9 +97,19 @@ May be used up to three times to also include debug logging output.
 .Ss Runtime control
 .Nm Ezstream
 offers limited runtime control via signals.
-By sending a signal to the ezstream process, e.g. with the
+By sending a signal to the main
+.Nm
+process, e.g. with the
 .Xr kill 1
 utility, a certain action will be triggered.
+.Pp
+.Xr ps 1
+shows two more processes:
+.Dq ezstream: worker
+does the streaming, and
+.Dq ezstream: watcher
+ends the worker and all programs if the main process dies unexpectedly.
+.Pp
 .Bl -tag -width -Ds
 .It Cd SIGHUP
 Rereads the playlist file after the track that is currently streamed.

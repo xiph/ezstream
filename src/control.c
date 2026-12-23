@@ -230,7 +230,7 @@ control_run(char *argv[], int cfg_fd)
 	}
 
 	args = worker_argv_create(argv, cfg_fd, signals[0]);
-	ret = process_start(&worker, path, args);
+	ret = process_start(&worker, path, path, args);
 	if (0 > ret)
 		log_syserr(ERROR, errno, path);
 	worker_argv_destroy(args);

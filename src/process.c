@@ -32,6 +32,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "log.h"
 #include "process.h"
 #include "process_private.h"
 #include "xalloc.h"
@@ -46,16 +47,22 @@ struct process_libc	 process_libc = {
 	fork
 };
 
+static char	 process_watcher_name[] = "ezstream: watcher";
+static char	 process_watcher_option[] = "-L";
+
 static int	process_executable_(const char *);
 static void	process_hold_signals_(sigset_t *);
 static int	process_pipe_(int [2]);
-static void	process_close_(const int [2]);
-static void	process_reap_(pid_t);
+static void	process_end_(pid_t);
 static void	process_kill_group_(pid_t);
-static void	process_exec_(const char *, char *const [], int, int,
+static void	process_fail_(int);
+static void	process_exec_watcher_(const char *, const int [2], int);
+static void	process_exec_program_(const char *, char *const [], int, int,
 		    const sigset_t *);
-static void	process_watch_(const int [2]);
-static int	process_launch_(struct process *, const char *,
+static int	process_started_(pid_t, const int [2], int);
+static int	process_start_watcher_(struct process *, const char *,
+		    const int [2]);
+static int	process_start_program_(struct process *, const char *,
 		    char *const [], const sigset_t *);
 
 static int
@@ -89,18 +96,12 @@ process_pipe_(int fds[2])
 }
 
 static void
-process_close_(const int fds[2])
-{
-	(void)close(fds[0]);
-	(void)close(fds[1]);
-}
-
-static void
-process_reap_(pid_t pid)
+process_end_(pid_t pid)
 {
 	sigset_t	previous;
 
 	process_hold_signals_(&previous);
+	(void)kill(pid, SIGKILL);
 	(void)waitpid(pid, NULL, 0);
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 }
@@ -121,16 +122,42 @@ process_kill_group_(pid_t group)
 }
 
 /*
- * This and process_watch_() run in forked children, where only
- * async-signal-safe functions are sure to work on every platform.
+ * process_fail_() and the process_exec functions run in forked children,
+ * where only async-signal-safe functions are sure to work on every platform.
  */
 static void
-process_exec_(const char *path, char *const argv[], int lifeline, int report,
-    const sigset_t *mask)
+process_fail_(int report)
+{
+	const int	error = errno;
+	ssize_t 	written;
+
+	written = write(report, &error, sizeof(error));
+	(void)written;
+	_exit(1);
+}
+
+static void
+process_exec_watcher_(const char *path, const int lifeline[2], int report)
+{
+	char	*const argv[] = {
+		process_watcher_name, process_watcher_option, NULL
+	};
+	int	 fd;
+
+	(void)setsid();
+	(void)dup2(lifeline[0], STDIN_FILENO);
+	(void)dup2(report, STDOUT_FILENO);
+	for (fd = STDERR_FILENO + 1; fd < lifeline[0]; fd++)
+		(void)close(fd);
+	(void)execve(path, argv, environ);
+	process_fail_(STDOUT_FILENO);
+}
+
+static void
+process_exec_program_(const char *path, char *const argv[], int lifeline,
+    int report, const sigset_t *mask)
 {
 	const pid_t	pid = getpid();
-	int		error;
-	ssize_t		written;
 
 	(void)signal(SIGHUP, SIG_IGN);
 	(void)signal(SIGUSR1, SIG_IGN);
@@ -139,52 +166,55 @@ process_exec_(const char *path, char *const argv[], int lifeline, int report,
 	(void)sigprocmask(SIG_SETMASK, mask, NULL);
 	if ((ssize_t)sizeof(pid) == write(lifeline, &pid, sizeof(pid)))
 		(void)execve(path, argv, environ);
-	error = errno;
-	written = write(report, &error, sizeof(error));
-	(void)written;
-	_exit(1);
-}
-
-static void
-process_watch_(const int lifeline[2])
-{
-	pid_t	pid = 0;
-	int	fd;
-
-	(void)setsid();
-	(void)close(lifeline[1]);
-	for (fd = 0; fd < lifeline[0]; fd++)
-		(void)close(fd);
-	while (0 < read(lifeline[0], &pid, sizeof(pid)))
-		;
-	if (0 != pid)
-		process_kill_group_(pid);
-	_exit(0);
+	process_fail_(report);
 }
 
 static int
-process_launch_(struct process *p, const char *path, char *const argv[],
-    const sigset_t *mask)
+process_started_(pid_t pid, const int report[2], int unreported)
 {
-	int	report[2], error = 0;
+	int	error = errno;
+
+	(void)close(report[1]);
+	if (0 <= pid) {
+		if (0 >= read(report[0], &error, sizeof(error)))
+			error = unreported;
+		if (0 != error)
+			process_end_(pid);
+	}
+	(void)close(report[0]);
+
+	return (error);
+}
+
+static int
+process_start_watcher_(struct process *p, const char *path,
+    const int lifeline[2])
+{
+	int	report[2];
+
+	if (0 > process_pipe_(report))
+		return (errno);
+	p->watcher = process_libc.fork();
+	if (0 == p->watcher)
+		process_exec_watcher_(path, lifeline, report[1]);
+
+	return (process_started_(p->watcher, report, ENOEXEC));
+}
+
+static int
+process_start_program_(struct process *p, const char *path,
+    char *const argv[], const sigset_t *mask)
+{
+	int	report[2];
 
 	if (0 > process_pipe_(report))
 		return (errno);
 	p->pid = process_libc.fork();
 	if (0 == p->pid)
-		process_exec_(path, argv, p->lifeline, report[1], mask);
-	if (0 > p->pid) {
-		error = errno;
-		process_close_(report);
-		return (error);
-	}
+		process_exec_program_(path, argv, p->lifeline, report[1],
+		    mask);
 
-	(void)close(report[1]);
-	if (0 < read(report[0], &error, sizeof(error)))
-		process_reap_(p->pid);
-	(void)close(report[0]);
-
-	return (error);
+	return (process_started_(p->pid, report, 0));
 }
 
 char *
@@ -215,7 +245,8 @@ process_path(const char *name)
 }
 
 int
-process_start(struct process *p, const char *path, char *const argv[])
+process_start(struct process *p, const char *self, const char *path,
+    char *const argv[])
 {
 	sigset_t	previous;
 	int		lifeline[2], error;
@@ -225,15 +256,15 @@ process_start(struct process *p, const char *path, char *const argv[])
 	p->lifeline = lifeline[1];
 
 	process_hold_signals_(&previous);
-	p->watcher = process_libc.fork();
-	if (0 == p->watcher)
-		process_watch_(lifeline);
-	error = errno;
+	error = process_start_watcher_(p, self, lifeline);
 	(void)close(lifeline[0]);
-	if (0 > p->watcher)
+	if (0 != error)
 		(void)close(p->lifeline);
-	else if (0 != (error = process_launch_(p, path, argv, &previous)))
-		process_unwatch(p);
+	else {
+		error = process_start_program_(p, path, argv, &previous);
+		if (0 != error)
+			process_unwatch(p);
+	}
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 
 	if (0 == error)
@@ -246,7 +277,36 @@ process_start(struct process *p, const char *path, char *const argv[])
 void
 process_unwatch(struct process *p)
 {
-	(void)kill(p->watcher, SIGKILL);
-	process_reap_(p->watcher);
+	process_end_(p->watcher);
 	(void)close(p->lifeline);
+}
+
+int
+process_is_watcher(int argc, char *argv[])
+{
+	return (2 == argc && 0 == strcmp(argv[1], process_watcher_option));
+}
+
+int
+process_watch(void)
+{
+	const int	ready = 0;
+	struct stat	st;
+	pid_t		pid = 0;
+	ssize_t 	written;
+
+	if (0 > fstat(STDIN_FILENO, &st) || !S_ISFIFO(st.st_mode)) {
+		log_error("%s: only ezstream itself uses this option",
+		    process_watcher_option);
+		return (1);
+	}
+
+	written = write(STDOUT_FILENO, &ready, sizeof(ready));
+	(void)written;
+	while (0 < read(STDIN_FILENO, &pid, sizeof(pid)))
+		;
+	if (0 != pid)
+		process_kill_group_(pid);
+
+	return (0);
 }

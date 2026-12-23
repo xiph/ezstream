@@ -40,7 +40,7 @@ START_TEST(test_worker_argv)
 	ck_assert_int_eq(fcntl(signals[1], F_GETFD), FD_CLOEXEC);
 
 	created = worker_argv_create(argv, cfg[0], signals[0]);
-	ck_assert_ptr_eq(created[0], name);
+	ck_assert_str_eq(created[0], "ezstream: worker");
 	ck_assert_str_eq(created[1], "-W");
 	ck_assert_str_eq(created[2], PACKAGE_VERSION);
 	ck_assert_ptr_eq(created[5], option);
@@ -52,7 +52,7 @@ START_TEST(test_worker_argv)
 	ck_assert_int_eq(worker_init(&argc, &args, &cfg_fd), 1);
 	ck_assert_int_eq(cfg_fd, cfg[0]);
 	ck_assert_int_eq(argc, 3);
-	ck_assert_ptr_eq(args[0], name);
+	ck_assert_ptr_eq(args[0], created[0]);
 	ck_assert_ptr_eq(args[1], option);
 	ck_assert_ptr_eq(args[2], file);
 	ck_assert_ptr_eq(args[3], NULL);

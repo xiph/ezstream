@@ -34,6 +34,7 @@
 #define WORKER_OPTION		"-W"
 #define WORKER_NUM_ARGS 	4
 
+static char	worker_name[] = "ezstream: worker";
 static int	worker_signals = -1;
 
 static char *	worker_fd2str_(int);
@@ -70,7 +71,7 @@ worker_argv_create(char *argv[], int cfg_fd, int signals)
 	for (num = 0; NULL != argv[num]; num++)
 		;
 	args = xcalloc(num + WORKER_NUM_ARGS + 1, sizeof(*args));
-	args[0] = argv[0];
+	args[0] = worker_name;
 	args[1] = xstrdup(WORKER_OPTION);
 	args[2] = xstrdup(PACKAGE_VERSION);
 	args[3] = worker_fd2str_(cfg_fd);

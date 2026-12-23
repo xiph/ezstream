@@ -29,6 +29,7 @@
 #include "log.h"
 #include "mdata.h"
 #include "playlist.h"
+#include "process.h"
 #include "reencode.h"
 #include "stream.h"
 #include "track.h"
@@ -704,8 +705,12 @@ main(int argc, char *argv[])
 
 	ret = 1;
 	if (0 > cfg_init() ||
-	    0 > log_init(util_get_progname(argv[0])) ||
-	    0 > (is_worker = worker_init(&argc, &argv, &cfg_fd)) ||
+	    0 > log_init(util_get_progname(argv[0])))
+		return (ez_shutdown(ret));
+	if (process_is_watcher(argc, argv))
+		return (ez_shutdown(process_watch()));
+
+	if (0 > (is_worker = worker_init(&argc, &argv, &cfg_fd)) ||
 	    0 > cmdline_parse(argc, argv, &ret))
 		return (ez_shutdown(ret));
 

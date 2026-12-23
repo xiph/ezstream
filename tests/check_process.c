@@ -11,15 +11,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 
+#include "log.h"
 #include "process.h"
 #include "process_private.h"
 #include "xalloc.h"
 
+#include "hooks.h"
+
 #define DIR_A		BUILDDIR "/check_process-a"
 #define DIR_B		BUILDDIR "/check_process-b"
 #define LONG_NAME	"check_process-01234567890123456789012345678901"
+#define NO_WATCHER	BUILDDIR "/check_process-no-watcher"
 #define TIMEOUT_MS	5000
 #define FIRST_FD	20
 #define NUM_FDS 	64
@@ -44,8 +49,10 @@ static int	pipe_fail_(int [2]);
 static pid_t	fork_fail_(void);
 static pid_t	fork_die_before_(void);
 static pid_t	fork_die_after_(void);
-static pid_t	fork_child_dies_(void);
-static void	expect_failure_(const char *, int);
+static pid_t	fork_watcher_dies_(void);
+static void	expect_failure_(const char *, const char *, int);
+static void	create_no_watcher_(const char *);
+static void	expect_watch_refused_(int);
 static void	interrupt_(int);
 static void	report_joined_(void);
 static int	stand_in_(void);
@@ -107,7 +114,7 @@ start_(struct process *p, const char *script, int output[2])
 	char	 sh[] = "sh", option[] = "-c";
 	char	 name[] = "name", arg[] = "arg";
 	char	*argv[6];
-	int	 saved[3], fd, ret, error;
+	int	 saved[2], fd, ret, error;
 
 	argv[0] = sh;
 	argv[1] = option;
@@ -118,19 +125,19 @@ start_(struct process *p, const char *script, int output[2])
 	ck_assert_int_eq(pipe(output), 0);
 	ck_assert_int_eq(fcntl(output[0], F_SETFD, FD_CLOEXEC), 0);
 	(void)fflush(NULL);
-	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+	for (fd = STDIN_FILENO; fd <= STDOUT_FILENO; fd++) {
 		saved[fd] = fcntl(fd, F_DUPFD, 3);
 		ck_assert_int_ge(saved[fd], 0);
 		(void)fcntl(saved[fd], F_SETFD, FD_CLOEXEC);
 	}
-	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++)
+	for (fd = STDIN_FILENO; fd <= STDOUT_FILENO; fd++)
 		(void)dup2(output[1], fd);
 	(void)close(output[1]);
 
-	ret = process_start(p, "/bin/sh", argv);
+	ret = process_start(p, self, "/bin/sh", argv);
 	error = errno;
 
-	for (fd = STDIN_FILENO; fd <= STDERR_FILENO; fd++) {
+	for (fd = STDIN_FILENO; fd <= STDOUT_FILENO; fd++) {
 		(void)dup2(saved[fd], fd);
 		(void)close(saved[fd]);
 	}
@@ -230,18 +237,16 @@ END_TEST
 START_TEST(test_process_start)
 {
 	struct process	p;
-	int		output[2], num_fds, i;
+	int		output[2], num_fds;
 
 	num_fds = open_fds_();
 	ck_assert_int_eq(setenv("CHECK_PROCESS", "environment", 1), 0);
 	ck_assert_int_eq(start_(&p,
-	    "echo $0 $1 $CHECK_PROCESS; exec sleep 60 <&- >&- 2>&-", output),
+	    "echo $0 $1 $CHECK_PROCESS; exec sleep 60 <&- >&-", output),
 	    0);
 	expect_output_(output[0], "name arg environment\n");
 
 	ck_assert(has_own_session_(p.pid));
-	for (i = 0; !has_own_session_(p.watcher) && i < TIMEOUT_MS; i++)
-		(void)poll(NULL, 0, 1);
 	ck_assert(has_own_session_(p.watcher));
 	ck_assert_int_eq(waitpid(p.pid, NULL, WNOHANG), 0);
 	end_(&p);
@@ -274,11 +279,12 @@ START_TEST(test_process_start_descriptors)
 
 	next_fd = FIRST_FD;
 	process_libc.pipe = pipe_numbered_;
-	(void)snprintf(script, sizeof(script), "for fd in %d %d %d %d; do"
-	    " (: </dev/fd/$fd) 2>/dev/null && echo $fd; done", FIRST_FD,
-	    FIRST_FD + 1, FIRST_FD + 2, FIRST_FD + 3);
+	(void)snprintf(script, sizeof(script), "for fd in %d %d %d %d %d %d;"
+	    " do (: </dev/fd/$fd) 2>/dev/null && echo $fd; done", FIRST_FD,
+	    FIRST_FD + 1, FIRST_FD + 2, FIRST_FD + 3, FIRST_FD + 4,
+	    FIRST_FD + 5);
 	ck_assert_int_eq(start_(&p, script, output), 0);
-	ck_assert_int_eq(next_fd, FIRST_FD + 4);
+	ck_assert_int_eq(next_fd, FIRST_FD + 6);
 	expect_output_(output[0], "");
 	process_unwatch(&p);
 	ck_assert_int_eq(waitpid(p.pid, NULL, 0), p.pid);
@@ -453,12 +459,14 @@ START_TEST(test_process_watcher_descriptors)
 	int		output[2], inherited[2];
 
 	ck_assert_int_eq(pipe(inherited), 0);
-	ck_assert_int_eq(fcntl(inherited[1], F_SETFD, FD_CLOEXEC), 0);
 	ck_assert_int_eq(start_(&p, "exec sleep 60", output), 0);
+	ck_assert_int_eq(kill(-p.pid, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(p.pid, NULL, 0), p.pid);
 	ck_assert_int_eq(close(inherited[1]), 0);
 	expect_output_(inherited[0], "");
+	ck_assert_int_eq(waitpid(p.watcher, NULL, WNOHANG), 0);
 	ck_assert_int_eq(close(output[0]), 0);
-	end_(&p);
+	process_unwatch(&p);
 }
 END_TEST
 
@@ -582,7 +590,7 @@ START_TEST(test_process_start_control_dies)
 END_TEST
 
 static void
-expect_failure_(const char *path, int error)
+expect_failure_(const char *watcher, const char *path, int error)
 {
 	struct process	p;
 	sigset_t	mask;
@@ -595,7 +603,7 @@ expect_failure_(const char *path, int error)
 	argv[2] = script;
 	argv[3] = NULL;
 	num_fds = open_fds_();
-	ret = process_start(&p, path, argv);
+	ret = process_start(&p, watcher, path, argv);
 	ck_assert_int_eq(errno, error);
 	ck_assert_int_eq(ret, -1);
 	ck_assert_int_eq(open_fds_(), num_fds);
@@ -606,25 +614,137 @@ expect_failure_(const char *path, int error)
 }
 
 static pid_t
-fork_child_dies_(void)
+fork_watcher_dies_(void)
 {
-	pid_t	pid = fork();
+	static pid_t	watcher;
 
-	if (0 != calls_left--)
-		return (pid);
-	if (0 == pid)
-		_exit(0);
-	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
-	return (pid);
+	if (0 == calls_left--) {
+		ck_assert_int_eq(kill(watcher, SIGKILL), 0);
+		ck_assert_int_eq(waitpid(watcher, NULL, 0), watcher);
+	}
+	watcher = fork();
+
+	return (watcher);
 }
 
 START_TEST(test_process_start_watcher_dies)
 {
 	ck_assert(SIG_ERR != signal(SIGPIPE, SIG_IGN));
-	process_libc.fork = fork_child_dies_;
-	calls_left = 0;
-	expect_failure_("/bin/sh", EPIPE);
+	process_libc.fork = fork_watcher_dies_;
+	calls_left = 1;
+	expect_failure_(self, "/bin/sh", EPIPE);
 	ck_assert(SIG_ERR != signal(SIGPIPE, SIG_DFL));
+}
+END_TEST
+
+static void
+create_no_watcher_(const char *script)
+{
+	int	fd;
+
+	create_file_(NO_WATCHER, 0700);
+	fd = open(NO_WATCHER, O_WRONLY);
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(write(fd, script, strlen(script)),
+	    (int)strlen(script));
+	ck_assert_int_eq(close(fd), 0);
+}
+
+/* The program file isn't ezstream's, or that of a version without watcher. */
+START_TEST(test_process_start_no_watcher)
+{
+	create_no_watcher_("#!/bin/sh\nexit 0\n");
+	expect_failure_(NO_WATCHER, "/bin/sh", ENOEXEC);
+	create_no_watcher_("#!/bin/sh\nexec sleep 60 >&-\n");
+	expect_failure_(NO_WATCHER, "/bin/sh", ENOEXEC);
+	ck_assert_int_eq(chmod(NO_WATCHER, 0600), 0);
+	expect_failure_(NO_WATCHER, "/bin/sh", EACCES);
+	ck_assert_int_eq(unlink(NO_WATCHER), 0);
+	expect_failure_(NO_WATCHER, "/bin/sh", ENOENT);
+}
+END_TEST
+
+START_TEST(test_process_is_watcher)
+{
+	char	 name[] = "ezstream", option[] = "-L", other[] = "-c";
+	char	*argv[4];
+
+	argv[0] = name;
+	argv[1] = option;
+	argv[2] = NULL;
+	ck_assert(process_is_watcher(2, argv));
+	argv[1] = NULL;
+	ck_assert(!process_is_watcher(1, argv));
+	argv[1] = other;
+	ck_assert(!process_is_watcher(2, argv));
+	argv[1] = option;
+	argv[2] = other;
+	argv[3] = NULL;
+	ck_assert(!process_is_watcher(3, argv));
+}
+END_TEST
+
+static void
+expect_watch_refused_(int input)
+{
+	int	saved, ret;
+
+	saved = fcntl(STDIN_FILENO, F_DUPFD, 3);
+	ck_assert_int_ge(saved, 0);
+	if (0 > input)
+		(void)close(STDIN_FILENO);
+	else
+		(void)dup2(input, STDIN_FILENO);
+	ret = process_watch();
+	(void)dup2(saved, STDIN_FILENO);
+	ck_assert_int_eq(close(saved), 0);
+	ck_assert_int_eq(ret, 1);
+	ck_assert_str_eq(hooks_logged(),
+	    "-L: only ezstream itself uses this option");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+}
+
+/* Control has died before it could start a program. */
+START_TEST(test_process_watch_nothing_to_end)
+{
+	int	input[2], output[2], ready = -1, status;
+	pid_t	pid;
+
+	ck_assert_int_eq(pipe(input), 0);
+	ck_assert_int_eq(pipe(output), 0);
+	(void)fflush(NULL);
+	pid = fork();
+	ck_assert_int_ge(pid, 0);
+	if (0 == pid) {
+		(void)setsid();
+		(void)dup2(input[0], STDIN_FILENO);
+		(void)dup2(output[1], STDOUT_FILENO);
+		(void)close(input[1]);
+		exit(process_watch());
+	}
+	ck_assert_int_eq(close(input[0]), 0);
+	ck_assert_int_eq(close(output[1]), 0);
+	ck_assert_int_eq(read(output[0], &ready, sizeof(ready)),
+	    (int)sizeof(ready));
+	ck_assert_int_eq(ready, 0);
+	ck_assert_int_eq(close(input[1]), 0);
+	ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+	ck_assert_int_eq(status, 0);
+	ck_assert_int_eq(close(output[0]), 0);
+}
+END_TEST
+
+START_TEST(test_process_watch_refused)
+{
+	int	fd;
+
+	fd = open("/dev/null", O_RDONLY);
+	ck_assert_int_ge(fd, 0);
+	expect_watch_refused_(fd);
+	ck_assert_int_eq(close(fd), 0);
+	hooks_restore();
+	hooks_capture_log();
+	expect_watch_refused_(-1);
 }
 END_TEST
 
@@ -633,20 +753,20 @@ START_TEST(test_process_start_fails)
 	int	i;
 
 	create_file_(BUILDDIR "/check_process-plain", 0600);
-	expect_failure_(BUILDDIR "/check_process-plain", EACCES);
+	expect_failure_(self, BUILDDIR "/check_process-plain", EACCES);
 	ck_assert_int_eq(unlink(BUILDDIR "/check_process-plain"), 0);
-	expect_failure_(BUILDDIR "/check_process-missing", ENOENT);
+	expect_failure_(self, BUILDDIR "/check_process-missing", ENOENT);
 
 	process_libc.pipe = pipe_fail_;
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < 3; i++) {
 		calls_left = i;
-		expect_failure_("/bin/sh", EMFILE);
+		expect_failure_(self, "/bin/sh", EMFILE);
 	}
 	process_libc = saved_libc;
 	process_libc.fork = fork_fail_;
 	for (i = 0; i < 2; i++) {
 		calls_left = i;
-		expect_failure_("/bin/sh", EAGAIN);
+		expect_failure_(self, "/bin/sh", EAGAIN);
 	}
 }
 END_TEST
@@ -676,6 +796,10 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_start_fails);
 	tcase_add_test(tc_process, test_process_start_control_dies);
 	tcase_add_test(tc_process, test_process_start_watcher_dies);
+	tcase_add_test(tc_process, test_process_start_no_watcher);
+	tcase_add_test(tc_process, test_process_is_watcher);
+	tcase_add_test(tc_process, test_process_watch_nothing_to_end);
+	tcase_add_test(tc_process, test_process_watch_refused);
 	suite_add_tcase(s, tc_process);
 
 	return (s);
@@ -684,6 +808,9 @@ process_suite(void)
 void
 setup_checked(void)
 {
+	if (0 < log_init("check_process"))
+		ck_abort_msg("setup_checked failed");
+	hooks_capture_log();
 	saved_libc = process_libc;
 	saved_path = xstrdup(getenv("PATH"));
 }
@@ -694,6 +821,8 @@ teardown_checked(void)
 	process_libc = saved_libc;
 	(void)setenv("PATH", saved_path, 1);
 	xfree(saved_path);
+	hooks_restore();
+	log_exit();
 }
 
 int
@@ -703,6 +832,9 @@ main(int argc, char *argv[])
 	Suite	*s;
 	SRunner *sr;
 
+	if (process_is_watcher(argc, argv))
+		return (0 == strcmp(argv[0], "ezstream: watcher") ?
+		    process_watch() : 1);
 	if (1 < argc)
 		return (stand_in_());
 

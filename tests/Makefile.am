@@ -78,7 +78,7 @@ check_playlist_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_playlist_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_playlist_LDADD = $(check_playlist_DEPENDENCIES) @CHECK_LIBS@
 
-check_process_SOURCES = check_process.c
+check_process_SOURCES = check_process.c hooks.c hooks.h
 check_process_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_process_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_process_LDADD = $(check_process_DEPENDENCIES) @CHECK_LIBS@

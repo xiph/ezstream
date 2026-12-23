@@ -759,6 +759,18 @@ scenarios:
           log_contains: ["nonsense: program file not found"]
           server: "no connection"
 
+  - id: process-names
+    title: ps(1) tells ezstream's processes apart
+    refs: ["multi-output story 3"]
+    status: expected
+    config: {intake: "<filename>{media:tone8.ogg}</filename>"}
+    run: {signals: "TERM 1 s after the track starts"}
+    expect:
+      exit: 0
+      processes: "while streaming, three run the program file ezstream, which
+        killall and pkill go by; their arguments start with the full path
+        ezstream was started with, 'ezstream: worker' and 'ezstream: watcher'"
+
   - id: signals-to-every-process
     title: A signal to every ezstream process counts once
     refs: ["multi-output story 3, R6.3"]

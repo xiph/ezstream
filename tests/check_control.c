@@ -18,6 +18,7 @@
 #include "control.h"
 #include "log.h"
 #include "log_private.h"
+#include "process.h"
 #include "util.h"
 #include "worker.h"
 
@@ -642,6 +643,8 @@ main(int argc, char *argv[])
 	Suite	*s;
 	SRunner *sr;
 
+	if (process_is_watcher(argc, argv))
+		return (process_watch());
 	if (1 < argc)
 		return (stand_in_(argc, argv));
 
