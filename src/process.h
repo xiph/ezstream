@@ -19,14 +19,25 @@
 
 #include <sys/types.h>
 
+#include <unistd.h>
+
+#define PROCESS_PARENT_CHANNEL	(STDERR_FILENO + 1)
+
 struct process {
 	pid_t	pid;
 	pid_t	watcher;
 	int	lifeline;
 };
 
+struct process_child {
+	pid_t	pid;
+	int	channel;
+};
+
 char *	process_path(const char *);
 int	process_start(struct process *, const char *, const char *,
+	    char *const []);
+int	process_start_child(struct process_child *, const char *,
 	    char *const []);
 int	process_rewatch(struct process *, const char *);
 void	process_unwatch(struct process *);

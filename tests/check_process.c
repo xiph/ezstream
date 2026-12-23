@@ -1,4 +1,5 @@
 #include <sys/types.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -68,6 +69,12 @@ static void	block_log_(int, const char *, va_list)
 static void	expect_given_up_(int (*)(pid_t, int));
 static void	expect_replaced_(int);
 static void	interrupt_(int);
+static int	start_child_(struct process_child *, const char *);
+static int	socketpair_fail_(int, int, int, int [2]);
+static int	socketpair_as_channel_(int, int, int, int [2]);
+static int	pipe_swapped_(int [2]);
+static int	start_with_free_channel_(struct process_child *, const char *);
+static void	expect_child_failure_(const char *, int);
 static void	report_joined_(void);
 static int	stand_in_(void);
 
@@ -1002,6 +1009,261 @@ START_TEST(test_process_start_fails)
 }
 END_TEST
 
+static int
+start_child_(struct process_child *c, const char *script)
+{
+	char	 sh[] = "sh", option[] = "-c";
+	char	 name[] = "name", arg[] = "arg";
+	char	*argv[6];
+	int	 ret, error;
+
+	argv[0] = sh;
+	argv[1] = option;
+	argv[2] = xstrdup(script);
+	argv[3] = name;
+	argv[4] = arg;
+	argv[5] = NULL;
+	(void)fflush(NULL);
+	ret = process_start_child(c, "/bin/sh", argv);
+	error = errno;
+	xfree(argv[2]);
+	errno = error;
+
+	return (ret);
+}
+
+START_TEST(test_process_start_child)
+{
+	struct process_child	c;
+	int			num_fds, status;
+
+	num_fds = open_fds_();
+	ck_assert_int_eq(setenv("CHECK_PROCESS", "environment", 1), 0);
+	ck_assert_int_eq(start_child_(&c, "read line <&3;"
+	    " echo $0 $1 $CHECK_PROCESS $line >&3"), 0);
+	ck_assert_int_eq(waitpid(c.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(getpgid(c.pid), getpgrp());
+	ck_assert_int_eq(getsid(c.pid), getsid(0));
+
+	ck_assert_int_eq(write(c.channel, "line\n", 5), 5);
+	expect_output_(c.channel, "name arg environment line\n");
+	ck_assert_int_eq(waitpid(c.pid, &status, 0), c.pid);
+	ck_assert_int_eq(status, 0);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
+/* A second child that held the first one's channel would keep it open. */
+START_TEST(test_process_start_child_channel_ends)
+{
+	struct process_child	first, second;
+	int			status;
+
+	ck_assert_int_eq(start_child_(&first, "read line <&3 || exit 7"), 0);
+	ck_assert_int_eq(start_child_(&second, "exec sleep 60"), 0);
+
+	ck_assert_int_eq(close(first.channel), 0);
+	ck_assert_int_eq(waitpid(first.pid, &status, 0), first.pid);
+	ck_assert(WIFEXITED(status));
+	ck_assert_int_eq(WEXITSTATUS(status), 7);
+
+	ck_assert_int_eq(waitpid(second.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(kill(second.pid, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(second.pid, NULL, 0), second.pid);
+	ck_assert_int_eq(close(second.channel), 0);
+}
+END_TEST
+
+/* Check may be using this number, so nothing is asserted meanwhile. */
+static int
+socketpair_as_channel_(int domain, int type, int protocol, int fds[2])
+{
+	int	pair[2];
+
+	if (0 > socketpair(domain, type, protocol, pair))
+		return (-1);
+	fds[0] = fcntl(pair[0], F_DUPFD, FIRST_FD);
+	(void)close(pair[0]);
+	fds[1] = dup2(pair[1], PROCESS_PARENT_CHANNEL);
+	if (PROCESS_PARENT_CHANNEL != pair[1])
+		(void)close(pair[1]);
+
+	return (0);
+}
+
+static int
+pipe_swapped_(int fds[2])
+{
+	int	pair[2];
+
+	if (0 > pipe(pair))
+		return (-1);
+	fds[0] = fcntl(pair[0], F_DUPFD, FIRST_FD);
+	(void)close(pair[0]);
+	fds[1] = fcntl(pair[1], F_DUPFD, 0);
+	(void)close(pair[1]);
+
+	return (0);
+}
+
+static int
+start_with_free_channel_(struct process_child *c, const char *path)
+{
+	char	sh[] = "sh", option[] = "-c", script[] = "echo here >&3";
+	char	*argv[4];
+	int	saved, flags, ret, error;
+
+	argv[0] = sh;
+	argv[1] = option;
+	argv[2] = script;
+	argv[3] = NULL;
+	flags = fcntl(PROCESS_PARENT_CHANNEL, F_GETFD);
+	saved = fcntl(PROCESS_PARENT_CHANNEL, F_DUPFD, FIRST_FD);
+	if (0 <= saved)
+		(void)fcntl(saved, F_SETFD, FD_CLOEXEC);
+	(void)close(PROCESS_PARENT_CHANNEL);
+	ret = process_start_child(c, path, argv);
+	error = errno;
+	if (0 <= saved) {
+		(void)dup2(saved, PROCESS_PARENT_CHANNEL);
+		(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, flags);
+		(void)close(saved);
+	}
+	errno = error;
+
+	return (ret);
+}
+
+/* dup2() does nothing if both numbers are the same. */
+START_TEST(test_process_start_child_channel_number)
+{
+	struct process_child	c;
+
+	process_libc.socketpair = socketpair_as_channel_;
+	ck_assert_int_eq(start_with_free_channel_(&c, "/bin/sh"), 0);
+	expect_output_(c.channel, "here\n");
+	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
+}
+END_TEST
+
+START_TEST(test_process_start_child_report_number)
+{
+	struct process_child	c;
+	int			ret, error;
+
+	process_libc.pipe = pipe_swapped_;
+	ret = start_with_free_channel_(&c, BUILDDIR "/check_process-missing");
+	error = errno;
+	ck_assert_int_eq(ret, -1);
+	ck_assert_int_eq(error, ENOENT);
+}
+END_TEST
+
+START_TEST(test_process_start_child_closes_channel)
+{
+	struct process_child	c;
+
+	ck_assert_int_eq(start_child_(&c, "exec sleep 60 3>&-"), 0);
+	expect_output_(c.channel, "");
+	ck_assert_int_eq(waitpid(c.pid, NULL, WNOHANG), 0);
+	ck_assert_int_eq(kill(c.pid, SIGKILL), 0);
+	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
+}
+END_TEST
+
+START_TEST(test_process_start_child_signals)
+{
+	struct process_child	c;
+	sigset_t		mask;
+	int			status;
+
+	ck_assert_int_eq(start_child_(&c, "kill -HUP $$; kill -USR1 $$;"
+	    " kill -USR2 $$; echo alive >&3; kill -TERM $$; echo alive >&3"),
+	    0);
+	expect_output_(c.channel, "alive\n");
+	ck_assert_int_eq(waitpid(c.pid, &status, 0), c.pid);
+	ck_assert(WIFSIGNALED(status));
+	ck_assert_int_eq(WTERMSIG(status), SIGTERM);
+
+	ck_assert_int_eq(sigprocmask(SIG_SETMASK, NULL, &mask), 0);
+	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
+}
+END_TEST
+
+static int
+socketpair_fail_(int domain, int type, int protocol, int fds[2])
+{
+	(void)domain;
+	(void)type;
+	(void)protocol;
+	(void)fds;
+	errno = ENOBUFS;
+
+	return (-1);
+}
+
+static void
+expect_child_failure_(const char *path, int error)
+{
+	struct process_child	c;
+	sigset_t		mask;
+	char			sh[] = "sh", *argv[2];
+	int			num_fds, ret;
+
+	argv[0] = sh;
+	argv[1] = NULL;
+	num_fds = open_fds_();
+	ret = process_start_child(&c, path, argv);
+	ck_assert_int_eq(errno, error);
+	ck_assert_int_eq(ret, -1);
+	ck_assert_int_eq(open_fds_(), num_fds);
+	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
+	ck_assert_int_eq(errno, ECHILD);
+	ck_assert_int_eq(sigprocmask(SIG_SETMASK, NULL, &mask), 0);
+	ck_assert_int_eq(sigismember(&mask, SIGTERM), 0);
+}
+
+START_TEST(test_process_start_child_fails)
+{
+	expect_child_failure_(BUILDDIR "/check_process-missing", ENOENT);
+
+	process_libc.socketpair = socketpair_fail_;
+	expect_child_failure_("/bin/sh", ENOBUFS);
+	process_libc = saved_libc;
+
+	calls_left = 0;
+	process_libc.pipe = pipe_fail_;
+	expect_child_failure_("/bin/sh", EMFILE);
+	process_libc = saved_libc;
+
+	calls_left = 0;
+	process_libc.fork = fork_fail_;
+	expect_child_failure_("/bin/sh", EAGAIN);
+}
+END_TEST
+
+START_TEST(test_process_start_child_interrupted)
+{
+	struct sigaction	act, saved;
+	struct itimerval	often, never;
+	int			i;
+
+	memset(&act, 0, sizeof(act));
+	act.sa_handler = interrupt_;
+	ck_assert_int_eq(sigaction(SIGALRM, &act, &saved), 0);
+	memset(&never, 0, sizeof(never));
+	often = never;
+	often.it_value.tv_usec = often.it_interval.tv_usec = 50;
+	for (i = 0; i < 20; i++) {
+		ck_assert_int_eq(setitimer(ITIMER_REAL, &often, NULL), 0);
+		expect_child_failure_(BUILDDIR "/check_process-missing",
+		    ENOENT);
+		ck_assert_int_eq(setitimer(ITIMER_REAL, &never, NULL), 0);
+	}
+	ck_assert_int_eq(sigaction(SIGALRM, &saved, NULL), 0);
+}
+END_TEST
+
 Suite *
 process_suite(void)
 {
@@ -1036,6 +1298,14 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_group_exists);
 	tcase_add_test(tc_process, test_process_rewatch);
 	tcase_add_test(tc_process, test_process_rewatch_fails);
+	tcase_add_test(tc_process, test_process_start_child);
+	tcase_add_test(tc_process, test_process_start_child_channel_ends);
+	tcase_add_test(tc_process, test_process_start_child_channel_number);
+	tcase_add_test(tc_process, test_process_start_child_report_number);
+	tcase_add_test(tc_process, test_process_start_child_closes_channel);
+	tcase_add_test(tc_process, test_process_start_child_signals);
+	tcase_add_test(tc_process, test_process_start_child_fails);
+	tcase_add_test(tc_process, test_process_start_child_interrupted);
 	suite_add_tcase(s, tc_process);
 
 	return (s);

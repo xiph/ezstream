@@ -21,6 +21,7 @@
 
 struct process_libc {
 	int	(*pipe)(int [2]);
+	int	(*socketpair)(int, int, int, int [2]);
 	pid_t	(*fork)(void);
 	int	(*kill)(pid_t, int);
 };

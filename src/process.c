@@ -20,6 +20,7 @@
 
 #include "compat.h"
 
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -47,6 +48,7 @@ static const
 #endif
 struct process_libc	 process_libc = {
 	pipe,
+	socketpair,
 	fork,
 	kill
 };
@@ -57,6 +59,7 @@ static char	 process_watcher_option[] = "-L";
 static int	process_executable_(const char *);
 static void	process_hold_signals_(sigset_t *);
 static int	process_pipe_(int [2]);
+static int	process_channel_(int [2]);
 static void	process_end_(pid_t);
 static void	process_limit_time_(unsigned int);
 static int	process_kill_group_(pid_t);
@@ -64,11 +67,15 @@ static void	process_fail_(int);
 static void	process_exec_watcher_(const char *, const int [2], int);
 static void	process_exec_program_(const char *, char *const [], int, int,
 		    const sigset_t *);
+static void	process_exec_child_(const char *, char *const [], int, int,
+		    const sigset_t *);
 static int	process_started_(pid_t, const int [2], int);
 static int	process_start_watcher_(struct process *, const char *,
 		    const int [2]);
 static int	process_add_watcher_(struct process *, const char *);
 static int	process_start_program_(struct process *, const char *,
+		    char *const [], const sigset_t *);
+static int	process_start_child_(struct process_child *, const char *,
 		    char *const [], const sigset_t *);
 
 static int
@@ -94,6 +101,17 @@ static int
 process_pipe_(int fds[2])
 {
 	if (0 > process_libc.pipe(fds))
+		return (-1);
+	(void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+	(void)fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+
+	return (0);
+}
+
+static int
+process_channel_(int fds[2])
+{
+	if (0 > process_libc.socketpair(AF_UNIX, SOCK_STREAM, 0, fds))
 		return (-1);
 	(void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
 	(void)fcntl(fds[1], F_SETFD, FD_CLOEXEC);
@@ -193,6 +211,20 @@ process_exec_program_(const char *path, char *const argv[], int lifeline,
 	process_fail_(report);
 }
 
+static void
+process_exec_child_(const char *path, char *const argv[], int channel,
+    int report, const sigset_t *mask)
+{
+	(void)signal(SIGHUP, SIG_IGN);
+	(void)signal(SIGUSR1, SIG_IGN);
+	(void)signal(SIGUSR2, SIG_IGN);
+	(void)dup2(channel, PROCESS_PARENT_CHANNEL);
+	(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, 0);
+	(void)sigprocmask(SIG_SETMASK, mask, NULL);
+	(void)execve(path, argv, environ);
+	process_fail_(report);
+}
+
 static int
 process_started_(pid_t pid, const int report[2], int unreported)
 {
@@ -262,6 +294,35 @@ process_start_program_(struct process *p, const char *path,
 	return (process_started_(p->pid, report, 0));
 }
 
+/*
+ * The channel comes first and takes the lowest free number, so the report pipe
+ * never has the number that the child's end of the channel gets.
+ */
+static int
+process_start_child_(struct process_child *c, const char *path,
+    char *const argv[], const sigset_t *mask)
+{
+	int	channel[2], report[2], error;
+
+	if (0 > process_channel_(channel))
+		return (errno);
+	if (0 > process_pipe_(report))
+		error = errno;
+	else {
+		c->pid = process_libc.fork();
+		if (0 == c->pid)
+			process_exec_child_(path, argv, channel[1], report[1],
+			    mask);
+		error = process_started_(c->pid, report, 0);
+	}
+	c->channel = channel[0];
+	(void)close(channel[1]);
+	if (0 != error)
+		(void)close(c->channel);
+
+	return (error);
+}
+
 char *
 process_path(const char *name)
 {
@@ -303,6 +364,24 @@ process_start(struct process *p, const char *self, const char *path,
 		if (0 != error)
 			process_unwatch(p);
 	}
+	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
+
+	if (0 == error)
+		return (0);
+	errno = error;
+
+	return (-1);
+}
+
+int
+process_start_child(struct process_child *c, const char *path,
+    char *const argv[])
+{
+	sigset_t	previous;
+	int		error;
+
+	process_hold_signals_(&previous);
+	error = process_start_child_(c, path, argv, &previous);
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 
 	if (0 == error)
