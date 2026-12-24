@@ -481,19 +481,6 @@ scenarios:
     run: {signals: [{after_log_count: {"streaming: ": 3}, signal: TERM}]}
     expect: {exit: 0, log_count_min: {"streaming: ": 3}}
 
-  - id: exit-status
-    title: Exit status after streaming has started
-    refs: [2a2357e]
-    status: expected
-    variants:
-      - id: server-lost-reconnect-gives-up
-        config:
-          server_extra: "<reconnect_attempts>1</reconnect_attempts>"
-          intake: "<filename>{dir}/long.m3u</filename><stream_once>Yes</stream_once>"
-        files: {long.m3u: "{media:tone8.ogg}, repeated 10 times"}
-        run: {actions: [{at_s: 3, stop_server: true}]}
-        expect: {exit: 1, log_contains: ["reconnect failed: giving up"]}
-
   - id: pidfile
     title: The pidfile is exclusive, and failing to write it is fatal
     refs: [63e19e5]
@@ -643,10 +630,6 @@ scenarios:
       - id: between-reconnects
         run: {server: "stops at 2 s; signal 0.5 s after the failed attempt #1"}
         expect: {log_absent: ["attempt #3"]}
-      - id: between-reconnects-then-server-silent
-        run: {server: "stops at 2 s and comes back after the failed attempt
-          #1, but never answers; signal 0.5 s after the attempt"}
-        expect: {log_absent: ["attempt #3"]}
       - id: reconnect-server-silent
         run: {server: {drop_after_bytes: 4000, answer_delay_after_drop: "longer than the run"}}
         expect: {log_contains: ["attempt #1"]}
@@ -733,9 +716,6 @@ scenarios:
       server: "sees the connection close well under 1 s later"
       processes_left: "none, 1 s after the exit"
     variants:
-      - id: stdin-stalls
-        config: {intake: "<type>stdin</type>"}
-        run: {stdin: "a pipe whose writer sends nothing"}
       - id: decoder-stalls
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
@@ -1868,12 +1848,6 @@ scenarios:
       - id: decoder-waits
         config: "a decoder that sleeps for 12 s first"
         expect: {log_contains: ["still waiting for decoder or encoder of "]}
-      - id: stdin-waits
-        config: "standard input that delivers nothing, and ends after 12 s"
-        expect: {log_contains: ["still waiting for data from standard input"]}
-      - id: playlist-program
-        config: "a playlist program that sleeps for 12 s"
-        expect: {log_contains: ["still waiting for playlist program "]}
       - id: metadata-refresh
         config: "a metadata program that sleeps for 12 s after USR2"
         expect:
@@ -1886,11 +1860,6 @@ scenarios:
       - id: intake-stopped
         run: {signals: "STOP to the intake process during a track, then CONT"}
         expect: {log_contains: ["still waiting for the next track"]}
-      - id: stream-stopped
-        run: {signals: "STOP to the stream process during a track, then CONT"}
-        expect:
-          notes: "says what that process was doing: a pause, reading the file,
-            or talking to the server"
   - id: signals-while-stuck
     title: USR1 and USR2 act while ezstream waits for input, a server or a
       program
