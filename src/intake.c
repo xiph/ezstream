@@ -22,6 +22,7 @@
 
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -93,6 +94,7 @@ struct intake {
 	int		 has_track;
 	int		 has_failed;
 	int		 skip;
+	int		 is_feeding;	/* the encoder needs more raw audio */
 
 	int		 reread;
 	int		 query;
@@ -111,6 +113,7 @@ static enum intake_result
 static enum intake_result
 		intake_receive_programs_(struct intake *);
 static void	intake_watch_(struct pollfd *, struct imsgbuf *);
+static void	intake_feed_(struct intake *);
 static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
@@ -123,6 +126,7 @@ static enum intake_result
 static enum intake_result
 		intake_let_go_(struct intake *, enum streamer_kind,
 		    enum streamer_kind);
+static void	intake_check_encoder_(const struct intake *, const char *);
 static enum intake_result
 		intake_await_(struct intake *, int);
 static enum intake_result
@@ -255,12 +259,14 @@ intake_note_answer_(struct intake *s, uint32_t answer)
 		break;
 	case SENDER_LOST:
 		s->is_connected = 0;
+		s->is_feeding = 0;
 		break;
 	default:
 		return (-1);
 	}
 	s->is_open = 0;
 	s->has_track = 0;
+	relay_stop(&s->relay);
 
 	return (0);
 }
@@ -309,6 +315,21 @@ intake_watch_(struct pollfd *fds, struct imsgbuf *channel)
 		fds->events |= POLLOUT;
 }
 
+/* An encoder that has gone will never get everything. */
+static void
+intake_feed_(struct intake *s)
+{
+	const int	ret = relay_pass(&s->relay);
+
+	if (0 < ret || (0 > ret && EPIPE == errno))
+		return;
+	if (0 > ret)
+		log_error("%s: output read error: %s",
+		    s->programs.kinds[STREAMER_DECODER].command,
+		    strerror(errno));
+	s->is_feeding = 0;
+}
+
 /*
  * Waits until something happens, or for so many ms. Nothing else in this
  * process may wait: the stream process may not read for as long as its server
@@ -332,6 +353,8 @@ intake_turn_(struct intake *s, int timeout)
 	if (0 >= intake_libc.poll(fds, 5, timeout))
 		return (INTAKE_OK);
 
+	if (0 != fds[4].revents)
+		intake_feed_(s);
 	(void)imsgbuf_write(s->stream);
 	(void)imsgbuf_write(s->programs.worker);
 	ret = intake_receive_(s);
@@ -341,8 +364,6 @@ intake_turn_(struct intake *s, int timeout)
 		ret = intake_take_signals_(s);
 	if (INTAKE_OK == ret && 0 != fds[3].revents)
 		program_read(query);
-	if (INTAKE_OK == ret && 0 != fds[4].revents)
-		(void)relay_pass(&s->relay);
 
 	return (ret);
 }
@@ -388,7 +409,6 @@ intake_wait_for_end_of_(struct intake *s, struct program *p,
 	if (0 == left)
 		log_warning("program still running after its track: %s",
 		    p->command);
-	program_forget(p);
 
 	return (ret);
 }
@@ -411,6 +431,24 @@ intake_let_go_(struct intake *s, enum streamer_kind first,
 	return (ret);
 }
 
+/* Not if it got everything, or if ezstream itself has cut it off. */
+static void
+intake_check_encoder_(const struct intake *s, const char *filename)
+{
+	const struct program	*const encoder =
+				    &s->programs.kinds[STREAMER_ENCODER];
+
+	if (!s->is_feeding || s->skip || s->has_failed ||
+	    PROGRAM_ENDED != encoder->state)
+		return;
+	if (WIFSIGNALED(encoder->status))
+		log_warning("encoder ended by signal %d before the end of %s: %s",
+		    WTERMSIG(encoder->status), filename, encoder->command);
+	else
+		log_warning("encoder exited with code %d before the end of %s: %s",
+		    WEXITSTATUS(encoder->status), filename, encoder->command);
+}
+
 /* Waits for a playlist or metadata program. */
 static enum intake_result
 intake_await_(struct intake *s, int is_about_track)
@@ -427,10 +465,11 @@ intake_await_(struct intake *s, int is_about_track)
 		    cfg_intake_get_filename(s->cfg));
 	while (INTAKE_OK == ret && !program_is_done(query)) {
 		if (is_about_track && intake_is_over_(s) &&
-		    PROGRAM_ASKED != query->state)
+		    PROGRAM_ASKED != query->state) {
 			ret = intake_let_go_(s, STREAMER_QUERY,
 			    STREAMER_QUERY);
-		else
+			program_forget(query);
+		} else
 			ret = intake_turn_(s, -1);
 	}
 	intake_report_(s, "", "");
@@ -533,6 +572,7 @@ intake_decode_(struct intake *s, mdata_t md, int *input)
 	}
 	relay_start(&s->relay, decoder->output, fds[1]);
 	decoder->output = -1;
+	s->is_feeding = 1;
 	*input = fds[0];
 
 	return (INTAKE_OK);
@@ -746,6 +786,9 @@ intake_play_(struct intake *s, const char *filename)
 		ret = intake_let_go_(s, STREAMER_DECODER, STREAMER_ENCODER);
 	if (INTAKE_OK != ret)
 		return (ret);
+	intake_check_encoder_(s, filename);
+	program_forget(&s->programs.kinds[STREAMER_DECODER]);
+	program_forget(&s->programs.kinds[STREAMER_ENCODER]);
 
 	if (s->has_failed)
 		return (intake_note_error_(s));

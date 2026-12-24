@@ -1250,7 +1250,8 @@ scenarios:
         exec cat {media:C.ogg}
     expect:
       exit: 0
-      log_count: {"streaming: ": 2, "program still running": 0}
+      log_count: {"streaming: ": 2, "program still running": 0,
+        "before the end of ": 0}
       server: "receives exactly {media:C.ogg}, twice"
       processes_left: none
       notes: "{dir}/got holds {dir}/raw, twice"
@@ -1264,7 +1265,27 @@ scenarios:
             #!/bin/sh
             head -c 1000 > /dev/null
             exec cat {media:C.ogg}
-        expect: {notes: "the decoder ends because it can no longer write"}
+        expect:
+          log_count:
+            "streaming: ": 2
+            "encoder exited with code 0 before the end of .*/[AB].ogg: .*/enc.sh": 2
+          notes: "the decoder ends because it can no longer write"
+      - id: encoder-crashes
+        config:
+          blocks: "as above, but the encoder's <program> is exec {dir}/enc.sh"
+        files:
+          list.m3u: "{dir}/long.ogg\n"
+          dec.sh: "as pass-through-skipped"
+          enc.sh: |
+            #!/bin/sh
+            head -c 1000 > /dev/null
+            cat {media:C.ogg}
+            kill -KILL $$
+        expect:
+          log_count:
+            "streaming: ": 1
+            "encoder ended by signal 9 before the end of .*/long.ogg: exec .*/enc.sh": 1
+          server: "receives exactly {media:C.ogg}"
       - id: encoder-ends-before-silent-decoder
         files:
           dec.sh: |
@@ -1274,8 +1295,11 @@ scenarios:
           enc.sh: |
             #!/bin/sh
             exec cat {media:C.ogg}
-        expect: {notes: "the second track starts after the first decoder has
-          ended"}
+        expect:
+          log_count:
+            "streaming: ": 2
+            "encoder exited with code 0 before the end of .*/[AB].ogg: .*/enc.sh": 2
+          notes: "the second track starts after the first decoder has ended"
       - id: encoder-ends-before-lasting-decoder
         files:
           list.m3u: "{media:A.ogg}\n"
@@ -1289,6 +1313,7 @@ scenarios:
           log_count:
             "streaming: ": 1
             "program still running after its track: .*/dec.sh ": 1
+            "encoder exited with code 0 before the end of .*/A.ogg: .*/enc.sh": 1
           server: "receives exactly {media:C.ogg}"
           notes: "the track is over once the encoder's output ends, and the
             decoder gets 2 s"
@@ -1305,8 +1330,15 @@ scenarios:
         expect: {notes: "with both commands in one shell, the server would get
           the decoder's output"}
       - id: encoder-missing
-        files: {dec.sh: "as pass-through-skipped", enc.sh: "doesn't exist"}
-        expect: {server: "receives nothing"}
+        files:
+          list.m3u: "{dir}/long.ogg\n{dir}/long.ogg\n"
+          dec.sh: "as pass-through-skipped"
+          enc.sh: "doesn't exist"
+        expect:
+          log_count:
+            "streaming: ": 2
+            "encoder exited with code 127 before the end of .*/long.ogg: .*/enc.sh": 2
+          server: "receives nothing"
       - id: decoder-missing
         files: {dec.sh: "doesn't exist", enc.sh: "as pass-through-skipped"}
         expect: {server: "receives nothing"}
