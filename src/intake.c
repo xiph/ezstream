@@ -89,6 +89,7 @@ struct intake {
 	int		 is_connected;
 	int		 is_open;
 	int		 stdin_ended;
+	long long	 due;
 
 	/* From the choice of a track until it is over. */
 	int		 has_track;
@@ -107,7 +108,7 @@ static int	intake_until_query_(const struct intake *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
-static int	intake_note_answer_(struct intake *, uint32_t);
+static int	intake_note_answer_(struct intake *, struct imsg *);
 static enum intake_result
 		intake_receive_(struct intake *);
 static enum intake_result
@@ -245,9 +246,9 @@ intake_take_signals_(struct intake *s)
 }
 
 static int
-intake_note_answer_(struct intake *s, uint32_t answer)
+intake_note_answer_(struct intake *s, struct imsg *msg)
 {
-	switch (answer) {
+	switch (imsg_get_type(msg)) {
 	case SENDER_CONNECTED:
 		s->is_connected = 1;
 		return (0);
@@ -264,6 +265,8 @@ intake_note_answer_(struct intake *s, uint32_t answer)
 	default:
 		return (-1);
 	}
+	if (0 > imsg_get_data(msg, &s->due, sizeof(s->due)))
+		return (-1);
 	s->is_open = 0;
 	s->has_track = 0;
 	relay_stop(&s->relay);
@@ -281,7 +284,7 @@ intake_receive_(struct intake *s)
 	if (0 == ret || (0 > ret && ECONNRESET == errno))
 		return (INTAKE_ALONE);
 	while (0 < ret && 1 == imsgbuf_get(s->stream, &msg)) {
-		if (0 > intake_note_answer_(s, imsg_get_type(&msg)))
+		if (0 > intake_note_answer_(s, &msg))
 			ret = -1;
 		imsg_free(&msg);
 	}
@@ -705,7 +708,7 @@ intake_start_(struct intake *s, const char *filename, mdata_t md, int fd)
 		}
 	}
 	intake_describe_position_(s, position, sizeof(position));
-	if (0 > sender_compose_track(s->stream, fd, position, md)) {
+	if (0 > sender_compose_track(s->stream, fd, s->due, position, md)) {
 		(void)close(fd);
 		return (-1);
 	}

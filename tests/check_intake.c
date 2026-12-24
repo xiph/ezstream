@@ -134,6 +134,7 @@ static const char		*spaces;
 static long			 query_ms;
 static int			 refuses;
 static int			 num_messages;
+static long long		 due;
 static char			 report[128];
 static char			 reports[1024];
 static struct pollfd		*polled;
@@ -515,10 +516,17 @@ act_as_worker_(const char *what)
 	return (1);
 }
 
+/* Every answer about a track says when the next one is due. */
 static void
 send_(uint32_t type)
 {
-	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, -1, NULL, 0), 1);
+	size_t	len = 0;
+
+	if (SENDER_CONNECTED != type) {
+		due = SENDER_LOST == type ? 0 : due + 1;
+		len = sizeof(due);
+	}
+	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, -1, &due, len), 1);
 	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
 }
 
@@ -545,6 +553,11 @@ act_(const char *what)
 		send_(SENDER_LOST);
 	else if (0 == strcmp(what, "invalid"))
 		send_(SENDER_SKIP);
+	else if (0 == strcmp(what, "ended somehow")) {
+		ck_assert_int_eq(imsg_compose(&peer, SENDER_ENDED, 0, 0, -1,
+		    NULL, 0), 1);
+		ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+	}
 	else if (0 == strcmp(what, "damaged")) {
 		const char	no_size[IMSG_HEADER_SIZE] = { 0 };
 
@@ -577,6 +590,16 @@ act_(const char *what)
 		abort();
 }
 
+/* With one stream, a track starts when that stream is through. */
+static void
+check_start_(struct ibuf *data)
+{
+	long long	start;
+
+	ck_assert_int_eq(ibuf_get(data, &start, sizeof(start)), 0);
+	ck_assert_int_eq(start, due);
+}
+
 static void
 note_track_(struct imsg *msg)
 {
@@ -588,6 +611,7 @@ note_track_(struct imsg *msg)
 	int		 fd = imsg_get_fd(msg);
 
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+	check_start_(&data);
 	position = ibuf_data(&data);
 	len = strlen(position) + 1;
 	if (len < ibuf_size(&data)) {
@@ -696,6 +720,7 @@ run_with_(const struct script *other, const struct script_step *steps)
 	num_queries = 0;
 	num_requests = 0;
 	num_messages = 0;
+	due = 0;
 	report[0] = reports[0] = '\0';
 	polled = NULL;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
@@ -2022,6 +2047,10 @@ START_TEST(test_intake_invalid)
 	write_list_("ab");
 	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > invalid\n"
 	    "0 log 3: the stream process sent an invalid message\n");
+	steps[1].what = "ended somehow";
+	expect_(steps, 1, START TRACK(0, "   1/2   ", "a")
+	    "0 > ended somehow\n"
+	    "0 log 3: the stream process sent an invalid message\n");
 	steps[1].what = "damaged";
 	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > damaged\n"
 	    "0 log 3: the stream process sent an invalid message\n");
@@ -2492,8 +2521,13 @@ model_act_(const char *what)
 }
 
 static void
-model_take_track_(int fd)
+model_take_track_(struct imsg *msg)
 {
+	const int	fd = imsg_get_fd(msg);
+	struct ibuf	data;
+
+	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+	check_start_(&data);
 	if (!model.is_connected)
 		model.mistake = "a track before the connection";
 	if (0 > fd)
@@ -2521,7 +2555,7 @@ model_look_(void)
 	    0 < imsgbuf_read(&peer)) {
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			if (SENDER_TRACK == imsg_get_type(&msg))
-				model_take_track_(imsg_get_fd(&msg));
+				model_take_track_(&msg);
 			else if (SENDER_SKIP == imsg_get_type(&msg) &&
 			    model.has_input) {
 				if (script_now() != model.skip_at)

@@ -84,7 +84,7 @@ struct sender {
 	long long	 asked;
 	long long	 offset;
 
-	/* When libshout's time was 0, and when the next piece is due. */
+	/* When the audio's time was 0, and when the next piece is due. */
 	long long	 begun;
 	long long	 due;
 	int		 is_next;
@@ -94,9 +94,10 @@ static void	sender_report_(struct sender *, int, const char *,
 		    const char *);
 static void	sender_report_wait_(struct sender *, int);
 static char *	sender_name_server_(stream_t);
-static char *	sender_pack_track_(const char *, mdata_t, size_t *);
+static char *	sender_pack_track_(long long, const char *, mdata_t, size_t *);
 static void	sender_forget_(struct sender *);
 static void	sender_end_track_(struct sender *, enum sender_msg);
+static void	sender_move_(struct sender *, long long);
 static void	sender_start_track_(struct sender *, const char *, mdata_t);
 static int	sender_receive_track_(struct sender *, struct imsg *);
 static int	sender_receive_metadata_(struct sender *, struct imsg *);
@@ -110,6 +111,7 @@ static long long
 		sender_left_(const struct sender *);
 static void	sender_ask_(struct sender *);
 static void	sender_even_out_(struct sender *);
+static void	sender_begin_(struct sender *);
 static void	sender_send_piece_(struct sender *);
 static int	sender_connect_(struct sender *);
 static int	sender_reconnect_(struct sender *);
@@ -167,18 +169,21 @@ sender_name_server_(stream_t stream)
 }
 
 static char *
-sender_pack_track_(const char *position, mdata_t md, size_t *len)
+sender_pack_track_(long long start, const char *position, mdata_t md,
+    size_t *len)
 {
-	char	*packed = NULL, *data;
-	size_t	 packed_len = 0;
+	const size_t	 size = strlen(position) + 1;
+	char		*packed = NULL, *data;
+	size_t		 packed_len = 0;
 
 	if (NULL != md)
 		packed = mdata_pack(md, &packed_len);
-	*len = strlen(position) + 1 + packed_len;
+	*len = sizeof(start) + size + packed_len;
 	data = xmalloc(*len);
-	memcpy(data, position, strlen(position) + 1);
+	memcpy(data, &start, sizeof(start));
+	memcpy(data + sizeof(start), position, size);
 	if (NULL != packed)
-		memcpy(data + strlen(position) + 1, packed, packed_len);
+		memcpy(data + sizeof(start) + size, packed, packed_len);
 	xfree(packed);
 
 	return (data);
@@ -195,11 +200,26 @@ sender_forget_(struct sender *s)
 static void
 sender_end_track_(struct sender *s, enum sender_msg answer)
 {
+	const long long due = s->begun != s->due ? s->due : 0;
+
 	(void)close(s->input);
 	s->input = -1;
 	s->len = 0;
 	s->at_end = 0;
-	child_send(s->channel, answer, 0, -1, NULL, 0);
+	child_send(s->channel, answer, 0, -1, &due, sizeof(due));
+}
+
+/* With no other stream, a track starts when it is due anyway. */
+static void
+sender_move_(struct sender *s, long long start)
+{
+	if (0 == start)
+		return;
+	if (0 != s->begun) {
+		s->offset += start - s->due;
+		s->begun += start - s->due;
+	}
+	s->due = start;
 }
 
 static void
@@ -232,12 +252,14 @@ static int
 sender_receive_track_(struct sender *s, struct imsg *msg)
 {
 	struct ibuf	 data;
+	long long	 start;
 	const char	*position, *end;
 	size_t		 left;
 	mdata_t 	 md = NULL;
 	int		 fd;
 
-	if (0 > imsg_get_ibuf(msg, &data))
+	if (0 > imsg_get_ibuf(msg, &data) ||
+	    0 > ibuf_get(&data, &start, sizeof(start)))
 		return (-1);
 	position = ibuf_data(&data);
 	end = memchr(position, '\0', ibuf_size(&data));
@@ -253,8 +275,10 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 		mdata_destroy(&md);
 		return (-1);
 	}
-	if (0 <= fd)
+	if (0 <= fd) {
 		s->input = fd;
+		sender_move_(s, start);
+	}
 	if (0 <= s->input)
 		sender_start_track_(s, position, md);
 	else
@@ -423,6 +447,18 @@ sender_even_out_(struct sender *s)
 		s->offset += step;
 }
 
+/* libshout's time begins with the first piece, which may be late. */
+static void
+sender_begin_(struct sender *s)
+{
+	const long long now = sender_now_();
+
+	if (0 == s->due)
+		s->due = now;
+	s->begun = s->due;
+	s->offset = s->due - now;
+}
+
 static void
 sender_send_piece_(struct sender *s)
 {
@@ -430,13 +466,12 @@ sender_send_piece_(struct sender *s)
 
 	sender_even_out_(s);
 	if (0 == s->begun)
-		s->begun = sender_now_();
+		sender_begin_(s);
 	if (0 > stream_send(s->stream, s->piece, s->len)) {
-		sender_end_track_(s, SENDER_LOST);
 		s->connected = 0;
-		s->delay = 0;
-		s->offset = 0;
 		s->begun = 0;
+		s->due = 0;
+		sender_end_track_(s, SENDER_LOST);
 		s->attempts = 0;
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC,
 		    &s->next_attempt);
@@ -590,13 +625,13 @@ sender_loop_(struct sender *s)
 }
 
 int
-sender_compose_track(struct imsgbuf *channel, int fd, const char *position,
-    mdata_t md)
+sender_compose_track(struct imsgbuf *channel, int fd, long long start,
+    const char *position, mdata_t md)
 {
 	char	*data;
 	size_t	 len;
 
-	data = sender_pack_track_(position, md, &len);
+	data = sender_pack_track_(start, position, md, &len);
 	if (SENDER_MSG_MAX < len) {
 		log_error("cannot stream: %s: metadata longer than %d bytes",
 		    mdata_get_filename(md), SENDER_MSG_MAX);

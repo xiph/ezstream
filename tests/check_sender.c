@@ -84,6 +84,9 @@ static int			 is_encoded;
 static int			 deaf;
 static int			 feed;
 static int			 num_tracks;
+static long			 start;
+static long			 due;
+static int			 tells_due;
 static const char		*position;
 static const char		*tags[6];
 static int			 length;
@@ -204,6 +207,13 @@ metadata_(const char *title)
 	return (md);
 }
 
+/* On the clock of these processes, 0 is 100 s. */
+static long long
+start_(void)
+{
+	return (0 != start ? 100000LL + start : 0);
+}
+
 static void
 play_(size_t bytes, int live)
 {
@@ -214,7 +224,8 @@ play_(size_t bytes, int live)
 	memset(data, 'a' + num_tracks++, sizeof(data));
 	ck_assert_int_eq(pipe(fds), 0);
 	ck_assert_int_eq((int)write(fds[1], data, bytes), (int)bytes);
-	ck_assert_int_eq(sender_compose_track(&peer, fds[0], position, md), 0);
+	ck_assert_int_eq(sender_compose_track(&peer, fds[0], start_(),
+	    position, md), 0);
 	mdata_destroy(&md);
 	if (live)
 		feed = fds[1];
@@ -240,7 +251,8 @@ play_file_(const char *path, int flags)
 
 	num_tracks++;
 	ck_assert_int_ge(fd, 0);
-	ck_assert_int_eq(sender_compose_track(&peer, fd, position, md), 0);
+	ck_assert_int_eq(sender_compose_track(&peer, fd, start_(), position,
+	    md), 0);
 	mdata_destroy(&md);
 }
 
@@ -249,7 +261,8 @@ again_(void)
 {
 	mdata_t md = NULL != tags[1] ? metadata_(NULL) : NULL;
 
-	ck_assert_int_eq(sender_compose_track(&peer, -1, position, md), 0);
+	ck_assert_int_eq(sender_compose_track(&peer, -1, start_(), position,
+	    md), 0);
 	mdata_destroy(&md);
 }
 
@@ -258,8 +271,8 @@ bad_(const char *what)
 {
 	const char	 no_size[IMSG_HEADER_SIZE] = { 0 };
 	uint32_t	 type = SENDER_TRACK;
-	const char	*data = "position";
-	size_t		 len = strlen(data);
+	const char	 data[] = "8 bytes.position\0a";
+	size_t		 len = 8 + strlen("position");
 	int		 fd;
 
 	if (0 == strcmp(what, "size")) {
@@ -269,8 +282,10 @@ bad_(const char *what)
 	}
 	if (0 == strcmp(what, "empty"))
 		len = 0;
+	if (0 == strcmp(what, "short"))
+		len = 7;
 	if (0 == strcmp(what, "tags"))
-		len = 9 + 1;
+		len += 1 + 1;
 	if (0 == strcmp(what, "type"))
 		type = SENDER_CONNECTED;
 	if (0 == strcmp(what, "metadata"))
@@ -279,8 +294,6 @@ bad_(const char *what)
 		type = SENDER_METADATA;
 		len = 0;
 	}
-	if (0 == strcmp(what, "tags"))
-		data = "position\0a";
 	fd = open("/dev/null", O_RDONLY);
 	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, fd, data, len), 1);
 }
@@ -328,6 +341,8 @@ act_(const char *what)
 	} else if (0 == strcmp(command, "skip"))
 		ck_assert_int_eq(imsg_compose(&peer, SENDER_SKIP, 0, 0, -1,
 		    NULL, 0), 1);
+	else if (0 == strcmp(command, "start"))
+		start = atol(arg);
 	else if (0 == strcmp(command, "step"))
 		wall += atol(arg);
 	else if (0 == strcmp(command, "bad"))
@@ -338,6 +353,22 @@ act_(const char *what)
 		abort();
 	if (0 <= peer.fd)
 		ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+}
+
+/* Every answer about a track says when the next one is due. */
+static void
+read_due_(struct imsg *msg)
+{
+	long long	ms;
+
+	if (SENDER_CONNECTED == imsg_get_type(msg)) {
+		ck_assert_uint_eq(imsg_get_len(msg), 0);
+		return;
+	}
+	ck_assert_int_eq(imsg_get_data(msg, &ms, sizeof(ms)), 0);
+	due = 0 != ms ? (long)(ms - 100000) : 0;
+	if (tells_due)
+		script_note("due %ld", due);
 }
 
 static void
@@ -358,6 +389,7 @@ read_answers_(void)
 			ck_assert_uint_le(imsg_get_type(&msg), SENDER_LOST);
 			script_event(answers[imsg_get_type(&msg)]);
 			script_note("< %s", answers[imsg_get_type(&msg)]);
+			read_due_(&msg);
 			imsg_free(&msg);
 		}
 	}
@@ -458,6 +490,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	num_tracks = 0;
 	num_sends = 0;
 	num_opens = 0;
+	start = 0;
 	wall = 1000000;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
 	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
@@ -850,6 +883,101 @@ START_TEST(test_sender_time_starts_over)
 }
 END_TEST
 
+/* The intake process may shift the schedule from one track to the next. */
+START_TEST(test_sender_start)
+{
+	const struct script_step	later[] = {
+		{ "connected", "play 8192" },
+		{ "ended", "start 2500" },
+		{ "1000", "play 8192" },
+		{ "ended", "start 3700" },
+		{ "3500", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	first[] = {
+		{ "connected", "start 700" },
+		{ "0", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	past[] = {
+		{ "2000", "start 700" },
+		{ "2000", "play 12288" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	unknown[] = {
+		{ "connected", "play 0" },
+		{ "ended", "play 100" },
+		{ "ended", "start 700" },
+		{ "0", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	skipped[] = {
+		{ "connected", "start 700" },
+		{ "0", "play 4096" },
+		{ "300", "skip" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	again[] = {
+		{ "connected", "play 8192" },
+		{ "500", "start 300" },
+		{ "500", "again" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost[] = {
+		{ "connected", "play 12288" },
+		{ "connected", "start 1500" },
+		{ "1000", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	tells_due = 1;
+	expect_(later, 0, CONNECTED "0 > play 8192\n0 send 4096 a\n"
+	    "1000 send 4096 a\n1000 < ended\n1000 due 2000\n"
+	    "1000 > start 2500\n1000 > play 8192\n2500 send 4096 b\n"
+	    "3500 send 4096 b\n3500 < ended\n3500 due 4500\n"
+	    "3500 > start 3700\n3500 > play 4096\n3700 send 4096 c\n"
+	    "3700 < ended\n3700 due 4700\n3700 > hang-up\n3700 close\n"
+	    "3700 log 6: exiting\n");
+	expect_(first, 0, CONNECTED "0 > start 700\n0 > play 8192\n"
+	    "700 send 4096 a\n1700 send 4096 a\n1700 < ended\n"
+	    "1700 due 2700\n1700 > hang-up\n1700 close\n"
+	    "1700 log 6: exiting\n");
+	expect_(past, 0, CONNECTED "2000 > start 700\n2000 > play 12288\n"
+	    "2000 send 4096 a\n2000 send 4096 a\n2700 send 4096 a\n"
+	    "2700 < ended\n2700 due 3700\n2700 > hang-up\n2700 close\n"
+	    "2700 log 6: exiting\n");
+	expect_(skipped, 0, CONNECTED "0 > start 700\n0 > play 4096\n"
+	    "300 > skip\n300 < ended\n300 due 700\n300 > hang-up\n"
+	    "300 close\n300 log 6: exiting\n");
+	num_silent = 2;
+	expect_(unknown, 0, CONNECTED "0 > play 0\n0 < ended\n0 due 0\n"
+	    "0 > play 100\n0 send 100 b\n0 < ended\n0 due 0\n"
+	    "0 > start 700\n0 > play 100\n700 send 100 c\n700 < ended\n"
+	    "700 due 0\n700 > hang-up\n700 close\n700 log 6: exiting\n");
+	num_silent = 0;
+	expect_(again, 0, CONNECTED "0 > play 8192\n0 send 4096 a\n"
+	    "500 > start 300\n500 > again\n1000 send 4096 a\n"
+	    "1000 < ended\n1000 due 2000\n1000 > hang-up\n1000 close\n"
+	    "1000 log 6: exiting\n");
+	fail_at = 2;
+	expect_(lost, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send fails 4096 a\n"
+	    "1000 log 4: stream: default: send: localhost\n1000 close\n"
+	    "1000 < lost\n1000 due 0\n" RECONNECT(1000, "1") "1000 open\n"
+	    "1000 log 5: reconnect: localhost: success\n1000 < connected\n"
+	    "1000 > start 1500\n1000 > play 8192\n1500 send 4096 b\n"
+	    "2500 send 4096 b\n2500 < ended\n2500 due 3500\n"
+	    "2500 > hang-up\n2500 close\n2500 log 6: exiting\n");
+}
+END_TEST
+
 START_TEST(test_sender_metadata)
 {
 	const struct script_step	script[] = {
@@ -1063,7 +1191,8 @@ END_TEST
 START_TEST(test_sender_invalid)
 {
 	const char *const	bad[] = {
-		"bad type", "bad empty", "bad unterminated", "bad tags",
+		"bad type", "bad empty", "bad short", "bad unterminated",
+		"bad tags",
 		"bad metadata", "bad no-metadata", "bad size"
 	};
 	struct script_step		script[3];
@@ -1246,7 +1375,7 @@ START_TEST(test_sender_compose_track_long)
 {
 	struct imsgbuf	 channel;
 	char		*title;
-	const size_t	 most = SENDER_MSG_MAX - sizeof(int) - 12 -
+	const size_t	 most = SENDER_MSG_MAX - 8 - sizeof(int) - 12 -
 			     strlen("/dir/file.ogg") - strlen("Name") -
 			     strlen("Artist") - strlen("Album") -
 			     strlen("Info") - 1;
@@ -1259,7 +1388,7 @@ START_TEST(test_sender_compose_track_long)
 
 	memset(title, 't', most + 1);
 	md = metadata_(title);
-	ck_assert_int_eq(sender_compose_track(&channel, -1, "", md), -1);
+	ck_assert_int_eq(sender_compose_track(&channel, -1, 0, "", md), -1);
 	ck_assert_uint_eq(imsgbuf_queuelen(&channel), 0);
 	ck_assert_str_eq(script_trace(),
 	    "0 log 3: cannot stream: /dir/file.ogg: metadata longer than 1048576 bytes\n");
@@ -1267,7 +1396,7 @@ START_TEST(test_sender_compose_track_long)
 
 	title[most] = '\0';
 	md = metadata_(title);
-	ck_assert_int_eq(sender_compose_track(&channel, -1, "", md), 0);
+	ck_assert_int_eq(sender_compose_track(&channel, -1, 0, "", md), 0);
 	ck_assert_uint_eq(imsgbuf_queuelen(&channel), 1);
 	mdata_destroy(&md);
 
@@ -1387,6 +1516,7 @@ model_play_(void)
 
 	if (0 > peer.fd || !model.is_connected || model.has_input)
 		return;
+	start = due;
 	play_(is_live ? 0 : TRACK_SIZE, is_live);
 	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
 	model.has_input = 1;
@@ -1440,6 +1570,7 @@ model_look_(void)
 		ck_assert_int_eq(imsgbuf_read(&peer), 1);
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			script_note("< %s", answers[imsg_get_type(&msg)]);
+			read_due_(&msg);
 			model_answer_(imsg_get_type(&msg));
 			imsg_free(&msg);
 		}
@@ -1685,6 +1816,7 @@ try_pair_(int first, int second)
 
 	memset(&model, 0, sizeof(model));
 	model.next_open = model.hung_up_at = -1;
+	due = 0;
 	ret = run_with_(&model_end, pair);
 	model_expect_(script_now() == (model.hung_up_at < model.busy_until ?
 	    model.busy_until : model.hung_up_at) ||
@@ -1742,6 +1874,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_late_audio);
 	tcase_add_test(tc_sender, test_sender_clock_steps);
 	tcase_add_test(tc_sender, test_sender_time_starts_over);
+	tcase_add_test(tc_sender, test_sender_start);
 	tcase_add_test(tc_sender, test_sender_metadata);
 	tcase_add_test(tc_sender, test_sender_stdin);
 	tcase_add_test(tc_sender, test_sender_reconnect);
@@ -1808,6 +1941,7 @@ setup_checked(void)
 	stall_at = fail_at = 0;
 	num_silent = 0;
 	starts_over = 0;
+	tells_due = 0;
 	first_time = 0;
 	told = NULL;
 	first_failure = last_failure = 0;

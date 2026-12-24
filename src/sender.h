@@ -25,7 +25,8 @@ struct imsgbuf;
 /*
  * Every track that comes with a descriptor gets one answer: it has ended, the
  * server has refused its metadata, or the connection was lost. A track
- * without one goes on with the same data.
+ * without one goes on with the same data. The answer says when the next track
+ * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0.
  */
 enum sender_msg {
 	SENDER_TRACK,
@@ -37,7 +38,8 @@ enum sender_msg {
 	SENDER_LOST
 };
 
-int	sender_compose_track(struct imsgbuf *, int, const char *, mdata_t);
+int	sender_compose_track(struct imsgbuf *, int, long long, const char *,
+	    mdata_t);
 void	sender_compose_metadata(struct imsgbuf *, mdata_t);
 
 int	sender_run(stream_t, struct imsgbuf *, struct imsgbuf *);
