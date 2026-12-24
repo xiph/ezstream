@@ -49,7 +49,6 @@ static void	relay_end_(struct relay *);
 static int	relay_read_(struct relay *);
 static void	relay_write_(struct relay *, size_t);
 
-/* For so many encoders, at least one. */
 void
 relay_init(struct relay *r, size_t num)
 {
@@ -91,7 +90,6 @@ relay_has_encoder_(const struct relay *r)
 	return (0);
 }
 
-/* Without an encoder, nobody needs the decoder. */
 static void
 relay_stop_unused_(struct relay *r)
 {
@@ -221,9 +219,8 @@ relay_write_(struct relay *r, size_t i)
 }
 
 /*
- * To be called with what poll() reports for relay_watch(). Returns 1, 0 when
- * the decoder has ended and nothing is left to pass on, or -1 with errno set
- * if its output can't be read. An encoder that has gone is dropped.
+ * Returns 1, 0 when the decoder has ended and nothing is left to pass on, or -1
+ * with errno set if its output can't be read.
  */
 int
 relay_pass(struct relay *r, const struct pollfd *fds)
@@ -249,7 +246,6 @@ relay_drop(struct relay *r, size_t i)
 	relay_stop_unused_(r);
 }
 
-/* Whether an encoder got everything until the decoder's output ended. */
 int
 relay_has_all(const struct relay *r, size_t i)
 {

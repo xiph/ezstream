@@ -157,7 +157,6 @@ START_TEST(test_progress_late)
 	progress_check(&progress);
 	expect_logged_("");
 
-	/* The same again, but it has gone on in between. */
 	tell_(STREAMER_STREAM, 0, "server x");
 	expect_logged_("4 waited 60 seconds for server x\n");
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
@@ -168,7 +167,6 @@ START_TEST(test_progress_late)
 }
 END_TEST
 
-/* Nobody waits for the end of a pause that was announced. */
 START_TEST(test_progress_pause)
 {
 	now_ms = 900;
@@ -243,7 +241,6 @@ START_TEST(test_progress_nobody)
 }
 END_TEST
 
-/* With two streams. */
 START_TEST(test_progress_several)
 {
 	progress_stop(&progress);

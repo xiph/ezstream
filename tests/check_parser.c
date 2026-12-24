@@ -94,7 +94,6 @@ no_memory_(struct imsgbuf *buf, int fd)
 	return (-1);
 }
 
-/* Closes the channel, or puts something else in its place. */
 static int
 no_socket_(int fd, char *argv[])
 {
@@ -130,7 +129,6 @@ send_unknown_(void)
 	imsgbuf_clear(&buf);
 }
 
-/* The suite's own program is the parser, or something that went wrong. */
 static int
 stand_in_(char *argv[])
 {

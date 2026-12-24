@@ -130,7 +130,6 @@ streamer_handle_children_(void (*handler)(int))
 	(void)sigaction(SIGCHLD, &act, NULL);
 }
 
-/* One for each stream, or NULL if it has none. */
 static void
 streamer_find_encoders_(void)
 {
@@ -167,7 +166,7 @@ streamer_open_(struct imsgbuf *channel)
 	(void)imsgbuf_set_maxsize(channel, STREAMER_MSG_MAX);
 }
 
-/* Only the intake process gets to know the signals. */
+/* The pipe that brings the signals can have only one reader. */
 static int
 streamer_start_(struct child c[], const char *path)
 {
@@ -193,10 +192,6 @@ streamer_start_(struct child c[], const char *path)
 	return (ret);
 }
 
-/*
- * All of them get the settings, and the intake process gets a channel to every
- * stream process.
- */
 static int
 streamer_introduce_(struct child c[])
 {
@@ -227,7 +222,6 @@ streamer_introduce_(struct child c[])
 	return (0);
 }
 
-/* An encoder is for one stream, and the decoder for all encoders it feeds. */
 static int
 streamer_encodes_(struct imsg *msg)
 {
@@ -333,7 +327,6 @@ streamer_build_(struct imsg *msg, char **command)
 	}
 }
 
-/* Of the program that a valid message asks for. */
 static size_t
 streamer_number_(struct imsg *msg)
 {
@@ -412,7 +405,6 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 	return (1);
 }
 
-/* Returns 1, or -1 for an invalid message. */
 static int
 streamer_obey_(struct imsgbuf *channel, size_t who, struct imsg *msg)
 {
@@ -424,7 +416,6 @@ streamer_obey_(struct imsgbuf *channel, size_t who, struct imsg *msg)
 	return (-1);
 }
 
-/* Returns 1, 0 when the other end has gone, or -1 for an invalid message. */
 static int
 streamer_read_(struct imsgbuf *channel, size_t who)
 {
@@ -539,7 +530,6 @@ streamer_wait_(struct child c[], struct pollfd fds[])
 	return (status);
 }
 
-/* Returns -1 if the worker has gone. */
 static int
 streamer_next_(struct imsgbuf *worker, struct imsg *msg)
 {
@@ -567,7 +557,6 @@ streamer_receive_settings_(struct imsgbuf *worker)
 	return (0 < ret ? 0 : -1);
 }
 
-/* Returns how many there are, or -1. */
 static int
 streamer_receive_peer_(struct imsgbuf *worker, struct streamer_peer **peers,
     int i)
@@ -625,7 +614,6 @@ streamer_supervise_(struct child c[], const char *path)
 	return (ret);
 }
 
-/* Starts a process for each of these streams, and one for their intake. */
 int
 streamer_run(const char *path, const char *const *streams, size_t num)
 {
@@ -672,10 +660,6 @@ streamer_requested(int argc, char *argv[])
 	return ((enum streamer_role)i);
 }
 
-/*
- * Returns how many peers there are, or -1. The intake process has one for each
- * stream, and a stream process has one.
- */
 int
 streamer_init(char *argv[], struct imsgbuf *worker,
     struct streamer_peer **peers)

@@ -218,7 +218,6 @@ stand_in_storm_(int num)
 	return (0);
 }
 
-/* A program that ignores TERM, or cleans up when it gets it. */
 static void
 stand_in_program_(int stubborn)
 {
@@ -304,7 +303,6 @@ read_watcher_(const char *path)
 	return ((pid_t)pid);
 }
 
-/* Returns as soon as there is another watcher. */
 static int
 stand_in_end_watcher_(int sig)
 {
@@ -318,7 +316,6 @@ stand_in_end_watcher_(int sig)
 	return (wait_relayed_(SIGUSR1));
 }
 
-/* The watcher, but it leaves its process ID in a file first. */
 static int
 stand_in_watcher_(void)
 {
@@ -537,7 +534,6 @@ report_log_(int priority, const char *format, va_list ap)
 	report_(line);
 }
 
-/* Continues the process that the message says has been stopped. */
 static void
 continue_log_(int priority, const char *format, va_list ap)
 {
@@ -561,7 +557,6 @@ continue_block_log_(int priority, const char *format, va_list ap)
 	block_log_(priority, format, ap);
 }
 
-/* The log blocks for a while, but nothing else happens. */
 static void
 slow_log_(int priority, const char *format, va_list ap)
 {
@@ -576,7 +571,6 @@ slow_log_(int priority, const char *format, va_list ap)
 	continue_log_(priority, format, ap);
 }
 
-/* Control is asked to end while it logs its first message. */
 static void
 ask_log_(int priority, const char *format, va_list ap)
 {
@@ -660,12 +654,7 @@ wait_exit_(pid_t pid)
 	return (-2);
 }
 
-/*
- * Runs control in a process of its own, because it may end that process.
- * Every process must be gone wait_for_end_ms after control. Without an
- * expected report, only the way it ends counts. Returns how many milliseconds
- * that took.
- */
+/* In a process of its own, because control may end that process. */
 static long
 expect_ended_(const char *action, int number, int status,
     const char *expected)

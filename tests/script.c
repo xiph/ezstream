@@ -100,7 +100,6 @@ script_now(void)
 	return (script_ms);
 }
 
-/* The other end does something later, besides the steps. */
 void
 script_later(long ms, const char *what)
 {
@@ -132,7 +131,6 @@ script_step_(void)
 	script->act(what);
 }
 
-/* Does what comes next, up to this time. Returns 0 if there is nothing. */
 static int
 script_advance_(long until)
 {
@@ -164,7 +162,6 @@ script_advance_(long until)
 	return (1);
 }
 
-/* A call blocks for so long. */
 void
 script_pass(long ms)
 {

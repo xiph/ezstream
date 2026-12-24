@@ -118,7 +118,6 @@ program_ask_codec_(struct programs *p, size_t number, enum streamer_msg type,
 	return (0);
 }
 
-/* Returns -1 if there is too much metadata. */
 int
 program_ask_decoder(struct programs *p, mdata_t md)
 {
@@ -126,11 +125,7 @@ program_ask_decoder(struct programs *p, mdata_t md)
 	    md, -1));
 }
 
-/*
- * Asks for the encoder of a stream, counted from 0. Takes over the descriptor
- * of its input, which is -1 if it reads the file itself. Returns -1 if there
- * is too much metadata.
- */
+/* Takes over the descriptor of the encoder's input. */
 int
 program_ask_encoder(struct programs *p, size_t stream, mdata_t md, int input)
 {
@@ -165,7 +160,6 @@ program_log_command_(const struct programs *p, const char *command)
 		log_info("running command: %s", command);
 }
 
-/* Returns -1 if the output is missing. */
 static int
 program_note_start_(struct programs *p, struct imsg *msg)
 {
@@ -224,7 +218,6 @@ program_note_(struct programs *p, struct imsg *msg)
 	return (1);
 }
 
-/* Returns 1, 0 when the worker has gone, or -1 for an invalid message. */
 int
 program_receive(struct programs *p)
 {
@@ -243,9 +236,8 @@ program_receive(struct programs *p)
 }
 
 /*
- * Reads a piece of the output, up to the end of the first line or as much as
- * fits. Nobody waits for the end of the output, because a program may leave
- * something behind that keeps it open.
+ * Nobody waits for the end of the output, because a program may leave something
+ * behind that keeps it open.
  */
 void
 program_read(struct program *p)
@@ -270,7 +262,6 @@ program_read(struct program *p)
 	program_close_(p);
 }
 
-/* It has ended, and nothing of its line is missing. */
 int
 program_is_done(const struct program *p)
 {
@@ -278,7 +269,6 @@ program_is_done(const struct program *p)
 	    (PROGRAM_ENDED == p->state && 0 > p->output));
 }
 
-/* Returns NULL if there is no answer to go by. */
 const char *
 program_line(const struct program *p)
 {

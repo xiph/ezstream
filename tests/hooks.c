@@ -206,10 +206,7 @@ hooks_exchange_settings(void)
 	return (ret);
 }
 
-/*
- * What mdata_pack() makes: the length, then each string after whether it is
- * set. Child processes use this, too, and must not reach Check's assertions.
- */
+/* Child processes use this, too, and must not reach Check's assertions. */
 char *
 hooks_pack(size_t *len, int length, const char *const strings[6])
 {

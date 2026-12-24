@@ -582,7 +582,6 @@ fork_die_after_(void)
 	return (pid);
 }
 
-/* Control dies before or after each fork() in process_start(). */
 START_TEST(test_process_start_control_dies)
 {
 	static pid_t	(*const when[])(void) = {
@@ -675,7 +674,6 @@ create_no_watcher_(const char *script)
 	ck_assert_int_eq(close(fd), 0);
 }
 
-/* The program file isn't ezstream's, or that of a version without watcher. */
 START_TEST(test_process_start_no_watcher)
 {
 	create_no_watcher_("#!/bin/sh\nexit 0\n");
@@ -729,7 +727,6 @@ expect_watch_refused_(int input)
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 }
 
-/* The only member of a new group. */
 static pid_t
 start_member_(void)
 {
@@ -783,7 +780,6 @@ start_watch_(struct process *p)
 	return (output[0]);
 }
 
-/* Control has died before it could start a program. */
 START_TEST(test_process_watch_nothing_to_end)
 {
 	struct process	p;
@@ -1010,7 +1006,6 @@ START_TEST(test_process_start_fails)
 }
 END_TEST
 
-/* A program gets what popen(3) would give it. */
 START_TEST(test_process_start_shell)
 {
 	const char	script[] = "read line; echo $line; echo noise $line >&2;"

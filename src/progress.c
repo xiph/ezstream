@@ -128,7 +128,6 @@ progress_start(struct progress *p, size_t num)
 	progress_note_(p, 0, NULL, 0);
 }
 
-/* Returns 1, or -1 for an invalid message. */
 int
 progress_receive(struct progress *p, size_t who, struct imsg *msg)
 {
@@ -152,7 +151,6 @@ progress_note_end(struct progress *p, size_t who)
 	progress_note_(p, who, NULL, 0);
 }
 
-/* How long nothing will be late, in ms, or -1. */
 int
 progress_timeout(const struct progress *p)
 {
@@ -172,7 +170,6 @@ progress_timeout(const struct progress *p)
 	return (INT_MAX < least ? INT_MAX : (int)least);
 }
 
-/* Warns once about everything that is late. */
 void
 progress_check(struct progress *p)
 {

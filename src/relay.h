@@ -25,11 +25,10 @@
 
 struct relay_encoder {
 	int	input;
-	size_t	left;	/* the end of the data it still needs */
+	size_t	left;
 	int	has_all;
 };
 
-/* Passes on what a decoder writes to every encoder. */
 struct relay {
 	int			 from;
 	int			 has_ended;

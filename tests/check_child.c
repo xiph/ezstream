@@ -106,7 +106,6 @@ waitpid_interrupted_(pid_t pid, int *status, int options)
 	return (-1);
 }
 
-/* The suite's own program is the child. */
 static int
 stand_in_(int argc, char *argv[])
 {

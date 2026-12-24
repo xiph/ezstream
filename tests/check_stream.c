@@ -699,7 +699,6 @@ START_TEST(test_stream_metadata_unparsed)
 }
 END_TEST
 
-/* As a metadata program does. */
 static void
 describe_(const char *artist, const char *title, const char *songinfo)
 {

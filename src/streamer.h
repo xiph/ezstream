@@ -54,7 +54,6 @@ enum streamer_msg {
 	STREAMER_ENDED
 };
 
-/* The other end of a channel between the intake and a stream process. */
 struct streamer_peer {
 	char		*stream;	/* the name of that stream */
 	struct imsgbuf	 channel;

@@ -238,7 +238,6 @@ answer_(enum mdata_request request, const char *line, int status)
 	return (mdata_set_answer(md, "program", request, line, status));
 }
 
-/* What a metadata program knows about a track. */
 static void
 describe_(const char *filename)
 {

@@ -502,7 +502,6 @@ util_trusted_program(const char *path)
 	return (resolved);
 }
 
-/* What wait(2) says about a program: returns 0 if it was successful. */
 int
 util_check_status(const char *name, int status)
 {

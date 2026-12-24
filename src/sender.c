@@ -134,7 +134,6 @@ sender_report_(struct sender *s, int pause, const char *kind,
 		progress_report(s->worker, pause, kind, name);
 }
 
-/* What poll() is going to wait for, for so many ms. */
 static void
 sender_report_wait_(struct sender *s, int timeout)
 {
@@ -311,7 +310,7 @@ sender_receive_metadata_(struct sender *s, struct imsg *msg)
 
 /*
  * What is about a track may arrive when it has just ended, and counts for
- * nothing then. Returns 1, or -1 for an invalid message.
+ * nothing then.
  */
 static int
 sender_obey_(struct sender *s, struct imsg *msg)
@@ -330,7 +329,6 @@ sender_obey_(struct sender *s, struct imsg *msg)
 	}
 }
 
-/* Returns 1, 0 when the intake process has ended, or -1. */
 static int
 sender_receive_(struct sender *s)
 {
@@ -400,7 +398,6 @@ sender_now_(void)
 	return ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
 }
 
-/* What is left of the delay. */
 static long long
 sender_left_(const struct sender *s)
 {
@@ -503,7 +500,6 @@ sender_connect_(struct sender *s)
 	return (0);
 }
 
-/* Returns 1, or -1 if this was the last attempt. */
 static int
 sender_reconnect_(struct sender *s)
 {
@@ -557,7 +553,6 @@ sender_is_reading_(const struct sender *s)
 	    sizeof(s->piece) > s->len);
 }
 
-/* In ms, or -1 if there is nothing to do until something arrives. */
 static int
 sender_timeout_(struct sender *s)
 {
@@ -574,7 +569,6 @@ sender_timeout_(struct sender *s)
 	return (0 < left ? (int)left : 0);
 }
 
-/* Returns 1, or -1 to give up. */
 static int
 sender_act_(struct sender *s)
 {

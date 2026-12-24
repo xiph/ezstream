@@ -42,7 +42,6 @@ static const struct cfg_field	 cfg_metadata_field[] = {
 };
 const struct cfg_fields	 cfg_metadata_fields = CFG_FIELDS(cfg_metadata_field);
 
-/* What the process that streams needs from the command line. */
 static const struct cfg_field	 cfg_program_field[] = {
 	CFG_FIELD(CFG_FIELD_NUMBER, cfg_program, quiet_stderr),
 	CFG_FIELD(CFG_FIELD_NUMBER, cfg_program, rtstatus_output),

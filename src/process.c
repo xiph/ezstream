@@ -133,7 +133,6 @@ process_end_(pid_t pid)
 	(void)sigprocmask(SIG_SETMASK, &previous, NULL);
 }
 
-/* Ends this process after some time, even if something blocks it. */
 static void
 process_limit_time_(unsigned int seconds)
 {

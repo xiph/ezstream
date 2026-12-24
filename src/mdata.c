@@ -290,10 +290,6 @@ mdata_set_unknown(struct mdata *md, const char *filename)
 	md->name = xstrdup("[unknown]");
 }
 
-/*
- * Takes the first line that a metadata program has written, and how it has
- * ended. Returns -1 if it has failed.
- */
 int
 mdata_set_answer(struct mdata *md, const char *program,
     enum mdata_request request, const char *line, int status)
@@ -323,7 +319,6 @@ mdata_set_answer(struct mdata *md, const char *program,
 	return (0);
 }
 
-/* Returns NULL for a program that must not run. */
 char *
 mdata_build_cmd(const char *program, enum mdata_request request)
 {
@@ -385,7 +380,6 @@ mdata_get_length(struct mdata *md)
 	return (md->length);
 }
 
-/* For another process: the length, then each string if it is set. */
 char *
 mdata_pack(struct mdata *md, size_t *len)
 {
@@ -413,7 +407,6 @@ mdata_pack(struct mdata *md, size_t *len)
 	return (data);
 }
 
-/* Returns NULL for anything else than mdata_pack() has made. */
 struct mdata *
 mdata_unpack(const char *data, size_t len)
 {

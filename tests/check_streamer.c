@@ -156,7 +156,6 @@ report_log_(int priority, const char *fmt, va_list ap)
 	(void)fclose(file);
 }
 
-/* The worker must not end of them, and has nothing to pass on. */
 static int
 signals_(void)
 {
@@ -186,7 +185,6 @@ report_settings_(void)
 	    "signals");
 }
 
-/* The intake process tells each stream its name, and waits for the answer. */
 static void
 report_peers_(void)
 {
@@ -220,7 +218,6 @@ metadata_(const char *filename, size_t title_len)
 	return (md);
 }
 
-/* What the intake process does while it waits. */
 static void
 turn_(void)
 {
@@ -254,7 +251,6 @@ start_encoder_(mdata_t md, int input)
 	return (0 > encoder->output ? -1 : 0);
 }
 
-/* The encoder reads from the decoder, with nothing in between. */
 static int
 start_track_(const char *filename, size_t title_len)
 {
@@ -328,7 +324,6 @@ encoder_alone_(void)
 	return (ret);
 }
 
-/* Every stream has one, and they run side by side. */
 static int
 encoders_(void)
 {
@@ -367,7 +362,6 @@ decodes_(void)
 	return (0);
 }
 
-/* Only the encoder holds its input, which it closes, but it runs on. */
 static int
 closes_input_(void)
 {
@@ -445,7 +439,6 @@ wait_for_message_(void)
 	(void)poll(&fds, 1, -1);
 }
 
-/* A track may end before a query, during one, or after it. */
 static int
 queries_meanwhile_(void)
 {
@@ -468,7 +461,6 @@ queries_meanwhile_(void)
 	return (0);
 }
 
-/* The process ID of a program that LINGERS, counted from 0. */
 static pid_t
 lingering_(int number)
 {
@@ -490,7 +482,6 @@ lingering_(int number)
 	}
 }
 
-/* Returns once the worker has collected it. */
 static void
 end_lingering_(int number)
 {
@@ -501,7 +492,6 @@ end_lingering_(int number)
 		;
 }
 
-/* Nobody waits for the first three, and later they don't end in order. */
 static int
 let_go_(void)
 {
@@ -525,7 +515,6 @@ let_go_(void)
 	return (0);
 }
 
-/* What the intake process should never ask for. */
 static void
 request_(const char *what)
 {
@@ -578,7 +567,6 @@ request_(const char *what)
 	(void)imsgbuf_flush(&channel);
 }
 
-/* Waits for the end of the intake process, unless it has something to do. */
 static int
 stream_stand_in_(const char *what)
 {
@@ -621,7 +609,6 @@ stream_stand_in_(const char *what)
 	return (0);
 }
 
-/* What the intake process knows about its programs. */
 static void
 report_programs_(int fd)
 {
@@ -643,7 +630,6 @@ report_programs_(int fd)
 	(void)n;
 }
 
-/* Does one thing at a time, as told by the test. */
 static int
 obey_(enum streamer_role requested)
 {
@@ -701,7 +687,6 @@ obey_(enum streamer_role requested)
 	return (72);
 }
 
-/* The suite's own program is the intake process, or the stream process. */
 static int
 stand_in_(int argc, char *argv[])
 {
@@ -929,7 +914,6 @@ START_TEST(test_streamer_settings)
 }
 END_TEST
 
-/* Each stream process has a channel of its own to the intake process. */
 START_TEST(test_streamer_peers)
 {
 	char	expected[256] = "";
@@ -1081,7 +1065,6 @@ START_TEST(test_streamer_invalid)
 }
 END_TEST
 
-/* Nothing is left of the group once control's end of the pipe is closed. */
 START_TEST(test_streamer_control_gone)
 {
 	char	c, fd[16];
@@ -1168,7 +1151,6 @@ START_TEST(test_streamer_start_fails)
 }
 END_TEST
 
-/* As the worker starts the intake process, but the test is its worker. */
 static void
 start_alone_(struct child *c, const char *what, const char *fd)
 {
@@ -1181,7 +1163,6 @@ start_alone_(struct child *c, const char *what, const char *fd)
 	imsgbuf_allow_fdpass(&c->channel);
 }
 
-/* It gets so many of two peers. */
 static void
 start_with_peers_(struct child *c, int num)
 {
@@ -1218,7 +1199,6 @@ START_TEST(test_streamer_init_fails)
 	ck_assert_int_eq(child_end(&c), 5);
 	expect_logged_(unread);
 
-	/* Somebody to talk to is missing. */
 	for (i = 0; i < 2; i++) {
 		start_with_peers_(&c, i);
 		ck_assert_int_eq(child_end(&c), 5);
@@ -1319,7 +1299,6 @@ START_TEST(test_streamer_encoder_closes_input)
 }
 END_TEST
 
-/* The worker sleeps while it has nothing to do. */
 START_TEST(test_streamer_sleeps)
 {
 	clock_t start;
@@ -1431,7 +1410,6 @@ START_TEST(test_streamer_queries)
 }
 END_TEST
 
-/* The program need not have ended when its first line is there. */
 START_TEST(test_streamer_query_output)
 {
 	configure_queries_("echo text; cat /dev/zero 2>/dev/null; exit 0");
@@ -1564,7 +1542,6 @@ START_TEST(test_streamer_requests_invalid)
 	expect_end_("request valid", 1, INVALID);
 	expect_end_("request encode valid", 1, INVALID);
 
-	/* The second stream has an encoder, which needs the decoder. */
 	num_streams = 2;
 	expect_end_("request encode last stream", 1, INVALID);
 	configure_stream_("second", "E2", "sleep 60");
@@ -1629,7 +1606,6 @@ enum event {
 	NUM_EVENTS
 };
 
-/* The others end everything. */
 #define NUM_LASTING	((int)EVENT_INTAKE_FAILS)
 #define NUM_FIFOS	4
 #define NUM_OLD 	3	/* of one stream, one of each */
@@ -1743,7 +1719,6 @@ model_order_(int to, const char *what)
 	    sizeof(order)), (int)sizeof(order));
 }
 
-/* Whether the last program that was asked for has been started. */
 static int
 model_find_program_(int kind, pid_t *pid)
 {
@@ -1759,7 +1734,6 @@ model_find_program_(int kind, pid_t *pid)
 	return (num - 1);
 }
 
-/* Returns once SIGCHLD has come, but leaves the rest to the worker. */
 static void
 model_wait_(pid_t pid)
 {
@@ -1840,7 +1814,6 @@ model_end_control_(void)
 		ck_assert_int_eq(errno, EINTR);
 }
 
-/* Returns once the worker can see it. */
 static void
 model_do_(enum event event)
 {
@@ -2017,7 +1990,6 @@ model_restore_control_(void)
 	control[1] = fds[1];
 }
 
-/* What the intake process has left behind. */
 static void
 model_end_programs_(void)
 {
@@ -2179,7 +2151,6 @@ is_about_second_(int event)
 	    (EVENT_SECOND_FAILS <= event && EVENT_SECOND_ERRS >= event));
 }
 
-/* With one stream or two, at the start and while programs run. */
 START_TEST(test_streamer_event_pairs)
 {
 	const enum event before[2][MAX_EVENTS] = {
@@ -2316,7 +2287,6 @@ setup_checked(void)
 	hooks_trust_environment();
 	hooks_capture_log();
 	log_libc.vsyslog = report_log_;
-	/* As control does for all of ezstream's processes. */
 	memset(&act, 0, sizeof(act));
 	act.sa_handler = SIG_IGN;
 	for (i = 0; i < 3; i++)

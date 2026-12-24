@@ -122,7 +122,7 @@ reencode_limit_(char *cmd, const char *filename)
 	return (NULL);
 }
 
-/* For all of these encoders. One that is NULL doesn't count. */
+/* An encoder that is NULL doesn't count. */
 char *
 reencode_build_decoder(const char *extension, const char *filename,
     const cfg_encoder_t *encoders, size_t num, mdata_t md)

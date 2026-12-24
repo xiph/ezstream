@@ -70,7 +70,6 @@ parser_wait_(const struct child *parser)
 	    (long)(now.tv_sec - start.tv_sec), (long)parser->pid);
 }
 
-/* Returns 1 with a message, 0 when the parser has ended, or -1. */
 static int
 parser_next_(struct child *parser, struct imsg *msg)
 {
@@ -86,7 +85,6 @@ parser_next_(struct child *parser, struct imsg *msg)
 	return (ret);
 }
 
-/* Returns 1 for complete settings, 0 for incomplete ones, or -1. */
 static int
 parser_receive_(struct child *parser)
 {

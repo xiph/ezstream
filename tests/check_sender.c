@@ -126,7 +126,6 @@ hear_reports_(void)
 	}
 }
 
-/* The worker gets to know about everything that may last. */
 static void
 expect_report_(int pause, const char *what)
 {
@@ -242,7 +241,6 @@ more_(size_t bytes)
 	ck_assert_int_eq((int)write(feed, data, bytes), (int)bytes);
 }
 
-/* An open file that can't be read, or only once. */
 static void
 play_file_(const char *path, int flags)
 {
@@ -355,7 +353,6 @@ act_(const char *what)
 		ck_assert_int_eq(imsgbuf_flush(&peer), 0);
 }
 
-/* Every answer about a track says when the next one is due. */
 static void
 read_due_(struct imsg *msg)
 {
@@ -628,7 +625,6 @@ START_TEST(test_sender_skip)
 }
 END_TEST
 
-/* The server doesn't read for 7 s, then takes the piece or refuses it. */
 START_TEST(test_sender_stuck)
 {
 	const struct script_step	skip[] = {
@@ -883,7 +879,6 @@ START_TEST(test_sender_time_starts_over)
 }
 END_TEST
 
-/* The intake process may shift the schedule from one track to the next. */
 START_TEST(test_sender_start)
 {
 	const struct script_step	later[] = {
@@ -1031,7 +1026,6 @@ START_TEST(test_sender_metadata)
 }
 END_TEST
 
-/* A new pass on standard input loses nothing of it. */
 START_TEST(test_sender_stdin)
 {
 	const struct script_step	script[] = {
@@ -1067,7 +1061,6 @@ START_TEST(test_sender_stdin)
 	    "0 > hang-up\n0 close\n"
 	    "0 log 6: exiting\n");
 
-	/* Without a metadata program. */
 	tags[1] = NULL;
 	expect_(script, 0, CONNECTED "0 > live 6000\n0 send 4096 a\n"
 	    "400 > again\n1500 > cut\n1500 send 1904 a\n1500 < ended\n"
@@ -1220,7 +1213,6 @@ START_TEST(test_sender_invalid)
 }
 END_TEST
 
-/* The intake process ends before the track does. */
 START_TEST(test_sender_hang_up)
 {
 	const struct script_step	script[] = {
@@ -1323,7 +1315,6 @@ START_TEST(test_sender_status)
 }
 END_TEST
 
-/* The worker doesn't read for far longer than its channel has room. */
 START_TEST(test_sender_worker_stopped)
 {
 	struct script_step	steps[NUM_TRACKS + 3];
@@ -1495,7 +1486,6 @@ model_expect_(int is_right, const char *mistake)
 	}
 }
 
-/* Only the latest metadata counts. */
 static void
 model_log_(int priority, const char *fmt, va_list ap)
 {
@@ -1626,7 +1616,6 @@ model_step_(const char *what)
 		wall += atol(what + 5);
 }
 
-/* What the intake process does. */
 static void
 model_tell_(const char *what)
 {
@@ -1685,7 +1674,6 @@ model_act_(const char *what)
 		model_tell_(what);
 }
 
-/* Any call of libshout. The server may take its time. */
 static void
 model_call_(void)
 {
@@ -1767,7 +1755,6 @@ static const struct script	 model_end = {
 	model_act_, model_look_, hang_up_
 };
 
-/* Behind the steps that aren't later. */
 static void
 add_step_(long at, const char *what)
 {
@@ -1783,7 +1770,6 @@ add_step_(long at, const char *what)
 	pair_len++;
 }
 
-/* Some moments are those of a piece, and some lie in between. */
 static long
 add_event_(int moment, int event)
 {
@@ -1826,7 +1812,6 @@ try_pair_(int first, int second)
 	ck_assert_int_eq(ret, 0);
 }
 
-/* At the same moment, they come in both orders. */
 START_TEST(test_sender_event_pairs)
 {
 	const int	num = NUM_MOMENTS * NUM_EVENTS;

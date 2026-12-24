@@ -53,7 +53,6 @@ open_fds_(void)
 	return (num);
 }
 
-/* The request that the worker gets. Returns its descriptor, or -1. */
 static int
 expect_request_(uint32_t type, uint32_t id, const void *data, size_t len)
 {
@@ -87,7 +86,6 @@ answer_(uint32_t type, uint32_t id, int fd, const void *data, size_t len)
 	ck_assert_int_eq(imsgbuf_flush(&worker), 0);
 }
 
-/* Returns the end of the output that the program writes to. */
 static int
 start_(const char *command)
 {
@@ -259,7 +257,6 @@ START_TEST(test_program_reencode)
 	ck_assert_str_eq(hooks_logged(), "running command: encoder");
 	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
 
-	/* All kinds may run, and end, side by side. */
 	program_ask_playlist(&programs);
 	end_(STREAMER_DECODER, 0);
 	ck_assert_int_eq(decoder->state, PROGRAM_ENDED);
@@ -278,7 +275,6 @@ START_TEST(test_program_reencode)
 }
 END_TEST
 
-/* The encoders of all streams run side by side, and don't end in order. */
 START_TEST(test_program_encoders)
 {
 	const char	*commands[] = { "one", "two", "three" };
@@ -379,7 +375,6 @@ START_TEST(test_program_not_started)
 }
 END_TEST
 
-/* A program that has been let go may end before the worker answers again. */
 START_TEST(test_program_let_go)
 {
 	int	output[2];

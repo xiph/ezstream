@@ -100,7 +100,6 @@ close_changes_errno_(int fd)
 	return (ret);
 }
 
-/* A digit for each encoder. */
 static void
 start_with_(const char *digits)
 {
@@ -195,7 +194,6 @@ expect_all_get_(const char *expected)
 		expect_encoder_gets_(i, expected);
 }
 
-/* A digit for each encoder that got everything. */
 static void
 expect_fed_(const char *expected)
 {
@@ -248,7 +246,6 @@ drain_(int i, size_t len)
 	}
 }
 
-/* Different everywhere, so that nothing can be lost or come twice. */
 static void
 fill_in_(char *data, size_t len, size_t offset)
 {
@@ -346,7 +343,6 @@ START_TEST(test_relay_pass)
 }
 END_TEST
 
-/* Encoders read at different speeds, and one of them leaves at any time. */
 START_TEST(test_relay_unchanged)
 {
 	enum { STAYS, ENDS, IS_DROPPED, WAYS };
@@ -460,10 +456,6 @@ START_TEST(test_relay_one_encoder)
 }
 END_TEST
 
-/*
- * One encoder reads one piece, and then nothing until the others are as far
- * ahead as they may be.
- */
 START_TEST(test_relay_ahead)
 {
 	const int	a = (_i + 1) % ENCODERS, b = (_i + 2) % ENCODERS;
@@ -505,7 +497,6 @@ START_TEST(test_relay_ahead)
 }
 END_TEST
 
-/* Encoder 1 lags, and then goes on, ends or is dropped. */
 START_TEST(test_relay_decoder_ends)
 {
 	enum { GOES_ON, ENDS, IS_DROPPED };

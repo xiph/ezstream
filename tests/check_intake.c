@@ -64,7 +64,6 @@
 #define DIRECTORY	BUILDDIR "/" PREFIX "dir"
 #define FILE_A		BUILDDIR "/" PREFIX "a.raw"
 
-/* What a track from a file without tags leaves behind. */
 #define UNTAGGED(ms, f) #ms " log 6: " PREFIX f ".raw: unable to extract" \
 			    " metadata\n"
 #define NAMED(ms, f)	#ms " log 5: streaming: " PREFIX f " (" PREFIX f \
@@ -99,7 +98,6 @@ static void	log_fake_(int, const char *, va_list)
 static void	model_look_(void);
 static int	model_plays_(void);
 
-/* The process at the other end for each stream, and its encoder. */
 static struct {
 	struct imsgbuf	 peer;
 	int		 deaf;
@@ -198,7 +196,6 @@ write_file_(const char *path, const char *text, size_t len)
 	ck_assert_int_eq(fclose(file), 0);
 }
 
-/* One letter for each track. */
 static void
 write_list_(const char *letters)
 {
@@ -291,7 +288,6 @@ answer_query_(void)
 	output = -1;
 }
 
-/* What a lasting decoder writes tells its track. */
 static void
 write_raw_(void)
 {
@@ -361,7 +357,6 @@ empty_second_pipe_(void)
 		ck_assert_int_eq((int)read(streams[1].raw_input, &c, 1), 1);
 }
 
-/* A decoder that writes three times without being told, and then closes. */
 static void
 go_on_(void)
 {
@@ -500,7 +495,6 @@ take_request_(struct imsg *msg)
 	}
 }
 
-/* The worker knows if a program is the reason for a wait. */
 static void
 check_report_(void)
 {
@@ -535,7 +529,6 @@ look_at_worker_(void)
 	check_report_();
 }
 
-/* Returns 0 if it isn't about the worker. */
 static int
 act_as_worker_(const char *what)
 {
@@ -582,7 +575,6 @@ answer_(size_t i, uint32_t type, size_t len)
 	ck_assert_int_eq(imsgbuf_flush(&streams[i].peer), 0);
 }
 
-/* Every answer about a track says when the next one is due. */
 static void
 send_(size_t i, uint32_t type)
 {
@@ -609,7 +601,6 @@ hang_up_(void)
 	}
 }
 
-/* Returns 0 if it isn't about a stream. */
 static int
 act_as_stream_(size_t i, const char *what)
 {
@@ -699,7 +690,6 @@ act_(const char *what)
 		abort();
 }
 
-/* With one stream, a track starts when that stream is through. */
 static long long
 take_start_(size_t i, struct ibuf *data)
 {
@@ -971,14 +961,12 @@ pipe_fail_(int fds[2])
 	return (-1);
 }
 
-/* So many work before. */
 static int
 pipe_some_(int fds[2])
 {
 	return (0 < num_pipes-- ? pipe(fds) : pipe_fail_(fds));
 }
 
-/* Each of them re-encodes what the decoder writes. */
 static void
 use_streams_(size_t num)
 {
@@ -998,7 +986,6 @@ use_encoder_(void)
 	use_streams_(1);
 }
 
-/* Everything outside ezstream that this process may have to wait for. */
 START_TEST(test_intake_reports)
 {
 	const struct script_step	tracks[] = {
@@ -1048,7 +1035,6 @@ START_TEST(test_intake_reports)
 	    "metadata program meta\n\nfile " PREFIX
 	    "a.raw\n\n");
 
-	/* Until nobody waits for it any more, and then the next one. */
 	use_("file", FILE_A, "no");
 	query_ms = 60000;
 	expect_(hangs, 0, START "0 query\n2500 > report\n"
@@ -1087,7 +1073,6 @@ START_TEST(test_intake_playlist)
 }
 END_TEST
 
-/* The letters of all tracks. */
 static const char *
 tracks_(void)
 {
@@ -1337,7 +1322,6 @@ START_TEST(test_intake_decoder_skipped)
 }
 END_TEST
 
-/* The decoder still writes, but nobody needs it any more. */
 START_TEST(test_intake_encoder_ends_first)
 {
 	const struct script_step	steps[] = {
@@ -1521,7 +1505,6 @@ START_TEST(test_intake_usr1)
 }
 END_TEST
 
-/* While the programs run that choose a track, and describe it. */
 START_TEST(test_intake_usr1_meanwhile)
 {
 	const struct script_step	steps[] = {
@@ -1857,7 +1840,6 @@ START_TEST(test_intake_stdin_lost_meanwhile)
 }
 END_TEST
 
-/* 100 errors in a row are fine. */
 START_TEST(test_intake_errors)
 {
 	const struct script_step	steps[] = {
@@ -1949,7 +1931,6 @@ START_TEST(test_intake_file_missing)
 }
 END_TEST
 
-/* The stream names its intake. A program may know no name for the track. */
 START_TEST(test_intake_named)
 {
 	const struct script_step	steps[] = {
@@ -2088,7 +2069,6 @@ packed_len_(const char *name)
 	return (len);
 }
 
-/* An encoder that can't write ends, too. */
 START_TEST(test_intake_encoder_cut_off)
 {
 	const struct script_step	skip[] = {
@@ -2152,7 +2132,6 @@ START_TEST(test_intake_encoder_cut_off)
 }
 END_TEST
 
-/* How the other processes end is up to the worker. */
 START_TEST(test_intake_alone)
 {
 	const struct script_step	at_once[] = {
@@ -2347,7 +2326,6 @@ START_TEST(test_intake_lets_codec_go)
 	ck_assert_ptr_ne(strstr(script_trace(), "\n1000 > hang-up\n"), NULL);
 	ck_assert_ptr_eq(strstr(script_trace(), "still running"), NULL);
 
-	/* The next track has no programs to wait for. */
 	write_file_(LIST, next, strlen(next));
 	expect_(once, 0, START UNTAGGED(0, "a") CODEC(0, PREFIX "a")
 	    NAMED(0, "a") FED(0) "0 < track [   1/2   ] " PREFIX "a e\n"
@@ -2388,7 +2366,6 @@ START_TEST(test_intake_lets_query_go)
 }
 END_TEST
 
-/* The program has ended, but something it left behind keeps its output open. */
 START_TEST(test_intake_query_leaves_job)
 {
 	const struct script_step	steps[] = {
@@ -2410,7 +2387,6 @@ START_TEST(test_intake_query_leaves_job)
 }
 END_TEST
 
-/* In the same moment as something else about the track. */
 START_TEST(test_intake_usr1_at_once)
 {
 	const struct script_step	steps[] = {
@@ -2436,7 +2412,6 @@ START_TEST(test_intake_usr1_at_once)
 }
 END_TEST
 
-/* The worker answers nothing for a while. Signals act nevertheless. */
 START_TEST(test_intake_worker_stopped)
 {
 	const struct script_step	steps[] = {
@@ -2506,7 +2481,6 @@ START_TEST(test_intake_worker_gone)
 }
 END_TEST
 
-/* While it owes the intake process a decoder. */
 START_TEST(test_intake_worker_errs)
 {
 	const struct script_step	steps[] = {
@@ -2524,7 +2498,6 @@ START_TEST(test_intake_worker_errs)
 }
 END_TEST
 
-/* With two streams. A track says when it starts. */
 #define START2		START "0 > 2 connected\n"
 #define ENCODE2(ms, n)	#ms " 2 encode " n "\n" #ms " log 6: running" \
 			    " command: 2 encoder\n"
@@ -2611,7 +2584,6 @@ START_TEST(test_intake_streams_usr1)
 }
 END_TEST
 
-/* The other one plays on, and it joins again when a track starts. */
 START_TEST(test_intake_streams_lost)
 {
 	const struct script_step	steps[] = {
@@ -2670,7 +2642,6 @@ START_TEST(test_intake_streams_all_lost)
 }
 END_TEST
 
-/* It is told at once, and says nothing about the end of the track. */
 START_TEST(test_intake_streams_encoder_ends)
 {
 	const struct script_step	steps[] = {
@@ -2711,8 +2682,6 @@ START_TEST(test_intake_streams_encoder_ends)
 }
 END_TEST
 
-/* A track has failed only if no stream can play it. */
-/* The first encoder gets everything and ends, while the second one lags. */
 START_TEST(test_intake_streams_one_lags)
 {
 	const struct script_step	steps[] = {
@@ -2745,6 +2714,7 @@ START_TEST(test_intake_streams_one_lags)
 }
 END_TEST
 
+/* A track has failed only if no stream can play it. */
 START_TEST(test_intake_streams_not_started)
 {
 	const struct script_step	steps[] = {
@@ -2896,7 +2866,6 @@ START_TEST(test_intake_streams_three)
 }
 END_TEST
 
-/* Every encoder gets time to end, and is let go only once. */
 START_TEST(test_intake_streams_let_go)
 {
 	const struct script_step	steps[] = {
@@ -2920,7 +2889,6 @@ START_TEST(test_intake_streams_let_go)
 }
 END_TEST
 
-/* What was made for a track that doesn't start is closed. */
 START_TEST(test_intake_streams_cut_off)
 {
 	const struct script_step	skip[] = {
@@ -2984,7 +2952,6 @@ END_TEST
 			    "0 log 3: " LIST ": nothing to stream; giving up" \
 			    "\n0 < end\n0 2 < end\n"
 
-/* If ezstream gives up, every stream disconnects first, unless it's asked. */
 START_TEST(test_intake_streams_give_up)
 {
 	const struct script_step	steps[] = {
@@ -3058,12 +3025,10 @@ static const struct {
 	{ "ended", NULL, 0 },
 	{ "lost", "connected", 5000 },
 	{ "busy", "free", 1500 },
-	/* These are about programs. */
 	{ "stopped", "continues", 1500 },
 	{ "slow", "fast", 3000 },
 	/* The server still gets the rest. */
 	{ "encoder crashes", "ended", 1500 },
-	/* These are about the second stream. */
 	{ "2 ended", NULL, 0 },
 	{ "2 lost", "2 connected", 5000 },
 	{ "2 busy", "2 free", 1500 },
@@ -3169,7 +3134,6 @@ model_end_track_(size_t i, uint32_t answer)
 	model.streams[i].must_skip = 0;
 	model.streams[i].has_crashed = 0;
 	model.streams[i].has_answered = 1;
-	/* It says something else than the other one. */
 	if (SENDER_ENDED == answer && 1 < num_streams)
 		streams[i].due = CLOCK_MS + script_now() + 40 - 30 * (int)i;
 	send_(i, answer);
@@ -3210,7 +3174,6 @@ model_check_(void)
 		model_check_stream_(i);
 }
 
-/* It is early unless its decoder has closed and it got everything. */
 static void
 model_end_encoder_(size_t i)
 {
@@ -3221,7 +3184,6 @@ model_end_encoder_(size_t i)
 		model.num_early++;
 }
 
-/* Returns 0 if it isn't about a stream. */
 static int
 model_act_as_stream_(size_t i, const char *what)
 {
@@ -3283,7 +3245,6 @@ model_act_(const char *what)
 	act_(what);
 }
 
-/* All streams start at the same time, or with the decoder if it's unknown. */
 static void
 model_start_track_(long long start)
 {
@@ -3347,7 +3308,6 @@ model_look_at_stream_(size_t i)
 	}
 }
 
-/* A new decoder is for every stream that is connected. */
 static void
 model_look_(void)
 {
@@ -3372,7 +3332,6 @@ static const struct script	 model_end = {
 	model_act_, model_look_, hang_up_
 };
 
-/* Behind the steps that aren't later. */
 static void
 add_step_(long at, const char *what)
 {
@@ -3427,7 +3386,6 @@ try_pair_(int num, int first, int second)
 	ck_assert_int_eq(ret, 0);
 }
 
-/* At the same moment, they come in both orders. */
 START_TEST(test_intake_event_pairs)
 {
 	const int	num = setups[_i].num_events;
