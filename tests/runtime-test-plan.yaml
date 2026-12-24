@@ -129,8 +129,8 @@ media:
       -metadata title=... -cluster_time_limit 500"
     note: "clusters of at most 0.5 s give enough time stamps to measure the
       pace exactly"
-  tone4.opus:
-    make: "as tone20.opus, from a 4 s sine"
+  tone4.opus / tone4.webm / tone4.mka:
+    make: "as tone20.*, from a 4 s sine"
   a44.mp3 / b48.mp3:
     make: "ffmpeg -f lavfi -i sine=duration=5:sample_rate=44100 (resp. 48000)
       -ac 2 -c:a libmp3lame -b:a 128k -metadata artist=A44 -metadata title=T44
@@ -2067,6 +2067,21 @@ scenarios:
         expect:
           exit: 0
           server: "as clock-steps-forward"
+      - id: webm-tracks
+        config: {format: WebM}
+        files: {list.m3u: "{media:tone4.webm}, three times"}
+        expect:
+          exit: 0
+          server: "receives all three tracks, and no cluster is more than 0.5 s
+            early or late; its time stamp counts from the end of the track
+            before"
+          notes: "libshout's time starts over with every file"
+      - id: matroska-tracks
+        config: {format: Matroska}
+        files: {list.m3u: "{media:tone4.mka}, three times"}
+        expect:
+          exit: 0
+          server: "as webm-tracks"
 
   - id: stuck-warning
     title: After 10 s without progress, ezstream says what it waits for, and

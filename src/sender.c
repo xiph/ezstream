@@ -79,10 +79,15 @@ struct sender {
 	unsigned int	 attempts;
 	struct timespec  next_attempt;
 
-	/* In ms: what libshout said last, when, and its clock's steps. */
+	/* In ms: what libshout said last, when, and how far its time is off. */
 	int		 delay;
 	long long	 asked;
-	long long	 stepped;
+	long long	 offset;
+
+	/* When libshout's time was 0, and when the next piece is due. */
+	long long	 begun;
+	long long	 due;
+	int		 is_next;
 };
 
 static void	sender_report_(struct sender *, int, const char *,
@@ -208,6 +213,7 @@ sender_start_track_(struct sender *s, const char *position, mdata_t md)
 	(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 	status_start(&s->status, position,
 	    NULL != md ? mdata_get_length(md) : 0, &now);
+	s->is_next = 0 != s->begun;
 	if (NULL == md)
 		return;
 	if (NULL != mdata_get_filename(md))
@@ -377,11 +383,28 @@ sender_left_(const struct sender *s)
 	return (s->asked + s->delay - sender_now_());
 }
 
+/*
+ * libshout's time starts over with every WebM or Matroska file, and goes on
+ * with every other one. It has to fall by more than half to count, because it
+ * falls when a clock steps, too. A delay of 0 may mean that there is no time.
+ */
 static void
 sender_ask_(struct sender *s)
 {
+	const long long before = s->due - s->begun;
+	long long	time;
+
 	s->delay = stream_delay(s->stream);
 	s->asked = sender_now_();
+	if (0 == s->delay)
+		return;
+	time = s->asked + s->delay + s->offset - s->begun;
+	if (s->is_next && 2 * time < before) {
+		s->is_next = 0;
+		s->offset += before;
+		s->begun = s->due;
+	}
+	s->due = s->begun + time;
 }
 
 /*
@@ -397,7 +420,7 @@ sender_even_out_(struct sender *s)
 	if (0 == delay && 0 == s->delay)
 		return;
 	if (SENDER_STEP_MS < step || -SENDER_STEP_MS > step)
-		s->stepped += step;
+		s->offset += step;
 }
 
 static void
@@ -406,11 +429,14 @@ sender_send_piece_(struct sender *s)
 	struct timespec now;
 
 	sender_even_out_(s);
+	if (0 == s->begun)
+		s->begun = sender_now_();
 	if (0 > stream_send(s->stream, s->piece, s->len)) {
 		sender_end_track_(s, SENDER_LOST);
 		s->connected = 0;
 		s->delay = 0;
-		s->stepped = 0;
+		s->offset = 0;
+		s->begun = 0;
 		s->attempts = 0;
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC,
 		    &s->next_attempt);
@@ -508,7 +534,7 @@ sender_timeout_(struct sender *s)
 		return (-1);
 	if (NULL != s->metadata)
 		return (0);
-	left = sender_left_(s) + s->stepped;
+	left = s->due - sender_now_();
 
 	return (0 < left ? (int)left : 0);
 }

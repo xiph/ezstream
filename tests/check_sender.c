@@ -91,6 +91,10 @@ static long			 wall;
 static long			 begun;
 static size_t			 heard;
 static size_t			 num_silent;
+static int			 starts_over;
+static long			 first_time;
+static unsigned char		 last_heard;
+static const long		*told;
 static size_t			 num_sends;
 static size_t			 stall_at;
 static size_t			 fail_at;
@@ -384,6 +388,9 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 	ck_assert_int_eq(memcmp(data, &data[1], len - 1), 0);
 	if (0 == begun)
 		begun = script_now() + wall;
+	if (starts_over && last_heard != data[0])
+		heard = 0;
+	last_heard = data[0];
 	if (num_sends > num_silent)
 		heard += len;
 	if (num_sends == stall_at) {
@@ -394,16 +401,24 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 	return (num_sends == fail_at ? SHOUTERR_SOCKET : SHOUTERR_SUCCESS);
 }
 
-/* The time of the audio since the first piece, by a clock that may step. */
+/*
+ * The time of the audio since the first piece, or what "told" says after each
+ * piece, by a clock that may step.
+ */
 static int
 delay_fake_(shout_t *shout)
 {
+	long	ms = (long)(heard * 1000 / BYTES_PER_S) + first_time;
+
 	(void)shout;
 	if (0 == heard)
 		return (0);
+	if (NULL != told)
+		ms = told[num_sends - 1];
+	if (0 == ms)
+		return (0);
 
-	return ((int)((long)(heard * 1000 / BYTES_PER_S) -
-	    (script_now() + wall - begun)));
+	return ((int)(ms - (script_now() + wall - begun)));
 }
 
 static ssize_t
@@ -744,6 +759,94 @@ START_TEST(test_sender_clock_steps)
 	    "2000 > play 8192\n2000 send 4096 b\n3000 send 4096 b\n"
 	    "3000 < ended\n3000 > hang-up\n3000 close\n"
 	    "3000 log 6: exiting\n");
+}
+END_TEST
+
+/* libshout's time of WebM and Matroska starts over with every file. */
+START_TEST(test_sender_time_starts_over)
+{
+	const struct script_step	four[] = {
+		{ "connected", "play 12288" },
+		{ "ended", "play 12288" },
+		{ "ended", "play 12288" },
+		{ "ended", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	three[] = {
+		{ "connected", "play 12288" },
+		{ "ended", "play 12288" },
+		{ "ended", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost[] = {
+		{ "connected", "play 12288" },
+		{ "connected", "play 12288" },
+		{ "ended", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	/* The first piece of a file may tell nothing new, or no time at all. */
+	const long			over[] = {
+		1000, 2000, 3000, 3000, 1000, 2000, 0, 900, 3000, 1000, 2000
+	};
+	/* In video, time falls a bit within a file. */
+	const long			falling[] = {
+		1000, 400, 1500, 700, 300, 1500, 700, 1700
+	};
+	/* The third file seems to go on with the second, which was too short. */
+	const long			brief[] = {
+		0, 0, 1000, 499, 1000, 1200, 600, 1700
+	};
+
+	told = over;
+	expect_(four, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send 4096 a\n2000 send 4096 a\n2000 < ended\n"
+	    "2000 > play 12288\n3000 send 4096 b\n3000 send 4096 b\n"
+	    "4000 send 4096 b\n4000 < ended\n4000 > play 12288\n"
+	    "5000 send 4096 c\n5000 send 4096 c\n5900 send 4096 c\n"
+	    "5900 < ended\n5900 > play 8192\n8000 send 4096 d\n"
+	    "9000 send 4096 d\n9000 < ended\n9000 > hang-up\n"
+	    "9000 close\n9000 log 6: exiting\n");
+	stall_at = 2;
+	expect_(four, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send 4096 a\n8000 goes on\n8000 send 4096 a\n"
+	    "8000 < ended\n8000 > play 12288\n8000 send 4096 b\n"
+	    "8000 send 4096 b\n8000 send 4096 b\n8000 < ended\n"
+	    "8000 > play 12288\n8000 send 4096 c\n8000 send 4096 c\n"
+	    "8000 send 4096 c\n8000 < ended\n8000 > play 8192\n"
+	    "8000 send 4096 d\n9000 send 4096 d\n9000 < ended\n"
+	    "9000 > hang-up\n9000 close\n9000 log 6: exiting\n");
+	stall_at = 0;
+
+	told = falling;
+	expect_(three, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send 4096 a\n1000 send 4096 a\n1000 < ended\n"
+	    "1000 > play 12288\n1500 send 4096 b\n2200 send 4096 b\n"
+	    "2200 send 4096 b\n2200 < ended\n2200 > play 8192\n"
+	    "3000 send 4096 c\n3700 send 4096 c\n3700 < ended\n"
+	    "3700 > hang-up\n3700 close\n3700 log 6: exiting\n");
+	told = brief;
+	expect_(three, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "0 send 4096 a\n0 send 4096 a\n0 < ended\n"
+	    "0 > play 12288\n1000 send 4096 b\n1499 send 4096 b\n"
+	    "2000 send 4096 b\n2000 < ended\n2000 > play 8192\n"
+	    "2200 send 4096 c\n2200 send 4096 c\n2200 < ended\n"
+	    "2200 > hang-up\n2200 close\n2200 log 6: exiting\n");
+
+	told = NULL;
+	starts_over = 1;
+	fail_at = 3;
+	expect_(lost, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send 4096 a\n2000 send fails 4096 a\n"
+	    "2000 log 4: stream: default: send: localhost\n2000 close\n"
+	    "2000 < lost\n" RECONNECT(2000, "1") "2000 open\n"
+	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 > play 12288\n2000 send 4096 b\n3000 send 4096 b\n"
+	    "4000 send 4096 b\n4000 < ended\n4000 > play 8192\n"
+	    "5000 send 4096 c\n6000 send 4096 c\n6000 < ended\n"
+	    "6000 > hang-up\n6000 close\n6000 log 6: exiting\n");
 }
 END_TEST
 
@@ -1190,6 +1293,7 @@ static struct {
 	char		 title[16];
 	size_t		 given;
 	size_t		 taken;
+	size_t		 taken_before;	/* of the last track with any */
 	int		 loses;
 	long		 busy_until;
 	long		 down_until;
@@ -1231,7 +1335,8 @@ static const struct {
 	{ "mp3", 1, 1, 0 },
 	{ "mp3", 1, 1, 1 },
 	{ "ogg", 0, 0, 1 },
-	{ "ogg", 1, 0, 1 }
+	{ "ogg", 1, 0, 1 },
+	{ "webm", 1, 1, 0 }
 };
 
 #define NUM_EVENTS	((int)(sizeof(events) / sizeof(events[0])))
@@ -1291,6 +1396,8 @@ model_play_(void)
 	    (!setups[pair_setup].has_file ||
 	    0 == strcmp(setups[pair_setup].format, "mp3"));
 	model.given = is_live ? 0 : TRACK_SIZE;
+	if (0 < model.taken)
+		model.taken_before = model.taken;
 	model.taken = 0;
 	(void)snprintf(model.title, sizeof(model.title), "Title");
 }
@@ -1501,6 +1608,10 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 	model_expect_(0 > model.hung_up_at, "data after the end");
 	if (0 == model.sent)
 		model.begun = script_now();
+	/* Of a file with one or two pieces, nobody can tell that it is over. */
+	else if (starts_over && 0 == model.taken &&
+	    2 * len >= model.taken_before)
+		model.sent -= model.taken_before;
 	model_expect_((long)(model.sent * 1000 / BYTES_PER_S) <=
 	    script_now() - model.begun, "data before its time");
 	(void)send_fake_(shout, data, len);
@@ -1591,6 +1702,9 @@ START_TEST(test_sender_event_pairs)
 
 	pair_setup = _i;
 	use_format_(setups[_i].format);
+	starts_over = 0 == strcmp(setups[_i].format, "webm");
+	/* Or a delay happens to be 0, which says nothing, far too often. */
+	first_time = starts_over ? 7 : 0;
 	if (!setups[_i].has_file)
 		tags[0] = NULL;
 	if (!setups[_i].has_name)
@@ -1627,6 +1741,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_catches_up);
 	tcase_add_test(tc_sender, test_sender_late_audio);
 	tcase_add_test(tc_sender, test_sender_clock_steps);
+	tcase_add_test(tc_sender, test_sender_time_starts_over);
 	tcase_add_test(tc_sender, test_sender_metadata);
 	tcase_add_test(tc_sender, test_sender_stdin);
 	tcase_add_test(tc_sender, test_sender_reconnect);
@@ -1692,6 +1807,9 @@ setup_checked(void)
 	is_encoded = 0;
 	stall_at = fail_at = 0;
 	num_silent = 0;
+	starts_over = 0;
+	first_time = 0;
+	told = NULL;
 	first_failure = last_failure = 0;
 	metadata_error = SHOUTERR_SUCCESS;
 	read_errors = poll_errors = 0;
