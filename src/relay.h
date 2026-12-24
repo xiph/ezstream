@@ -20,19 +20,29 @@
 #include <poll.h>
 #include <stddef.h>
 
-/* Passes on what a decoder writes, as fast as its encoder reads. */
-struct relay {
-	int	from;
-	int	to;
-	size_t	pos;
-	size_t	len;
-	char	data[65536];
+struct relay_encoder {
+	int	input;
+	size_t	left;	/* the end of the data it still needs */
 };
 
-void	relay_init(struct relay *);
-void	relay_start(struct relay *, int, int);
+/*
+ * Passes on what a decoder writes to every encoder, as fast as the slowest one
+ * reads.
+ */
+struct relay {
+	int			 from;
+	struct relay_encoder	*encoders;
+	size_t			 num;
+	size_t			 len;
+	char			 data[65536];
+};
+
+void	relay_init(struct relay *, size_t);
+void	relay_destroy(struct relay *);
+void	relay_start(struct relay *, int, const int *);
 void	relay_watch(const struct relay *, struct pollfd *);
-int	relay_pass(struct relay *);
+int	relay_pass(struct relay *, const struct pollfd *);
+void	relay_drop(struct relay *, size_t);
 void	relay_stop(struct relay *);
 
 #endif /* EZ_RELAY_H */

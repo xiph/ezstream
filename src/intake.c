@@ -114,7 +114,7 @@ static enum intake_result
 static enum intake_result
 		intake_receive_programs_(struct intake *);
 static void	intake_watch_(struct pollfd *, struct imsgbuf *);
-static void	intake_feed_(struct intake *);
+static void	intake_feed_(struct intake *, const struct pollfd *);
 static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
@@ -320,11 +320,11 @@ intake_watch_(struct pollfd *fds, struct imsgbuf *channel)
 
 /* An encoder that has gone will never get everything. */
 static void
-intake_feed_(struct intake *s)
+intake_feed_(struct intake *s, const struct pollfd *fds)
 {
-	const int	ret = relay_pass(&s->relay);
+	const int	ret = relay_pass(&s->relay, fds);
 
-	if (0 < ret || (0 > ret && EPIPE == errno))
+	if (0 < ret)
 		return;
 	if (0 > ret)
 		log_error("%s: output read error: %s",
@@ -343,7 +343,7 @@ intake_turn_(struct intake *s, int timeout)
 {
 	struct program		*const query =
 				    &s->programs.kinds[STREAMER_QUERY];
-	struct pollfd		fds[5];
+	struct pollfd		fds[6];
 	enum intake_result	ret;
 
 	intake_watch_(&fds[0], s->stream);
@@ -353,11 +353,10 @@ intake_turn_(struct intake *s, int timeout)
 	fds[3].fd = query->output;
 	fds[3].events = POLLIN;
 	relay_watch(&s->relay, &fds[4]);
-	if (0 >= intake_libc.poll(fds, 5, timeout))
+	if (0 >= intake_libc.poll(fds, 6, timeout))
 		return (INTAKE_OK);
 
-	if (0 != fds[4].revents)
-		intake_feed_(s);
+	intake_feed_(s, &fds[4]);
 	(void)imsgbuf_write(s->stream);
 	(void)imsgbuf_write(s->programs.worker);
 	ret = intake_receive_(s);
@@ -573,7 +572,7 @@ intake_decode_(struct intake *s, mdata_t md, int *input)
 		log_syserr(ERROR, errno, "pipe");
 		return (INTAKE_OK);
 	}
-	relay_start(&s->relay, decoder->output, fds[1]);
+	relay_start(&s->relay, decoder->output, &fds[1]);
 	decoder->output = -1;
 	s->is_feeding = 1;
 	*input = fds[0];
@@ -937,7 +936,7 @@ intake_run(struct imsgbuf *stream, struct imsgbuf *worker)
 
 	s->stream = stream;
 	program_init(&s->programs, worker);
-	relay_init(&s->relay);
+	relay_init(&s->relay, 1);
 	s->cfg = cfg_intake_list_get(cfg_get_intakes(),
 	    NULL != name ? name : CFG_DEFAULT);
 	s->is_stdin = cfg_intake_reads_stdin(s->cfg);
@@ -963,6 +962,7 @@ intake_run(struct imsgbuf *stream, struct imsgbuf *worker)
 		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
 	program_exit(&s->programs);
+	relay_destroy(&s->relay);
 	xfree(s);
 
 	return (INTAKE_FAILED == ret || INTAKE_INVALID == ret);

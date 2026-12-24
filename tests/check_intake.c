@@ -1949,6 +1949,7 @@ START_TEST(test_intake_encoder_cut_off)
 	};
 	const struct script_step	never[] = {
 		{ "0", "connected" },
+		{ "500", "decoder writes" },
 		{ NULL, NULL }
 	};
 	const struct script_step	*cases[] = { skip, lost, lost_first };
@@ -1970,11 +1971,14 @@ START_TEST(test_intake_encoder_cut_off)
 	write_tagged_(1);
 	write_tagged_(1 + (SENDER_MSG_MAX - packed_len_(PREFIX
 	    "tagged.mp3")) / 2);
+	codec_ms[STREAMER_DECODER] = 1000;
 	ck_assert_int_eq(run_(never), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), " encode "), NULL);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n0 log 3: cannot stream: "
 	    PREFIX "tagged.mp3: metadata longer than 1048576 bytes\n"),
 	    NULL);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n500 > decoder writes\n"
+	    "500 nobody reads from the decoder\n"), NULL);
 	ck_assert_ptr_eq(strstr(script_trace(), "before the end"), NULL);
 }
 END_TEST

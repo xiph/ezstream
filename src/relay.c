@@ -28,6 +28,7 @@
 
 #include "relay.h"
 #include "relay_private.h"
+#include "xalloc.h"
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -38,86 +39,153 @@ struct relay_libc	 relay_libc = {
 	close
 };
 
+static void	relay_close_(int *);
+static void	relay_stop_unused_(struct relay *);
 static int	relay_read_(struct relay *);
-static int	relay_write_(struct relay *);
+static void	relay_write_(struct relay *, size_t);
 
+/* For so many encoders, at least one. */
 void
-relay_init(struct relay *r)
+relay_init(struct relay *r, size_t num)
 {
+	size_t	i;
+
 	memset(r, 0, sizeof(*r));
 	r->from = -1;
+	r->encoders = xcalloc(num, sizeof(*r->encoders));
+	r->num = num;
+	for (i = 0; i < num; i++)
+		r->encoders[i].input = -1;
 }
 
-/* Takes over both descriptors. */
 void
-relay_start(struct relay *r, int from, int to)
+relay_destroy(struct relay *r)
 {
-	r->from = from;
-	r->to = to;
-	(void)fcntl(to, F_SETFL, O_NONBLOCK);
+	relay_stop(r);
+	xfree(r->encoders);
 }
 
+static void
+relay_close_(int *fd)
+{
+	if (0 <= *fd)
+		(void)relay_libc.close(*fd);
+	*fd = -1;
+}
+
+/* Without an encoder, nobody needs the decoder. */
+static void
+relay_stop_unused_(struct relay *r)
+{
+	size_t	i;
+
+	for (i = 0; i < r->num; i++) {
+		if (0 <= r->encoders[i].input)
+			return;
+	}
+	relay_close_(&r->from);
+}
+
+/* Takes over all descriptors. An encoder without one is left out. */
+void
+relay_start(struct relay *r, int from, const int *inputs)
+{
+	size_t	i;
+
+	r->from = from;
+	for (i = 0; i < r->num; i++) {
+		r->encoders[i].input = inputs[i];
+		(void)fcntl(inputs[i], F_SETFL, O_NONBLOCK);
+	}
+	relay_stop_unused_(r);
+}
+
+/* Fills in one entry for the decoder and one for each encoder. */
 void
 relay_watch(const struct relay *r, struct pollfd *fds)
 {
-	fds->fd = 0 < r->len ? r->to : r->from;
-	fds->events = 0 < r->len ? POLLOUT : POLLIN;
+	size_t	i;
+
+	fds[0].fd = r->from;
+	fds[0].events = POLLIN;
+	for (i = 0; i < r->num; i++) {
+		fds[i + 1].fd = -1;
+		fds[i + 1].events = POLLOUT;
+		if (0 < r->encoders[i].left) {
+			fds[i + 1].fd = r->encoders[i].input;
+			fds[0].fd = -1;
+		}
+	}
 }
 
 static int
 relay_read_(struct relay *r)
 {
-	ssize_t n;
+	const ssize_t	n = relay_libc.read(r->from, r->data,
+			    sizeof(r->data));
+	const int	error = errno;
+	size_t		i;
 
-	n = relay_libc.read(r->from, r->data, sizeof(r->data));
-	if (0 >= n)
+	if (0 > n && (EINTR == error || EAGAIN == error))
+		return (1);
+	if (0 >= n) {
+		relay_stop(r);
+		errno = error;
 		return ((int)n);
-	r->pos = 0;
+	}
 	r->len = (size_t)n;
+	for (i = 0; i < r->num; i++) {
+		if (0 <= r->encoders[i].input)
+			r->encoders[i].left = r->len;
+	}
 
 	return (1);
 }
 
-static int
-relay_write_(struct relay *r)
+static void
+relay_write_(struct relay *r, size_t i)
 {
-	ssize_t n;
+	struct relay_encoder	*const e = &r->encoders[i];
+	const ssize_t		 n = relay_libc.write(e->input,
+				     &r->data[r->len - e->left], e->left);
 
-	n = relay_libc.write(r->to, &r->data[r->pos], r->len);
-	if (0 > n)
-		return (-1);
-	r->pos += (size_t)n;
-	r->len -= (size_t)n;
-
-	return (1);
+	if (0 <= n)
+		e->left -= (size_t)n;
+	else if (EINTR != errno && EAGAIN != errno)
+		relay_drop(r, i);
 }
 
 /*
- * To be called when poll() reports what relay_watch() asked for. Returns 1, 0
- * when the decoder has ended and nothing is left to pass on, or -1 with errno
- * set, which is EPIPE if the encoder has gone.
+ * To be called with what poll() reports for relay_watch(). Returns 1, 0 when
+ * the decoder has ended and nothing is left to pass on, or -1 with errno set
+ * if its output can't be read. An encoder that has gone is dropped.
  */
 int
-relay_pass(struct relay *r)
+relay_pass(struct relay *r, const struct pollfd *fds)
 {
-	const int	ret = 0 < r->len ? relay_write_(r) : relay_read_(r);
-	const int	error = errno;
+	size_t	i;
 
-	if (0 < ret || (0 > ret && (EINTR == error || EAGAIN == error)))
-		return (1);
-	relay_stop(r);
-	errno = error;
+	for (i = 0; i < r->num; i++) {
+		if (0 != fds[i + 1].revents)
+			relay_write_(r, i);
+	}
 
-	return (ret);
+	return (0 != fds[0].revents ? relay_read_(r) : 1);
+}
+
+void
+relay_drop(struct relay *r, size_t i)
+{
+	relay_close_(&r->encoders[i].input);
+	r->encoders[i].left = 0;
+	relay_stop_unused_(r);
 }
 
 void
 relay_stop(struct relay *r)
 {
-	if (0 <= r->from) {
-		(void)relay_libc.close(r->from);
-		(void)relay_libc.close(r->to);
-	}
-	r->from = -1;
-	r->len = 0;
+	size_t	i;
+
+	for (i = 0; i < r->num; i++)
+		relay_drop(r, i);
 }

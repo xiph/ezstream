@@ -32,8 +32,10 @@
 #include "relay.h"
 #include "relay_private.h"
 
+#define ENCODERS	3
 #define RAW_SIZE	300000
 #define PIECE_SIZE	1000
+#define MAX_TURNS	100000
 #define TIMEOUT_MS	3000
 
 Suite * relay_suite(void);
@@ -42,8 +44,11 @@ void	teardown_checked(void);
 
 static struct relay_libc	saved_libc;
 static struct relay		relay;
+static struct pollfd		fds[ENCODERS + 1];
 static int			decoder;
-static int			encoder;
+static int			from;
+static int			encoders[ENCODERS];
+static int			to[ENCODERS];
 static int			error;
 
 static ssize_t
@@ -77,6 +82,14 @@ write_piece_(int fd, const void *buf, size_t len)
 }
 
 static int
+close_nothing_(int fd)
+{
+	ck_abort_msg("closes %d", fd);
+
+	return (-1);
+}
+
+static int
 close_changes_errno_(int fd)
 {
 	const int	ret = close(fd);
@@ -87,35 +100,60 @@ close_changes_errno_(int fd)
 }
 
 static void
-start_(void)
+start_without_(int left_out)
 {
-	int	from[2], to[2];
+	int	p[2], i;
 
-	ck_assert_int_eq(pipe(from), 0);
-	ck_assert_int_eq(pipe(to), 0);
-	decoder = from[1];
-	encoder = to[0];
-	relay_start(&relay, from[0], to[1]);
+	ck_assert_int_eq(pipe(p), 0);
+	from = p[0];
+	decoder = p[1];
+	for (i = 0; i < ENCODERS; i++) {
+		encoders[i] = to[i] = -1;
+		if (i == left_out)
+			continue;
+		ck_assert_int_eq(pipe(p), 0);
+		encoders[i] = p[0];
+		to[i] = p[1];
+	}
+	relay_start(&relay, from, to);
 }
 
 static void
-expect_watch_(int fd, short events)
+start_(void)
 {
-	struct pollfd	fds;
+	start_without_(-1);
+}
 
-	relay_watch(&relay, &fds);
-	ck_assert_int_eq(fds.fd, fd);
-	ck_assert_int_eq(fds.events, events);
+/* d is the decoder, a digit an encoder. */
+static void
+expect_watched_(const char *expected)
+{
+	char	watched[ENCODERS + 2] = "";
+	int	i, len = 0;
+
+	memset(fds, 0xfe, sizeof(fds));
+	relay_watch(&relay, fds);
+	if (-1 != fds[0].fd) {
+		ck_assert_int_eq(fds[0].fd, from);
+		ck_assert_int_eq(fds[0].events, POLLIN);
+		watched[len++] = 'd';
+	}
+	for (i = 0; i < ENCODERS; i++) {
+		if (-1 == fds[i + 1].fd)
+			continue;
+		ck_assert_int_eq(fds[i + 1].fd, to[i]);
+		ck_assert_int_eq(fds[i + 1].events, POLLOUT);
+		watched[len++] = (char)('0' + i);
+	}
+	ck_assert_str_eq(watched, expected);
 }
 
 static int
 is_ready_(int timeout)
 {
-	struct pollfd	fds;
+	relay_watch(&relay, fds);
 
-	relay_watch(&relay, &fds);
-
-	return (poll(&fds, 1, timeout));
+	return (0 < poll(fds, ENCODERS + 1, timeout));
 }
 
 static int
@@ -123,7 +161,7 @@ pass_(void)
 {
 	ck_assert_int_eq(is_ready_(TIMEOUT_MS), 1);
 
-	return (relay_pass(&relay));
+	return (relay_pass(&relay, fds));
 }
 
 static void
@@ -135,178 +173,319 @@ decode_(const char *str)
 }
 
 static void
-expect_encoder_gets_(const char *expected)
+expect_encoder_gets_(int i, const char *expected)
 {
 	char	buf[64];
 	ssize_t n;
 
-	n = read(encoder, buf, sizeof(buf) - 1);
+	n = read(encoders[i], buf, sizeof(buf) - 1);
 	ck_assert_int_ge(n, 0);
 	buf[n] = '\0';
 	ck_assert_str_eq(buf, expected);
 }
 
 static void
-expect_encoder_input_ends_(void)
+expect_all_get_(const char *expected)
 {
-	char	c;
+	int	i;
 
-	ck_assert_int_eq(read(encoder, &c, 1), 0);
+	for (i = 0; i < ENCODERS; i++)
+		expect_encoder_gets_(i, expected);
 }
 
 static void
-expect_closed_(int from, int to)
+expect_closed_(int fd)
 {
-	ck_assert_int_eq(fcntl(from, F_GETFD), -1);
+	ck_assert_int_eq(fcntl(fd, F_GETFD), -1);
 	ck_assert_int_eq(errno, EBADF);
-	ck_assert_int_eq(fcntl(to, F_GETFD), -1);
-	ck_assert_int_eq(errno, EBADF);
-	expect_watch_(-1, POLLIN);
+}
+
+static void
+expect_all_closed_(void)
+{
+	int	i;
+
+	expect_closed_(from);
+	for (i = 0; i < ENCODERS; i++)
+		expect_closed_(to[i]);
+	expect_watched_("");
+}
+
+static void
+fill_(int i, size_t *len)
+{
+	for (*len = 0; 1 == write(to[i], "x", 1); (*len)++)
+		;
+	ck_assert_int_eq(errno, EAGAIN);
+}
+
+static void
+drain_(int i, size_t len)
+{
+	char	buf[4096];
+	ssize_t n;
+
+	for (; 0 < len; len -= (size_t)n) {
+		n = read(encoders[i], buf,
+		    sizeof(buf) < len ? sizeof(buf) : len);
+		ck_assert_int_gt(n, 0);
+	}
+}
+
+static void
+close_encoders_(void)
+{
+	int	i;
+
+	for (i = 0; i < ENCODERS; i++) {
+		if (0 <= encoders[i])
+			ck_assert_int_eq(close(encoders[i]), 0);
+		encoders[i] = -1;
+	}
+}
+
+static void
+close_programs_(void)
+{
+	ck_assert_int_eq(close(decoder), 0);
+	close_encoders_();
 }
 
 START_TEST(test_relay_init)
 {
-	expect_watch_(-1, POLLIN);
+	int	i;
+
+	relay_libc.close = close_nothing_;
+	expect_watched_("");
 	relay_stop(&relay);
-	expect_watch_(-1, POLLIN);
+	for (i = 0; i < ENCODERS; i++)
+		relay_drop(&relay, (size_t)i);
+	expect_watched_("");
 }
 END_TEST
 
 START_TEST(test_relay_pass)
 {
-	int	from, to;
-
 	start_();
-	from = relay.from;
-	to = relay.to;
-	expect_watch_(from, POLLIN);
+	expect_watched_("d");
 	ck_assert_int_eq(is_ready_(0), 0);
 
 	decode_("abc");
 	ck_assert_int_eq(pass_(), 1);
-	expect_watch_(to, POLLOUT);
+	expect_watched_("012");
 	ck_assert_int_eq(pass_(), 1);
-	expect_encoder_gets_("abc");
-	expect_watch_(from, POLLIN);
+	expect_all_get_("abc");
+	expect_watched_("d");
 
 	decode_("de");
 	ck_assert_int_eq(close(decoder), 0);
 	ck_assert_int_eq(pass_(), 1);
 	ck_assert_int_eq(pass_(), 1);
 	ck_assert_int_eq(pass_(), 0);
-	expect_encoder_gets_("de");
-	expect_encoder_input_ends_();
-	expect_closed_(from, to);
-	ck_assert_int_eq(close(encoder), 0);
+	expect_all_get_("de");
+	expect_all_get_("");
+	expect_all_closed_();
+	close_encoders_();
 }
 END_TEST
 
+/* Encoders read at different speeds, and one of them leaves at any time. */
 START_TEST(test_relay_unchanged)
 {
-	char	*raw = malloc(RAW_SIZE), *got = malloc(RAW_SIZE + 1);
-	size_t	 written = 0, len = 0;
-	ssize_t  n;
-	int	 i, ret = 1;
+	enum { STAYS, ENDS, IS_DROPPED, WAYS };
+	const int	 way = _i % WAYS;
+	const int	 leaves_at = way == STAYS ? -1 : _i / WAYS * 7;
+	char		*raw = malloc(RAW_SIZE), *got[ENCODERS];
+	size_t		 written = 0, len[ENCODERS] = { 0, 0, 0 };
+	ssize_t 	 n;
+	int		 i, turn, ret = 1;
 
 	ck_assert_ptr_ne(raw, NULL);
-	ck_assert_ptr_ne(got, NULL);
 	for (i = 0; i < RAW_SIZE; i++)
 		raw[i] = (char)(i * 31 + i / 251);
-	if (_i)
+	if (_i / WAYS % 2)
 		relay_libc.write = write_piece_;
 	start_();
 	ck_assert_int_ne(fcntl(decoder, F_SETFL, O_NONBLOCK), -1);
-	ck_assert_int_ne(fcntl(encoder, F_SETFL, O_NONBLOCK), -1);
-	for (i = 0; 0 < ret; i++) {
+	for (i = 0; i < ENCODERS; i++) {
+		got[i] = malloc(RAW_SIZE + 1);
+		ck_assert_ptr_ne(got[i], NULL);
+		ck_assert_int_ne(fcntl(encoders[i], F_SETFL, O_NONBLOCK), -1);
+	}
+	for (turn = 0; 0 < ret && MAX_TURNS > turn; turn++) {
 		if (RAW_SIZE > written) {
 			n = write(decoder, &raw[written], RAW_SIZE - written);
 			written += 0 < n ? (size_t)n : 0;
 			if (RAW_SIZE == written)
 				ck_assert_int_eq(close(decoder), 0);
 		}
-		if (0 < is_ready_(0))
-			ret = relay_pass(&relay);
-		else {
-			n = read(encoder, &got[len], RAW_SIZE + 1 - len);
-			ck_assert_int_gt(n, 0);
-			len += (size_t)n;
+		if (leaves_at == turn) {
+			if (IS_DROPPED == way)
+				relay_drop(&relay, 1);
+			ck_assert_int_eq(close(encoders[1]), 0);
+			encoders[1] = -1;
+		}
+		if (is_ready_(0))
+			ret = relay_pass(&relay, fds);
+		for (i = 0; i < ENCODERS; i++) {
+			if (0 > encoders[i] || 0 != turn % (2 * i + 1))
+				continue;
+			n = read(encoders[i], &got[i][len[i]],
+			    RAW_SIZE + 1 - len[i]);
+			len[i] += 0 < n ? (size_t)n : 0;
 		}
 	}
 	ck_assert_int_eq(ret, 0);
-	while (0 < (n = read(encoder, &got[len], RAW_SIZE + 1 - len)))
-		len += (size_t)n;
-	ck_assert_int_eq(n, 0);
-	ck_assert_uint_eq(len, RAW_SIZE);
-	ck_assert(0 == memcmp(got, raw, RAW_SIZE));
-	ck_assert_int_eq(close(encoder), 0);
+	for (i = 0; i < ENCODERS; i++) {
+		while (0 <= encoders[i] && 0 < (n = read(encoders[i],
+		    &got[i][len[i]], RAW_SIZE + 1 - len[i])))
+			len[i] += (size_t)n;
+		if (0 <= encoders[i]) {
+			ck_assert_int_eq(n, 0);
+			ck_assert_uint_eq(len[i], RAW_SIZE);
+		}
+		ck_assert(0 == memcmp(got[i], raw, len[i]));
+		free(got[i]);
+	}
+	close_encoders_();
 	free(raw);
-	free(got);
 }
 END_TEST
 
 START_TEST(test_relay_encoder_does_not_read)
 {
-	char	buf[4096];
-	size_t	len = 0;
-	ssize_t n;
+	size_t	len;
 
 	start_();
-	while (1 == write(relay.to, "x", 1))
-		len++;
-	ck_assert_int_eq(errno, EAGAIN);
+	fill_(1, &len);
 	decode_("abc");
 	ck_assert_int_eq(pass_(), 1);
-	ck_assert_int_eq(is_ready_(0), 0);
-	ck_assert_int_eq(relay_pass(&relay), 1);
-	expect_watch_(relay.to, POLLOUT);
-
-	for (; 0 < len; len -= (size_t)n) {
-		n = read(encoder, buf, sizeof(buf) < len ? sizeof(buf) : len);
-		ck_assert_int_gt(n, 0);
-	}
+	decode_("de");
 	ck_assert_int_eq(pass_(), 1);
-	expect_encoder_gets_("abc");
-	ck_assert_int_eq(close(decoder), 0);
-	ck_assert_int_eq(close(encoder), 0);
+	expect_encoder_gets_(0, "abc");
+	expect_encoder_gets_(2, "abc");
+	expect_watched_("1");
+	ck_assert_int_eq(is_ready_(0), 0);
+	fds[2].revents = POLLOUT;
+	ck_assert_int_eq(relay_pass(&relay, fds), 1);
+	expect_watched_("1");
+
+	drain_(1, len);
+	ck_assert_int_eq(pass_(), 1);
+	expect_encoder_gets_(1, "abc");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_all_get_("de");
+	close_programs_();
 }
 END_TEST
 
-START_TEST(test_relay_encoder_gone)
+START_TEST(test_relay_encoder_ends)
 {
-	int	from, to;
-
 	start_();
-	from = relay.from;
-	to = relay.to;
-	ck_assert_int_eq(close(encoder), 0);
+	ck_assert_int_eq(close(encoders[1]), 0);
 	decode_("abc");
 	ck_assert_int_eq(pass_(), 1);
-	relay_libc.close = close_changes_errno_;
-	ck_assert_int_eq(pass_(), -1);
-	ck_assert_int_eq(errno, EPIPE);
-	expect_closed_(from, to);
-	ck_assert_int_eq(write(decoder, "abc", 3), -1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_closed_(to[1]);
+	expect_watched_("d");
+	decode_("de");
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("02");
+	ck_assert_int_eq(pass_(), 1);
+	expect_encoder_gets_(0, "abcde");
+	expect_encoder_gets_(2, "abcde");
+	encoders[1] = -1;
+	close_encoders_();
+
+	decode_("f");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_all_closed_();
+	ck_assert_int_eq(write(decoder, "g", 1), -1);
 	ck_assert_int_eq(errno, EPIPE);
 	ck_assert_int_eq(close(decoder), 0);
+}
+END_TEST
+
+START_TEST(test_relay_drop)
+{
+	size_t	len;
+	int	i;
+
+	start_();
+	fill_(1, &len);
+	decode_("abc");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("1");
+	relay_drop(&relay, 1);
+	expect_closed_(to[1]);
+	drain_(1, len);
+	expect_encoder_gets_(1, "");
+	expect_watched_("d");
+	relay_drop(&relay, 1);
+
+	decode_("de");
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("02");
+	relay_drop(&relay, 0);
+	expect_watched_("2");
+	expect_encoder_gets_(0, "abc");
+	expect_encoder_gets_(0, "");
+	relay_drop(&relay, 2);
+	expect_all_closed_();
+	for (i = 0; i < ENCODERS; i++)
+		relay_drop(&relay, (size_t)i);
+	expect_watched_("");
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_start_without_one)
+{
+	int	i;
+
+	start_without_(_i);
+	expect_watched_("d");
+	decode_("abc");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("d");
+	for (i = 0; i < ENCODERS; i++) {
+		if (i != _i)
+			expect_encoder_gets_(i, "abc");
+	}
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_start_without_any)
+{
+	int	p[2], i;
+
+	ck_assert_int_eq(pipe(p), 0);
+	from = p[0];
+	for (i = 0; i < ENCODERS; i++)
+		to[i] = -1;
+	relay_start(&relay, from, to);
+	expect_all_closed_();
+	ck_assert_int_eq(close(p[1]), 0);
 }
 END_TEST
 
 START_TEST(test_relay_read_fails)
 {
-	int	from, to;
-
 	start_();
-	from = relay.from;
-	to = relay.to;
 	decode_("abc");
 	relay_libc.read = read_fail_;
+	relay_libc.close = close_changes_errno_;
 	error = EIO;
 	ck_assert_int_eq(pass_(), -1);
 	ck_assert_int_eq(errno, EIO);
-	expect_closed_(from, to);
-	expect_encoder_input_ends_();
-	ck_assert_int_eq(close(decoder), 0);
-	ck_assert_int_eq(close(encoder), 0);
+	expect_all_closed_();
+	expect_all_get_("");
+	close_programs_();
 }
 END_TEST
 
@@ -319,40 +498,51 @@ START_TEST(test_relay_interrupted)
 	decode_("abc");
 	relay_libc.read = read_fail_;
 	ck_assert_int_eq(pass_(), 1);
-	expect_watch_(relay.from, POLLIN);
+	expect_watched_("d");
 	ck_assert_int_eq(pass_(), 1);
 	relay_libc.write = write_fail_;
 	ck_assert_int_eq(pass_(), 1);
-	expect_watch_(relay.to, POLLOUT);
+	expect_watched_("0");
 	ck_assert_int_eq(pass_(), 1);
-	expect_encoder_gets_("abc");
-	ck_assert_int_eq(close(decoder), 0);
-	ck_assert_int_eq(close(encoder), 0);
+	expect_all_get_("abc");
+	expect_watched_("d");
+	close_programs_();
 }
 END_TEST
 
 START_TEST(test_relay_stop)
 {
-	int	from, to;
-
 	start_();
-	from = relay.from;
-	to = relay.to;
 	decode_("old");
 	ck_assert_int_eq(pass_(), 1);
+	relay_drop(&relay, 1);
 	relay_stop(&relay);
-	expect_closed_(from, to);
-	expect_encoder_input_ends_();
-	ck_assert_int_eq(close(decoder), 0);
-	ck_assert_int_eq(close(encoder), 0);
+	expect_all_closed_();
+	expect_all_get_("");
+	close_programs_();
 
 	start_();
+	expect_watched_("d");
 	decode_("new");
 	ck_assert_int_eq(pass_(), 1);
 	ck_assert_int_eq(pass_(), 1);
-	expect_encoder_gets_("new");
-	ck_assert_int_eq(close(decoder), 0);
-	ck_assert_int_eq(close(encoder), 0);
+	expect_all_get_("new");
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_destroy)
+{
+	int	i;
+
+	start_();
+	relay_destroy(&relay);
+	expect_closed_(from);
+	for (i = 0; i < ENCODERS; i++)
+		expect_closed_(to[i]);
+	expect_all_get_("");
+	close_programs_();
+	relay_init(&relay, ENCODERS);
 }
 END_TEST
 
@@ -369,12 +559,17 @@ relay_suite(void)
 	tcase_add_checked_fixture(tc_relay, setup_checked, teardown_checked);
 	tcase_add_test(tc_relay, test_relay_init);
 	tcase_add_test(tc_relay, test_relay_pass);
-	tcase_add_loop_test(tc_relay, test_relay_unchanged, 0, 2);
+	tcase_add_loop_test(tc_relay, test_relay_unchanged, 0, 48);
 	tcase_add_test(tc_relay, test_relay_encoder_does_not_read);
-	tcase_add_test(tc_relay, test_relay_encoder_gone);
+	tcase_add_test(tc_relay, test_relay_encoder_ends);
+	tcase_add_test(tc_relay, test_relay_drop);
+	tcase_add_loop_test(tc_relay, test_relay_start_without_one, 0,
+	    ENCODERS);
+	tcase_add_test(tc_relay, test_relay_start_without_any);
 	tcase_add_test(tc_relay, test_relay_read_fails);
 	tcase_add_loop_test(tc_relay, test_relay_interrupted, 0, 2);
 	tcase_add_test(tc_relay, test_relay_stop);
+	tcase_add_test(tc_relay, test_relay_destroy);
 	suite_add_tcase(s, tc_relay);
 
 	return (s);
@@ -386,13 +581,13 @@ setup_checked(void)
 	(void)signal(SIGPIPE, SIG_IGN);
 	saved_libc = relay_libc;
 	memset(&relay, 0xff, sizeof(relay));
-	relay_init(&relay);
+	relay_init(&relay, ENCODERS);
 }
 
 void
 teardown_checked(void)
 {
-	relay_stop(&relay);
+	relay_destroy(&relay);
 	relay_libc = saved_libc;
 	(void)signal(SIGPIPE, SIG_DFL);
 }
