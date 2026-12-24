@@ -1424,7 +1424,7 @@ scenarios:
   - id: several-streams
     title: Streams that reencode the same intake play the same tracks at the
       same time
-    refs: ["multi-output story 5, part 5c"]
+    refs: ["multi-output story 5, part 5c", "multi-output story 6"]
     status: expected
     config:
       server_extra: "<name>default</name>"
@@ -1446,15 +1446,17 @@ scenarios:
       enc.sh: |
         #!/bin/sh
         exec cat
-    notes: "Together means that the first data of a track reaches both servers
-      within 0.5 s."
+    notes: "In sync means that all streams keep to one schedule for the whole
+      track, within 0.5 s. A piece of 4 KiB is due when the audio before it
+      ends, so every piece tells when its track began, and all of them have to
+      agree. How much audio the servers have received doesn't count."
     expect:
       exit: 0
       log_count: {"streaming: ": 3, "running command: .*/dec.sh": 3,
         "running command: .*/enc.sh one": 3,
         "running command: .*/enc.sh two": 3, "not started": 0}
       server: "both receive exactly {media:A.ogg}, {media:B.ogg} and
-        {media:C.ogg}, and every track starts together"
+        {media:C.ogg}, and every track is in sync"
       processes_left: none
     variants:
       - id: without-default-stream
@@ -1470,9 +1472,18 @@ scenarios:
         files: {list.m3u: "{media:tone4.ogg}, twice"}
         expect:
           exit: 0
-          server: "every stream has 8 s of audio, and no page or frame arrives
-            more than 0.5 s after its end is due"
+          server: "every stream has 8 s of audio, and both tracks are in sync"
           notes: "lame's output fills its pipe much sooner than opusenc's"
+      - id: real-encoders-usr1
+        config: "as above"
+        files: {list.m3u: "{media:tone10.ogg}\n{media:tone4.ogg}\n"}
+        run: {signals: "USR1 once the MP3 stream has more than 1 s of audio"}
+        expect:
+          exit: 0
+          server: "every stream has less than 5 s of the first track and then
+            the whole second one, which is in sync"
+          notes: "libshout drops the MP3 frame that the skip has cut, and with
+            it up to 1 KiB of the second track"
       - id: shuffled
         config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle><stream_once>Yes</stream_once>"}
         files: {list.m3u: "{media:A.ogg} to {media:E.ogg}"}
@@ -1502,7 +1513,7 @@ scenarios:
         expect:
           exit: 0
           server: "both receive the start of the first track, and then exactly
-            the second one, which starts together"
+            the second one, which is in sync"
       - id: usr2-refreshes
         config: {blocks: "as above, and a metadata program that prints the
           content of {dir}/song"}
@@ -1526,8 +1537,8 @@ scenarios:
           exit: 0
           log_count: {"streaming: ": 3, "reconnect: .*success": 1}
           server: "the first receives exactly all three tracks on one
-            connection, and no frame more than 0.5 s late; the second one's
-            second connection receives exactly the last two"
+            connection, and the first one on schedule; the second one's second
+            connection receives exactly the last two, in sync with the first"
       - id: encoder-ends-early
         files:
           dec.sh: |
