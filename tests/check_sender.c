@@ -30,6 +30,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,6 +108,12 @@ static int			 last_failure;
 static int			 metadata_error;
 static int			 read_errors;
 static int			 poll_errors;
+static size_t			 read_most;
+static ssize_t			 last_read;
+static size_t			 num_read;
+static size_t			 num_read_first;
+static size_t			 num_made;
+static size_t			 most_held;
 
 static void
 hear_reports_(void)
@@ -345,6 +352,8 @@ act_(const char *what)
 		wall += atol(arg);
 	else if (0 == strcmp(command, "bad"))
 		bad_(arg);
+	else if (0 == strcmp(command, "count"))
+		script_note("has read %u", (unsigned int)num_read);
 	else if (0 == strcmp(command, "hang-up"))
 		hang_up_();
 	else
@@ -411,7 +420,8 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 {
 	(void)shout;
 	expect_report_(0, SERVER);
-	num_sends++;
+	if (1 == ++num_sends)
+		num_read_first = num_read;
 	script_note("send%s %u %c", num_sends == fail_at ? " fails" : "",
 	    (unsigned int)len, data[0]);
 	ck_assert_int_eq(memcmp(data, &data[1], len - 1), 0);
@@ -450,15 +460,54 @@ delay_fake_(shout_t *shout)
 	return ((int)(ms - (script_now() + wall - begun)));
 }
 
+static unsigned char
+made_byte_(size_t i)
+{
+	return ((unsigned char)(i % 251));
+}
+
 static ssize_t
 read_fake_(int fd, void *data, size_t len)
 {
+	size_t	i;
+
 	if (0 < read_errors) {
 		errno = 0 == --read_errors ? EAGAIN : EINTR;
 		return (-1);
 	}
+	if (read_most < len)
+		len = read_most;
+	if (0 == num_made)
+		last_read = read(fd, data, len);
+	else {
+		len = num_made < len ? num_made : len;
+		for (i = 0; i < len; i++)
+			((unsigned char *)data)[i] = made_byte_(num_read + i);
+		num_made -= len;
+		last_read = (ssize_t)len;
+	}
+	if (0 < last_read)
+		num_read += (size_t)last_read;
 
-	return (read(fd, data, len));
+	return (last_read);
+}
+
+static int
+send_made_(shout_t *shout, const unsigned char *data, size_t len)
+{
+	size_t	i, num_wrong = 0;
+
+	(void)shout;
+	for (i = 0; i < len; i++)
+		num_wrong += made_byte_(heard + i) != data[i];
+	ck_assert_uint_eq(num_wrong, 0);
+	if (most_held < num_read - heard)
+		most_held = num_read - heard;
+	if (1 == ++num_sends)
+		begun = script_now() + wall;
+	heard += len;
+
+	return (SHOUTERR_SUCCESS);
 }
 
 static int
@@ -487,6 +536,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	num_tracks = 0;
 	num_sends = 0;
 	num_opens = 0;
+	num_read = 0;
 	start = 0;
 	wall = 1000000;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
@@ -530,6 +580,16 @@ expect_(const struct script_step *steps, int expected_ret, const char *expected)
 	ck_assert_str_eq(script_trace(), expected);
 	ck_assert_int_eq(ret, expected_ret);
 	ck_assert_int_eq(open_fds_(), num_fds);
+}
+
+static void
+use_encoder_(void)
+{
+	cfg_stream_t	s = cfg_stream_list_get(cfg_get_streams(), CFG_DEFAULT);
+
+	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
+	    NULL), 0);
+	is_encoded = 1;
 }
 
 static void
@@ -1347,18 +1407,81 @@ START_TEST(test_sender_encoded)
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
-	cfg_stream_t			s = cfg_stream_list_get(
-					    cfg_get_streams(), CFG_DEFAULT);
 
-	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
-	    NULL), 0);
-	is_encoded = 1;
+	use_encoder_();
 	expect_(script, 0, CONNECTED "0 > live 1000\n500 > more 5000\n"
 	    "500 send 4096 a\n3000 > cut\n3000 send 1904 a\n3000 < ended\n"
 	    "3000 > hang-up\n3000 close\n3000 log 6: exiting\n");
 	tags[0] = NULL;
 	tags[1] = NULL;
 	ck_assert_int_eq(run_with_(&other_end, script), 0);
+}
+END_TEST
+
+START_TEST(test_sender_reads_ahead)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 10000" },
+		{ "500", "count" },
+		{ "500", "skip" },
+		{ "ended", "cut" },
+		{ "700", "play 9000" },
+		{ "800", "count" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char			format[] = CONNECTED
+	    "0 > live 10000\n0 send 4096 a\n500 > count\n500 has read %d\n"
+	    "500 > skip\n500 < ended\n500 > cut\n700 > play 9000\n"
+	    "800 > count\n800 has read %d\n1000 send 4096 b\n"
+	    "2000 send 4096 b\n3000 send 808 b\n3000 < ended\n"
+	    "3000 > hang-up\n3000 close\n3000 log 6: exiting\n";
+	char				expected[1024];
+
+	(void)snprintf(expected, sizeof(expected), format, 8192, 12288);
+	expect_(script, 0, expected);
+	use_encoder_();
+	(void)snprintf(expected, sizeof(expected), format, 10000, 19000);
+	expect_(script, 0, expected);
+}
+END_TEST
+
+START_TEST(test_sender_sends_before_it_reads_ahead)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 10000" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_encoder_();
+	read_most = 1000;
+	expect_(script, 0, CONNECTED "0 > play 10000\n0 send 4096 a\n"
+	    "1000 send 4096 a\n2000 send 1808 a\n2000 < ended\n"
+	    "2000 > hang-up\n2000 close\n2000 log 6: exiting\n");
+	ck_assert_uint_eq(num_read_first, 5000);
+}
+END_TEST
+
+START_TEST(test_sender_reads_as_much_as_it_may)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 0" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const size_t			total = 2 * SENDER_AHEAD_MAX + 10000;
+
+	use_encoder_();
+	stream_libshout.shout_send = send_made_;
+	read_most = 60000;
+	num_made = total;
+	expect_(script, 0, CONNECTED "0 > play 0\n"
+	    "2050000 < ended\n2050000 > hang-up\n2050000 close\n"
+	    "2050000 log 6: exiting\n");
+	ck_assert_uint_eq(most_held, SENDER_AHEAD_MAX);
+	ck_assert_uint_eq(heard, total);
+	ck_assert_uint_eq(num_sends, 2051);
 }
 END_TEST
 
@@ -1450,13 +1573,16 @@ static const struct {
 	int		 has_name;
 	int		 has_file;
 	int		 is_live;
+	int		 is_encoded;
 } setups[] = {
-	{ "ogg", 1, 1, 0 },
-	{ "mp3", 1, 1, 0 },
-	{ "mp3", 1, 1, 1 },
-	{ "ogg", 0, 0, 1 },
-	{ "ogg", 1, 0, 1 },
-	{ "webm", 1, 1, 0 }
+	{ "ogg", 1, 1, 0, 0 },
+	{ "mp3", 1, 1, 0, 0 },
+	{ "mp3", 1, 1, 1, 0 },
+	{ "ogg", 0, 0, 1, 0 },
+	{ "ogg", 1, 0, 1, 0 },
+	{ "webm", 1, 1, 0, 0 },
+	{ "mp3", 1, 1, 0, 1 },
+	{ "mp3", 1, 1, 1, 1 }
 };
 
 #define NUM_EVENTS	((int)(sizeof(events) / sizeof(events[0])))
@@ -1751,6 +1877,16 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 	return (SHOUTERR_SOCKET);
 }
 
+static int
+model_poll_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	if (is_encoded && 0 < timeout && 0 > model.next_open)
+		model_expect_(0 <= fds[1].fd || 0 == last_read,
+		    "the encoder waits");
+
+	return (poll_fake_(fds, num, timeout));
+}
+
 static const struct script	 model_end = {
 	model_act_, model_look_, hang_up_
 };
@@ -1819,6 +1955,9 @@ START_TEST(test_sender_event_pairs)
 
 	pair_setup = _i;
 	use_format_(setups[_i].format);
+	if (setups[_i].is_encoded)
+		use_encoder_();
+	sender_libc.poll = model_poll_;
 	starts_over = 0 == strcmp(setups[_i].format, "webm");
 	/* Or a delay happens to be 0, which says nothing, far too often. */
 	first_time = starts_over ? 7 : 0;
@@ -1872,6 +2011,9 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_status);
 	tcase_add_test(tc_sender, test_sender_worker_stopped);
 	tcase_add_test(tc_sender, test_sender_encoded);
+	tcase_add_test(tc_sender, test_sender_reads_ahead);
+	tcase_add_test(tc_sender, test_sender_sends_before_it_reads_ahead);
+	tcase_add_test(tc_sender, test_sender_reads_as_much_as_it_may);
 	tcase_add_test(tc_sender, test_sender_compose_track_long);
 	tcase_add_loop_test(tc_sender, test_sender_event_pairs, 0, NUM_SETUPS);
 	suite_add_tcase(s, tc_sender);
@@ -1932,6 +2074,9 @@ setup_checked(void)
 	first_failure = last_failure = 0;
 	metadata_error = SHOUTERR_SUCCESS;
 	read_errors = poll_errors = 0;
+	read_most = SIZE_MAX;
+	num_made = 0;
+	most_held = 0;
 }
 
 void

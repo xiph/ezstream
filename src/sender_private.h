@@ -25,6 +25,12 @@
 /* As much as the worker takes for a decoder and an encoder. */
 #define SENDER_MSG_MAX	(1024 * 1024)
 
+/*
+ * An encoder stops while nobody takes its output, and holds up those that share
+ * its raw audio. This lasts for 8 s at 4 Mbit/s.
+ */
+#define SENDER_AHEAD_MAX	(4UL * 1024UL * 1024UL)
+
 struct sender_libc {
 	int	(*clock_gettime)(clockid_t, struct timespec *);
 	int	(*poll)(struct pollfd *, nfds_t, int);

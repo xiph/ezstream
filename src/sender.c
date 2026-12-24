@@ -66,7 +66,9 @@ struct sender {
 	/* The track, unless input is -1. */
 	int		 input;
 	char		*filename;
-	char		 piece[SENDER_PIECE_SIZE];
+	char		*ahead; 	/* a ring; no piece wraps around */
+	size_t		 size;
+	size_t		 first;
 	size_t		 len;
 	int		 at_end;
 	struct status	 status;
@@ -117,6 +119,7 @@ static int	sender_connect_(struct sender *);
 static int	sender_reconnect_(struct sender *);
 static int	sender_until_attempt_(struct sender *);
 static int	sender_is_reading_(const struct sender *);
+static int	sender_has_piece_(const struct sender *);
 static int	sender_timeout_(struct sender *);
 static int	sender_act_(struct sender *);
 static int	sender_loop_(struct sender *);
@@ -203,6 +206,7 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 
 	(void)close(s->input);
 	s->input = -1;
+	s->first = 0;
 	s->len = 0;
 	s->at_end = 0;
 	child_send(s->channel, answer, 0, -1, &due, sizeof(due));
@@ -349,10 +353,12 @@ sender_receive_(struct sender *s)
 static void
 sender_read_(struct sender *s)
 {
-	ssize_t n;
+	const size_t	end = (s->first + s->len) % s->size;
+	const size_t	room = s->size - s->len;
+	const size_t	until_wrap = s->size - end;
+	const ssize_t	n = sender_libc.read(s->input, &s->ahead[end],
+			    room < until_wrap ? room : until_wrap);
 
-	n = sender_libc.read(s->input, &s->piece[s->len],
-	    sizeof(s->piece) - s->len);
 	if (0 > n && (EINTR == errno || EAGAIN == errno))
 		return;
 	if (0 < n) {
@@ -459,12 +465,14 @@ sender_begin_(struct sender *s)
 static void
 sender_send_piece_(struct sender *s)
 {
+	const size_t	len = SENDER_PIECE_SIZE < s->len ? SENDER_PIECE_SIZE :
+			    s->len;
 	struct timespec now;
 
 	sender_even_out_(s);
 	if (0 == s->begun)
 		sender_begin_(s);
-	if (0 > stream_send(s->stream, s->piece, s->len)) {
+	if (0 > stream_send(s->stream, &s->ahead[s->first], len)) {
 		s->connected = 0;
 		s->begun = 0;
 		s->due = 0;
@@ -478,10 +486,11 @@ sender_send_piece_(struct sender *s)
 	sender_ask_(s);
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
-		status_sent(&s->status, s->len, &now);
+		status_sent(&s->status, len, &now);
 	}
-	s->len = 0;
-	if (s->at_end)
+	s->first = (s->first + len) % s->size;
+	s->len -= len;
+	if (0 == s->len && s->at_end)
 		sender_end_track_(s, SENDER_ENDED);
 }
 
@@ -550,7 +559,13 @@ static int
 sender_is_reading_(const struct sender *s)
 {
 	return (0 <= s->input && NULL == s->metadata && !s->at_end &&
-	    sizeof(s->piece) > s->len);
+	    s->size > s->len);
+}
+
+static int
+sender_has_piece_(const struct sender *s)
+{
+	return (s->at_end || SENDER_PIECE_SIZE <= s->len);
 }
 
 static int
@@ -560,10 +575,10 @@ sender_timeout_(struct sender *s)
 
 	if (!s->connected)
 		return (sender_until_attempt_(s));
-	if (0 > s->input || sender_is_reading_(s))
-		return (-1);
-	if (NULL != s->metadata)
+	if (0 <= s->input && NULL != s->metadata)
 		return (0);
+	if (0 > s->input || !sender_has_piece_(s))
+		return (-1);
 	left = s->due - sender_now_();
 
 	return (0 < left ? (int)left : 0);
@@ -603,7 +618,7 @@ sender_loop_(struct sender *s)
 		num = sender_libc.poll(fds, 2, timeout);
 		if (0 > num)
 			continue;
-		if (0 == num) {
+		if (0 == num || (0 == timeout && 0 == fds[0].revents)) {
 			if (0 > sender_act_(s))
 				return (1);
 		} else if (0 == fds[0].revents)
@@ -663,6 +678,8 @@ sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 	s->is_encoded = NULL !=
 	    cfg_stream_get_encoder(stream_get_cfg_stream(stream));
 	s->input = -1;
+	s->size = s->is_encoded ? SENDER_AHEAD_MAX : SENDER_PIECE_SIZE;
+	s->ahead = xmalloc(s->size);
 	if (0 == sender_connect_(s)) {
 		ret = sender_loop_(s);
 		sender_report_(s, 0, "server ", s->server);
@@ -672,6 +689,7 @@ sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 	if (0 <= s->input)
 		(void)close(s->input);
 	sender_forget_(s);
+	xfree(s->ahead);
 	status_clear(&s->status);
 	xfree(s->server);
 	xfree(s);

@@ -152,6 +152,10 @@ media:
       -c:a libmp3lame -b:a 320k -id3v2_version 0 {out}"
     note: "without tags, the server receives the file unchanged; every frame
       of 26 ms shows when its audio arrives"
+  noise4-192k.flac:
+    make: "ffmpeg -f lavfi -i
+      anoisesrc=duration=4:color=pink:sample_rate=192000:seed=1:amplitude=0.3
+      -ac 2 -sample_fmt s32 -bits_per_raw_sample 24 {out}"
   noise.mkv:
     make: "ffmpeg -f lavfi -i nullsrc=size=640x480:rate=25:duration=3,geq=random(1)*255:128:128
       -c:v mpeg4 -q:v 2 {out}"
@@ -1484,6 +1488,15 @@ scenarios:
             the whole second one, which is in sync"
           notes: "libshout drops the MP3 frame that the skip has cut, and with
             it up to 1 KiB of the second track"
+      - id: high-resolution
+        config: {blocks: "flac, and opusenc at 32 kbit/s and lame at 320 kbit/s,
+          with raw audio of 24 bit"}
+        files: {list.m3u: "{media:noise4-192k.flac}, twice"}
+        expect:
+          exit: 0
+          server: "both streams have 8 s of audio, and both tracks are in sync"
+          notes: "raw audio of 1.2 MB a second, and opusenc needs 4 s of it for
+            its first 4 KiB"
       - id: shuffled
         config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle><stream_once>Yes</stream_once>"}
         files: {list.m3u: "{media:A.ogg} to {media:E.ogg}"}
