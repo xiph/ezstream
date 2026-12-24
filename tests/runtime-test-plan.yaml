@@ -60,9 +60,9 @@ environment:
         without credentials; real Icecast rejects it, then accepts the
         second). Count distinct updates, not requests"
       - "libshout removes ID3v2 tags from MP3 data"
-      - "libshout paces Ogg, WebM and Matroska in real time; data it cannot
-        parse in the configured format is dropped silently (0 bytes sent,
-        no error)"
+      - "libshout knows how long the audio in Ogg, MP3, WebM and Matroska data
+        takes, and ezstream sends it in real time; data it cannot parse in the
+        configured format is dropped silently (0 bytes sent, no error)"
   ezstream:
     invocation: "{ezstream} -vv -c {dir}/ezstream.xml"
     notes:
@@ -1202,7 +1202,7 @@ scenarios:
         initial burst (about 8 KiB) plus the last chunk, so the lead depends
         on the bitrate (about 2 s at 25 kbps Vorbis, 0.1 s at 96 kbps Opus)
         and total durations of different formats aren't comparable"
-      pace: "wall-clock seconds per second of audio between 25 % and 75 % of
+      pace: "seconds per second of audio between 25 % and 75 % of
         the stream, from the stream's own timestamps (Ogg granule positions,
         Matroska/WebM cluster timecodes) and the arrival time at the server:
         1.00 within 2 % for every variant, all variants within 2 % of each
@@ -2023,7 +2023,8 @@ scenarios:
             sends nothing more and exits"
 
   - id: schedule
-    title: Trouble doesn't move the schedule, and a new connection starts one
+    title: Neither trouble nor the wall clock moves the schedule, and a new
+      connection starts one
     refs: ["multi-output story 5, part 5b"]
     status: expected
     config:
@@ -2031,8 +2032,7 @@ scenarios:
       intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
       blocks: "<metadata><no_updates>Yes</no_updates></metadata>"
     notes: "Late means later than the connection's first data plus the audio
-      sent since. Keep the wall clock from stepping, e.g. with a preloaded
-      gettimeofday()."
+      sent since."
     variants:
       - id: server-stalls
         files: {list.m3u: "{media:noise3.mp3}, four times"}
@@ -2053,6 +2053,20 @@ scenarios:
             connection receives two tracks, and no frame is more than 0.5 s
             early or late"
           notes: "the outage isn't caught up"
+      - id: clock-steps-forward
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run: "a preloaded gettimeofday(), which libshout reads, steps by 4 s
+          in the second track"
+        expect:
+          exit: 0
+          server: "receives all three tracks, and no frame is more than 0.5 s
+            early or late"
+      - id: clock-steps-back
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run: "as clock-steps-forward, by -4 s"
+        expect:
+          exit: 0
+          server: "as clock-steps-forward"
 
   - id: stuck-warning
     title: After 10 s without progress, ezstream says what it waits for, and

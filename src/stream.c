@@ -668,9 +668,7 @@ stream_disconnect(struct stream *s)
 int
 stream_delay(struct stream *s)
 {
-	const int	ms = stream_libshout.shout_delay(s->shout);
-
-	return (0 < ms ? ms : 0);
+	return (stream_libshout.shout_delay(s->shout));
 }
 
 int

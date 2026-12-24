@@ -623,7 +623,7 @@ START_TEST(test_delay)
 	delay = 250;
 	ck_assert_int_eq(stream_delay(conf_stream), 250);
 	delay = -1;
-	ck_assert_int_eq(stream_delay(conf_stream), 0);
+	ck_assert_int_eq(stream_delay(conf_stream), -1);
 }
 END_TEST
 

@@ -45,6 +45,7 @@
 
 #define SENDER_PIECE_SIZE	4096
 #define SENDER_RETRY_S		5
+#define SENDER_STEP_MS		100
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -77,6 +78,11 @@ struct sender {
 	int		 connected;
 	unsigned int	 attempts;
 	struct timespec  next_attempt;
+
+	/* In ms: what libshout said last, when, and its clock's steps. */
+	int		 delay;
+	long long	 asked;
+	long long	 stepped;
 };
 
 static void	sender_report_(struct sender *, int, const char *,
@@ -93,6 +99,12 @@ static int	sender_obey_(struct sender *, struct imsg *);
 static int	sender_receive_(struct sender *);
 static void	sender_read_(struct sender *);
 static void	sender_send_metadata_(struct sender *);
+static long long
+		sender_now_(void);
+static long long
+		sender_left_(const struct sender *);
+static void	sender_ask_(struct sender *);
+static void	sender_even_out_(struct sender *);
 static void	sender_send_piece_(struct sender *);
 static int	sender_connect_(struct sender *);
 static int	sender_reconnect_(struct sender *);
@@ -348,20 +360,64 @@ sender_send_metadata_(struct sender *s)
 	xfree(sent);
 }
 
+static long long
+sender_now_(void)
+{
+	struct timespec now;
+
+	(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
+
+	return ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+
+/* What is left of the delay. */
+static long long
+sender_left_(const struct sender *s)
+{
+	return (s->asked + s->delay - sender_now_());
+}
+
+static void
+sender_ask_(struct sender *s)
+{
+	s->delay = stream_delay(s->stream);
+	s->asked = sender_now_();
+}
+
+/*
+ * While nothing is sent, libshout's delay falls as time passes, unless its
+ * clock steps. Before the first audio, it is always 0.
+ */
+static void
+sender_even_out_(struct sender *s)
+{
+	const int	delay = stream_delay(s->stream);
+	const long long step = sender_left_(s) - delay;
+
+	if (0 == delay && 0 == s->delay)
+		return;
+	if (SENDER_STEP_MS < step || -SENDER_STEP_MS > step)
+		s->stepped += step;
+}
+
 static void
 sender_send_piece_(struct sender *s)
 {
 	struct timespec now;
 
+	sender_even_out_(s);
 	if (0 > stream_send(s->stream, s->piece, s->len)) {
 		sender_end_track_(s, SENDER_LOST);
 		s->connected = 0;
+		s->delay = 0;
+		s->stepped = 0;
 		s->attempts = 0;
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC,
 		    &s->next_attempt);
 		return;
 	}
 
+	sender_ask_(s);
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 		status_sent(&s->status, s->len, &now);
@@ -444,12 +500,17 @@ sender_is_reading_(const struct sender *s)
 static int
 sender_timeout_(struct sender *s)
 {
+	long long	left;
+
 	if (!s->connected)
 		return (sender_until_attempt_(s));
 	if (0 > s->input || sender_is_reading_(s))
 		return (-1);
+	if (NULL != s->metadata)
+		return (0);
+	left = sender_left_(s) + s->stepped;
 
-	return (NULL != s->metadata ? 0 : stream_delay(s->stream));
+	return (0 < left ? (int)left : 0);
 }
 
 /* Returns 1, or -1 to give up. */

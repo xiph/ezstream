@@ -87,7 +87,10 @@ static int			 num_tracks;
 static const char		*position;
 static const char		*tags[6];
 static int			 length;
-static size_t			 sent;
+static long			 wall;
+static long			 begun;
+static size_t			 heard;
+static size_t			 num_silent;
 static size_t			 num_sends;
 static size_t			 stall_at;
 static size_t			 fail_at;
@@ -152,7 +155,8 @@ open_fake_(shout_t *shout)
 		return (SHOUTERR_NOCONNECT);
 	}
 	script_note("open");
-	sent = 0;
+	begun = 0;
+	heard = 0;
 
 	return (SHOUTERR_SUCCESS);
 }
@@ -320,6 +324,8 @@ act_(const char *what)
 	} else if (0 == strcmp(command, "skip"))
 		ck_assert_int_eq(imsg_compose(&peer, SENDER_SKIP, 0, 0, -1,
 		    NULL, 0), 1);
+	else if (0 == strcmp(command, "step"))
+		wall += atol(arg);
 	else if (0 == strcmp(command, "bad"))
 		bad_(arg);
 	else if (0 == strcmp(command, "hang-up"))
@@ -376,9 +382,10 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 	script_note("send%s %u %c", num_sends == fail_at ? " fails" : "",
 	    (unsigned int)len, data[0]);
 	ck_assert_int_eq(memcmp(data, &data[1], len - 1), 0);
-	if (0 == sent)
-		sent = (size_t)script_now() * BYTES_PER_S / 1000;
-	sent += len;
+	if (0 == begun)
+		begun = script_now() + wall;
+	if (num_sends > num_silent)
+		heard += len;
 	if (num_sends == stall_at) {
 		script_pass(7000);
 		script_note("goes on");
@@ -387,14 +394,16 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 	return (num_sends == fail_at ? SHOUTERR_SOCKET : SHOUTERR_SUCCESS);
 }
 
+/* The time of the audio since the first piece, by a clock that may step. */
 static int
 delay_fake_(shout_t *shout)
 {
 	(void)shout;
-	if (0 == sent)
+	if (0 == heard)
 		return (0);
 
-	return ((int)((long)(sent * 1000 / BYTES_PER_S) - script_now()));
+	return ((int)((long)(heard * 1000 / BYTES_PER_S) -
+	    (script_now() + wall - begun)));
 }
 
 static ssize_t
@@ -434,6 +443,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	num_tracks = 0;
 	num_sends = 0;
 	num_opens = 0;
+	wall = 1000000;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
 	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
 	ck_assert_int_eq(imsgbuf_init(&channel, pair[1]), 0);
@@ -659,6 +669,81 @@ START_TEST(test_sender_catches_up)
 	    "6800 send 4096 b\n6800 send 4096 b\n7500 send 4096 b\n"
 	    "7500 < ended\n7500 > hang-up\n7500 close\n"
 	    "7500 log 6: exiting\n");
+}
+END_TEST
+
+/* libshout knows no time before the first audio. */
+START_TEST(test_sender_late_audio)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 4096" },
+		{ "2500", "more 12288" },
+		{ "2600", "cut" },
+		{ "ended", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	num_silent = 1;
+	expect_(script, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
+	    "2500 > more 12288\n2500 send 4096 a\n2500 send 4096 a\n"
+	    "2500 send 4096 a\n2600 > cut\n2600 < ended\n"
+	    "2600 > play 8192\n3000 send 4096 b\n4000 send 4096 b\n"
+	    "4000 < ended\n4000 > hang-up\n4000 close\n"
+	    "4000 log 6: exiting\n");
+}
+END_TEST
+
+/* libshout's clock steps, by up to 100 ms unnoticed. */
+START_TEST(test_sender_clock_steps)
+{
+	const struct script_step	large[] = {
+		{ "connected", "play 12288" },
+		{ "500", "step 101" },
+		{ "1500", "step -101" },
+		{ "ended", "play 12288" },
+		{ "2500", "step 5000" },
+		{ "3500", "step -9000" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	small[] = {
+		{ "connected", "play 12288" },
+		{ "500", "step 100" },
+		{ "ended", "play 12288" },
+		{ "2500", "step -100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost[] = {
+		{ "connected", "play 12288" },
+		{ "500", "step 5000" },
+		{ "connected", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	expect_(large, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "500 > step 101\n1000 send 4096 a\n1500 > step -101\n"
+	    "2000 send 4096 a\n2000 < ended\n2000 > play 12288\n"
+	    "2500 > step 5000\n3000 send 4096 b\n3500 > step -9000\n"
+	    "4000 send 4096 b\n5000 send 4096 b\n5000 < ended\n"
+	    "5000 > hang-up\n5000 close\n5000 log 6: exiting\n");
+	expect_(small, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "500 > step 100\n1000 send 4096 a\n1900 send 4096 a\n"
+	    "1900 < ended\n1900 > play 12288\n2500 > step -100\n"
+	    "2900 send 4096 b\n4000 send 4096 b\n5000 send 4096 b\n"
+	    "5000 < ended\n5000 > hang-up\n5000 close\n"
+	    "5000 log 6: exiting\n");
+	fail_at = 3;
+	expect_(lost, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "500 > step 5000\n1000 send 4096 a\n2000 send fails 4096 a\n"
+	    "2000 log 4: stream: default: send: localhost\n2000 close\n"
+	    "2000 < lost\n" RECONNECT(2000, "1") "2000 open\n"
+	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 > play 8192\n2000 send 4096 b\n3000 send 4096 b\n"
+	    "3000 < ended\n3000 > hang-up\n3000 close\n"
+	    "3000 log 6: exiting\n");
 }
 END_TEST
 
@@ -1109,6 +1194,9 @@ static struct {
 	long		 busy_until;
 	long		 down_until;
 	long		 next_open;	/* or -1 */
+	int		 is_sending;
+	long		 begun;
+	size_t		 sent;		/* since then */
 	long		 sent_at;
 	long		 hung_up_at;	/* or -1 */
 	const char	*mistake;
@@ -1128,6 +1216,8 @@ static const struct {
 	{ "busy", NULL, 0 },
 	{ "lose", NULL, 0 },
 	{ "refuse", NULL, 0 },
+	{ "step 20000", NULL, 0 },
+	{ "step -20000", NULL, 0 },
 	{ "hang-up", NULL, 0 }
 };
 
@@ -1288,6 +1378,16 @@ model_check_(void)
 	    "nothing is sent");
 }
 
+/* While a piece is sent, nobody can tell a step from the piece's audio. */
+static void
+model_step_(const char *what)
+{
+	if (model.is_sending)
+		script_later(1, what);
+	else
+		wall += atol(what + 5);
+}
+
 /* What the intake process does. */
 static void
 model_tell_(const char *what)
@@ -1339,6 +1439,8 @@ model_act_(const char *what)
 		model.loses = 1;
 	else if (0 == strcmp(what, "refuse"))
 		model.is_refused = 1;
+	else if (0 == strncmp(what, "step ", 5))
+		model_step_(what);
 	else if (0 == strcmp(what, "check"))
 		model_check_();
 	else
@@ -1397,14 +1499,22 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 	    'a' + num_tracks - 1 == data[0], "data of an old track");
 	model_expect_(!model.must_describe, "the metadata waits");
 	model_expect_(0 > model.hung_up_at, "data after the end");
+	if (0 == model.sent)
+		model.begun = script_now();
+	model_expect_((long)(model.sent * 1000 / BYTES_PER_S) <=
+	    script_now() - model.begun, "data before its time");
 	(void)send_fake_(shout, data, len);
 	model.taken += len;
+	model.sent += len;
 	model.sent_at = script_now();
 	if (!model.loses) {
+		model.is_sending = 1;
 		model_call_();
+		model.is_sending = 0;
 		return (SHOUTERR_SUCCESS);
 	}
 	model.loses = 0;
+	model.sent = 0;
 	model.down_until = script_now() + DOWN_MS;
 	model.next_open = script_now();
 
@@ -1515,6 +1625,8 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_skip);
 	tcase_add_test(tc_sender, test_sender_stuck);
 	tcase_add_test(tc_sender, test_sender_catches_up);
+	tcase_add_test(tc_sender, test_sender_late_audio);
+	tcase_add_test(tc_sender, test_sender_clock_steps);
 	tcase_add_test(tc_sender, test_sender_metadata);
 	tcase_add_test(tc_sender, test_sender_stdin);
 	tcase_add_test(tc_sender, test_sender_reconnect);
@@ -1579,6 +1691,7 @@ setup_checked(void)
 	is_heard = 1;
 	is_encoded = 0;
 	stall_at = fail_at = 0;
+	num_silent = 0;
 	first_failure = last_failure = 0;
 	metadata_error = SHOUTERR_SUCCESS;
 	read_errors = poll_errors = 0;
