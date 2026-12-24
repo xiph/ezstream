@@ -137,8 +137,11 @@ media:
     make: "ffmpeg -f lavfi -i testsrc=duration=4:size=320x240:rate=25
       -f lavfi -i sine=duration=4 -c:v mpeg4 -c:a aac -shortest {out}"
   A.ogg ... E.ogg:
-    make: "five 4 s Vorbis files, distinct names; any content"
-    note: "two copies of one concatenated make an 8 s chained stdin input"
+    make: "five 1 s Vorbis files, distinct names; any content"
+    note: "two copies of one concatenated make a chained stdin input. As the
+      first track of a run, they are sent at once: libshout waits only when it
+      is ahead. A signal that has to arrive during the first track needs a
+      longer one"
   noise.mkv:
     make: "ffmpeg -f lavfi -i nullsrc=size=640x480:rate=25:duration=3,geq=random(1)*255:128:128
       -c:v mpeg4 -q:v 2 {out}"
@@ -1572,7 +1575,7 @@ scenarios:
     refs: ["coverage, 2026-12-11"]
     status: expected
     config: {intake: "<filename>{dir}/list.m3u</filename>"}
-    files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+    files: {list.m3u: "{media:tone60.ogg}\n{media:tone10.ogg}\n"}
     run:
       signals:
         - {after_log: "streaming: ", signal: USR1}
@@ -1580,8 +1583,8 @@ scenarios:
     expect:
       exit: 0
       log_contains: ["USR1 signal received: skipping current track"]
-      track_order: [A, B]
-      duration_s: "well under the 4 s of A"
+      track_order: [tone60, tone10]
+      duration_s: "below 2"
 
   - id: playlist-shuffle
     title: A shuffled playlist plays every entry once per pass
@@ -1656,7 +1659,7 @@ scenarios:
         run:
           signals:
             - {after_log: "streaming: ", signal: HUP}
-            - {after_log_count: {"streaming: ": 2}, signal: TERM}
+            - {after_log_count: {"streaming: ": 3}, signal: TERM}
         expect:
           exit: 0
           log_contains: ["HUP signal received"]
