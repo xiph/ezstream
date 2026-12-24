@@ -372,8 +372,6 @@ intake_feed_(struct intake *s, const struct pollfd *fds)
 	const int	ret = relay_pass(&s->relay, fds);
 	size_t		i;
 
-	if (0 < ret)
-		return;
 	if (0 > ret)
 		log_error("%s: output read error: %s",
 		    s->programs.kinds[STREAMER_DECODER].command,

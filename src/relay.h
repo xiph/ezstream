@@ -20,22 +20,23 @@
 #include <poll.h>
 #include <stddef.h>
 
+/* About 6 s of CD audio: some encoders need seconds of it for an Ogg page. */
+#define RELAY_AHEAD_MAX	(1024UL * 1024UL)
+
 struct relay_encoder {
 	int	input;
 	size_t	left;	/* the end of the data it still needs */
 	int	has_all;
 };
 
-/*
- * Passes on what a decoder writes to every encoder, as fast as the slowest one
- * reads.
- */
+/* Passes on what a decoder writes to every encoder. */
 struct relay {
 	int			 from;
+	int			 has_ended;
 	struct relay_encoder	*encoders;
 	size_t			 num;
-	size_t			 len;
-	char			 data[65536];
+	size_t			 end;
+	char			 data[RELAY_AHEAD_MAX];
 };
 
 void	relay_init(struct relay *, size_t);

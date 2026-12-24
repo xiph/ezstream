@@ -152,6 +152,7 @@ static const char		*spaces;
 static long			 query_ms;
 static int			 refuses;
 static int			 num_pipes;
+static size_t			 num_filled;	/* of the second pipe */
 static int			 num_messages;
 static char			 report[128];
 static char			 reports[1024];
@@ -314,6 +315,8 @@ look_at_encoder_(size_t i)
 	ssize_t n;
 	int	k;
 
+	if (1 == i && 0 < num_filled)
+		return;
 	while (0 <= *input) {
 		n = read(*input, raw, sizeof(raw) - 1);
 		if (0 > n) {
@@ -332,6 +335,30 @@ look_at_encoder_(size_t i)
 			ck_assert_int_eq(raw[k], raw_letter);
 		streams[i].num_read += (int)n;
 	}
+}
+
+static int
+pipe_second_full_(int fds[2])
+{
+	const int	ret = pipe(fds);
+
+	if (2 == ++num_pipes) {
+		ck_assert_int_eq(fcntl(fds[1], F_SETFL, O_NONBLOCK), 0);
+		while (1 == write(fds[1], "x", 1))
+			num_filled++;
+		ck_assert_int_eq(errno, EAGAIN);
+	}
+
+	return (ret);
+}
+
+static void
+empty_second_pipe_(void)
+{
+	char	c;
+
+	for (; 0 < num_filled; num_filled--)
+		ck_assert_int_eq((int)read(streams[1].raw_input, &c, 1), 1);
 }
 
 /* A decoder that writes three times without being told, and then closes. */
@@ -616,7 +643,9 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strcmp(what, "encoder closes")) {
 		ck_assert_int_eq(close(streams[i].raw_input), 0);
 		streams[i].raw_input = -1;
-	} else if (0 == strcmp(what, "encoder")) {
+	} else if (0 == strcmp(what, "encoder reads"))
+		empty_second_pipe_();
+	else if (0 == strcmp(what, "encoder")) {
 		if (script_now() == done_at[number])
 			tell_end_(number, encoder_status);
 	} else if (0 == strcmp(what, "encoder fails"))
@@ -2683,6 +2712,39 @@ START_TEST(test_intake_streams_encoder_ends)
 END_TEST
 
 /* A track has failed only if no stream can play it. */
+/* The first encoder gets everything and ends, while the second one lags. */
+START_TEST(test_intake_streams_one_lags)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "decoder writes" },
+		{ "2000", "decoder closes" },
+		{ "4000", "ended at 5000" },
+		{ "4500", "2 encoder reads" },
+		{ "6000", "2 ended at 5200" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	write_list_("ab");
+	is_lasting = 1;
+	codec_ms[STREAMER_ENCODER] = 3000;
+	codec_ms[STREAMER_ENCODER + 1] = 5500;
+	num_pipes = 0;
+	intake_libc.pipe = pipe_second_full_;
+	expect_(steps, 0, START2 UNTAGGED(0, "a") DECODE(0, PREFIX "a")
+	    ENCODE(0, PREFIX "a") GETS(0, "a") ENCODE2(0, PREFIX "a")
+	    PLAYS2(0, "   1/2   ", "a", 0)
+	    "1000 > decoder writes\n" GETS(1000, "a")
+	    "2000 > decoder closes\n" FED(2000) "4000 > ended at 5000\n"
+	    "4500 > 2 encoder reads\n" GETS2(4500, "aa") FED2(4500)
+	    "6000 > 2 ended at 5200\n" LASTING2(6000, "   2/2   ", "b", 5000)
+	    "6000 > hang-up\n" FED(6000) FED2(6000));
+}
+END_TEST
+
 START_TEST(test_intake_streams_not_started)
 {
 	const struct script_step	steps[] = {
@@ -3456,6 +3518,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_lost);
 	tcase_add_test(tc_intake, test_intake_streams_all_lost);
 	tcase_add_test(tc_intake, test_intake_streams_encoder_ends);
+	tcase_add_test(tc_intake, test_intake_streams_one_lags);
 	tcase_add_test(tc_intake, test_intake_streams_not_started);
 	tcase_add_test(tc_intake, test_intake_streams_left_out);
 	tcase_add_test(tc_intake, test_intake_streams_three);
@@ -3517,6 +3580,7 @@ setup_checked(void)
 	spaces = "";
 	refuses = stops_after = -1;
 	is_lasting = is_silent = 0;
+	num_filled = 0;
 }
 
 void

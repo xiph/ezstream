@@ -1465,12 +1465,14 @@ scenarios:
           stream_extra: "<name>default</name><encoder>Vorbis</encoder>"
           more_streams: "one as Opus and one as MP3, on different mountpoints
             of the second server"
-          blocks: "oggdec, and oggenc, opusenc and lame, with raw audio"
+          blocks: "oggdec, and oggenc, opusenc and lame at 320 kbit/s, with
+            raw audio"
         files: {list.m3u: "{media:tone4.ogg}, twice"}
         expect:
           exit: 0
           server: "every stream has 8 s of audio, and no page or frame arrives
             more than 0.5 s after its end is due"
+          notes: "lame's output fills its pipe much sooner than opusenc's"
       - id: shuffled
         config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle><stream_once>Yes</stream_once>"}
         files: {list.m3u: "{media:A.ogg} to {media:E.ogg}"}
@@ -1528,15 +1530,21 @@ scenarios:
             second connection receives exactly the last two"
       - id: encoder-ends-early
         files:
+          dec.sh: |
+            #!/bin/sh
+            exec head -c 2000000 /dev/zero
           enc.sh: |
             #!/bin/sh
             [ "$1" = one ] || exit 3
-            exec cat
+            cat > /dev/null
+            exec cat {media:D.ogg}
         expect:
           exit: 0
           log_count: {"encoder exited with code 3 before the end of .*/[ABC].ogg: .*/enc.sh two": 3}
-          server: "the first receives all three tracks, the second one
-            nothing"
+          server: "the first receives {media:D.ogg} three times, the second
+            one nothing"
+          notes: "the decoder writes more than a pipe holds, or an encoder
+            that has ended may still seem to get everything"
       - id: others-not-started
         config:
           intake: "as above, with <name>default</name>"
