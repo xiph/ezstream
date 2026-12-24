@@ -57,6 +57,9 @@
 #define INTAKE_MAX_ERRORS	100
 #define INTAKE_PATIENCE_S	2
 
+/* One for each stream, four more, and one for each encoder. */
+#define INTAKE_NUM_FDS(num)	((num) + 4 + (num))
+
 #ifndef EZ_TEST_HOOKS
 static const
 #endif
@@ -74,28 +77,38 @@ enum intake_result {
 	INTAKE_ALONE
 };
 
+struct intake_stream {
+	struct imsgbuf	*channel;
+	cfg_encoder_t	 encoder;
+
+	/* As far as its process has told. */
+	int		 is_connected;
+	int		 is_open;
+	long long	 due;
+
+	int		 input;		/* for the next encoder, or -1 */
+	int		 fd;		/* of the track to send, or -1 */
+	int		 is_feeding;	/* its encoder needs more raw audio */
+};
+
 struct intake {
-	struct imsgbuf	*stream;
+	struct intake_stream	*streams;
+	size_t		 num_streams;
+	struct pollfd	*fds;
 	struct programs  programs;
 	struct relay	 relay;
 	cfg_intake_t	 cfg;
-	cfg_encoder_t	 encoder;
 	int		 is_stdin;
 	int		 is_refreshed;
 	playlist_t	 playlist;
 	unsigned int	 errors;
 
-	/* As far as the stream process has told. */
-	int		 is_connected;
-	int		 is_open;
 	int		 stdin_ended;
-	long long	 due;
 
 	/* From the choice of a track until it is over. */
 	int		 has_track;
 	int		 has_failed;
 	int		 skip;
-	int		 is_feeding;	/* the encoder needs more raw audio */
 
 	int		 reread;
 	int		 query;
@@ -108,9 +121,10 @@ static int	intake_until_query_(const struct intake *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
-static int	intake_note_answer_(struct intake *, struct imsg *);
+static int	intake_note_answer_(struct intake *, struct intake_stream *,
+		    struct imsg *);
 static enum intake_result
-		intake_receive_(struct intake *);
+		intake_receive_(struct intake *, struct intake_stream *);
 static enum intake_result
 		intake_receive_programs_(struct intake *);
 static void	intake_watch_(struct pollfd *, struct imsgbuf *);
@@ -119,15 +133,19 @@ static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
 		intake_wait_for_(struct intake *, const int *, int);
+static enum intake_result
+		intake_wait_for_connections_(struct intake *);
+static enum intake_result
+		intake_wait_for_answers_(struct intake *);
 static void	intake_report_(struct intake *, const char *, const char *);
 static int	intake_is_over_(const struct intake *);
 static enum intake_result
 		intake_wait_for_end_of_(struct intake *, struct program *,
 		    const struct timespec *);
 static enum intake_result
-		intake_let_go_(struct intake *, enum streamer_kind,
-		    enum streamer_kind);
-static void	intake_check_encoder_(const struct intake *, const char *);
+		intake_let_go_(struct intake *, size_t, size_t);
+static void	intake_check_encoder_(const struct intake *, size_t,
+		    const char *);
 static enum intake_result
 		intake_await_(struct intake *, int);
 static enum intake_result
@@ -137,27 +155,27 @@ static enum intake_result
 static enum intake_result
 		intake_query_(struct intake *, const char *);
 static enum intake_result
-		intake_wait_for_start_(struct intake *, enum streamer_kind);
+		intake_wait_for_start_(struct intake *, size_t);
 static enum intake_result
-		intake_decode_(struct intake *, mdata_t, int *);
+		intake_decode_(struct intake *, mdata_t);
 static enum intake_result
-		intake_encode_(struct intake *, mdata_t, int, int *);
+		intake_encode_(struct intake *, size_t, mdata_t);
 static enum intake_result
-		intake_reencode_(struct intake *, mdata_t, int *);
+		intake_reencode_(struct intake *, mdata_t);
 static enum intake_result
-		intake_open_(struct intake *, const char *, mdata_t, int *);
+		intake_open_(struct intake *, const char *, mdata_t);
 static enum intake_result
-		intake_prepare_(struct intake *, const char *, mdata_t *,
-		    int *);
+		intake_prepare_(struct intake *, const char *, mdata_t *);
 static void	intake_describe_position_(struct intake *, char *, size_t);
 static void	intake_log_track_(struct intake *, const char *, mdata_t);
-static int	intake_start_(struct intake *, const char *, mdata_t, int);
+static int	intake_start_(struct intake *, struct intake_stream *,
+		    mdata_t);
 static enum intake_result
 		intake_follow_(struct intake *, const char *);
 static enum intake_result
 		intake_note_error_(struct intake *);
 static enum intake_result
-		intake_stream_(struct intake *, const char *, mdata_t, int);
+		intake_stream_(struct intake *, const char *, mdata_t);
 static enum intake_result
 		intake_play_(struct intake *, const char *);
 static int	intake_prepare_playlist_(struct intake *);
@@ -169,6 +187,8 @@ static enum intake_result
 static enum intake_result
 		intake_walk_(struct intake *);
 static void	intake_wait_for_end_(struct intake *);
+static void	intake_init_stream_(struct intake *, struct intake_stream *,
+		    struct streamer_peer *);
 
 static int
 intake_ms_until_(const struct timespec *due)
@@ -207,6 +227,8 @@ intake_until_query_(const struct intake *s)
 static void
 intake_take_signal_(struct intake *s, int sig)
 {
+	size_t	i;
+
 	switch (sig) {
 	case SIGHUP:
 		s->reread = 1;
@@ -222,8 +244,11 @@ intake_take_signal_(struct intake *s, int sig)
 		if (s->is_stdin)
 			break;
 		log_notice("USR1 signal received: skipping current track");
-		if (s->is_open)
-			child_compose(s->stream, SENDER_SKIP, 0, -1, NULL, 0);
+		for (i = 0; i < s->num_streams; i++) {
+			if (s->streams[i].is_open)
+				child_compose(s->streams[i].channel,
+				    SENDER_SKIP, 0, -1, NULL, 0);
+		}
 		break;
 	default:
 		s->query = s->is_refreshed;
@@ -246,11 +271,12 @@ intake_take_signals_(struct intake *s)
 }
 
 static int
-intake_note_answer_(struct intake *s, struct imsg *msg)
+intake_note_answer_(struct intake *s, struct intake_stream *stream,
+    struct imsg *msg)
 {
 	switch (imsg_get_type(msg)) {
 	case SENDER_CONNECTED:
-		s->is_connected = 1;
+		stream->is_connected = 1;
 		return (0);
 	case SENDER_ENDED:
 		s->stdin_ended = s->is_stdin;
@@ -259,15 +285,15 @@ intake_note_answer_(struct intake *s, struct imsg *msg)
 		s->has_failed = 1;
 		break;
 	case SENDER_LOST:
-		s->is_connected = 0;
-		s->is_feeding = 0;
+		stream->is_connected = 0;
+		stream->is_feeding = 0;
 		break;
 	default:
 		return (-1);
 	}
-	if (0 > imsg_get_data(msg, &s->due, sizeof(s->due)))
+	if (0 > imsg_get_data(msg, &stream->due, sizeof(stream->due)))
 		return (-1);
-	s->is_open = 0;
+	stream->is_open = 0;
 	s->has_track = 0;
 	relay_stop(&s->relay);
 
@@ -275,16 +301,16 @@ intake_note_answer_(struct intake *s, struct imsg *msg)
 }
 
 static enum intake_result
-intake_receive_(struct intake *s)
+intake_receive_(struct intake *s, struct intake_stream *stream)
 {
 	struct imsg	msg;
 	int		ret;
 
-	ret = imsgbuf_read(s->stream);
+	ret = imsgbuf_read(stream->channel);
 	if (0 == ret || (0 > ret && ECONNRESET == errno))
 		return (INTAKE_ALONE);
-	while (0 < ret && 1 == imsgbuf_get(s->stream, &msg)) {
-		if (0 > intake_note_answer_(s, &msg))
+	while (0 < ret && 1 == imsgbuf_get(stream->channel, &msg)) {
+		if (0 > intake_note_answer_(s, stream, &msg))
 			ret = -1;
 		imsg_free(&msg);
 	}
@@ -323,6 +349,7 @@ static void
 intake_feed_(struct intake *s, const struct pollfd *fds)
 {
 	const int	ret = relay_pass(&s->relay, fds);
+	size_t		i;
 
 	if (0 < ret)
 		return;
@@ -330,41 +357,50 @@ intake_feed_(struct intake *s, const struct pollfd *fds)
 		log_error("%s: output read error: %s",
 		    s->programs.kinds[STREAMER_DECODER].command,
 		    strerror(errno));
-	s->is_feeding = 0;
+	for (i = 0; i < s->num_streams; i++)
+		s->streams[i].is_feeding = 0;
 }
 
 /*
  * Waits until something happens, or for so many ms. Nothing else in this
- * process may wait: the stream process may not read for as long as its server
+ * process may wait: a stream process may not read for as long as its server
  * blocks it, and a program may need any time.
  */
 static enum intake_result
 intake_turn_(struct intake *s, int timeout)
 {
+	const size_t		 num = s->num_streams;
+	struct pollfd		*const worker = &s->fds[num];
+	struct pollfd		*const signals = &s->fds[num + 1];
+	struct pollfd		*const answer = &s->fds[num + 2];
+	struct pollfd		*const relay = &s->fds[num + 3];
 	struct program		*const query =
 				    &s->programs.kinds[STREAMER_QUERY];
-	struct pollfd		fds[6];
-	enum intake_result	ret;
+	enum intake_result	 ret = INTAKE_OK;
+	size_t			 i;
 
-	intake_watch_(&fds[0], s->stream);
-	intake_watch_(&fds[1], s->programs.worker);
-	fds[2].fd = worker_signals_fd();
-	fds[2].events = POLLIN;
-	fds[3].fd = query->output;
-	fds[3].events = POLLIN;
-	relay_watch(&s->relay, &fds[4]);
-	if (0 >= intake_libc.poll(fds, 6, timeout))
+	for (i = 0; i < num; i++)
+		intake_watch_(&s->fds[i], s->streams[i].channel);
+	intake_watch_(worker, s->programs.worker);
+	signals->fd = worker_signals_fd();
+	signals->events = POLLIN;
+	answer->fd = query->output;
+	answer->events = POLLIN;
+	relay_watch(&s->relay, relay);
+	if (0 >= intake_libc.poll(s->fds, INTAKE_NUM_FDS(num), timeout))
 		return (INTAKE_OK);
 
-	intake_feed_(s, &fds[4]);
-	(void)imsgbuf_write(s->stream);
+	intake_feed_(s, relay);
+	for (i = 0; i < num; i++)
+		(void)imsgbuf_write(s->streams[i].channel);
 	(void)imsgbuf_write(s->programs.worker);
-	ret = intake_receive_(s);
+	for (i = 0; INTAKE_OK == ret && i < num; i++)
+		ret = intake_receive_(s, &s->streams[i]);
 	if (INTAKE_OK == ret)
 		ret = intake_receive_programs_(s);
-	if (INTAKE_OK == ret && 0 != fds[2].revents)
+	if (INTAKE_OK == ret && 0 != signals->revents)
 		ret = intake_take_signals_(s);
-	if (INTAKE_OK == ret && 0 != fds[3].revents)
+	if (INTAKE_OK == ret && 0 != answer->revents)
 		program_read(query);
 
 	return (ret);
@@ -377,6 +413,31 @@ intake_wait_for_(struct intake *s, const int *state, int value)
 
 	while (INTAKE_OK == ret && value != *state)
 		ret = intake_turn_(s, -1);
+
+	return (ret);
+}
+
+static enum intake_result
+intake_wait_for_connections_(struct intake *s)
+{
+	enum intake_result	ret = INTAKE_OK;
+	size_t			i;
+
+	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++)
+		ret = intake_wait_for_(s, &s->streams[i].is_connected, 1);
+
+	return (ret);
+}
+
+/* Until no stream has a track any more. */
+static enum intake_result
+intake_wait_for_answers_(struct intake *s)
+{
+	enum intake_result	ret = INTAKE_OK;
+	size_t			i;
+
+	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++)
+		ret = intake_wait_for_(s, &s->streams[i].is_open, 0);
 
 	return (ret);
 }
@@ -415,32 +476,33 @@ intake_wait_for_end_of_(struct intake *s, struct program *p,
 	return (ret);
 }
 
-/* Programs that nobody needs any more get some time to end by themselves. */
+/*
+ * Programs that nobody needs any more, by their numbers, get some time to end
+ * by themselves.
+ */
 static enum intake_result
-intake_let_go_(struct intake *s, enum streamer_kind first,
-    enum streamer_kind last)
+intake_let_go_(struct intake *s, size_t first, size_t last)
 {
 	enum intake_result	ret = INTAKE_OK;
 	struct timespec 	due;
-	int			kind;
+	size_t			i;
 
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &due);
 	due.tv_sec += INTAKE_PATIENCE_S;
-	for (kind = (int)first; INTAKE_OK == ret && kind <= (int)last; kind++)
-		ret = intake_wait_for_end_of_(s, &s->programs.kinds[kind],
-		    &due);
+	for (i = first; INTAKE_OK == ret && i <= last; i++)
+		ret = intake_wait_for_end_of_(s, &s->programs.kinds[i], &due);
 
 	return (ret);
 }
 
 /* Not if it got everything, or if ezstream itself has cut it off. */
 static void
-intake_check_encoder_(const struct intake *s, const char *filename)
+intake_check_encoder_(const struct intake *s, size_t i, const char *filename)
 {
 	const struct program	*const encoder =
-				    &s->programs.kinds[STREAMER_ENCODER];
+				    &s->programs.kinds[STREAMER_ENCODER + i];
 
-	if (!s->is_feeding || s->skip || s->has_failed ||
+	if (!s->streams[i].is_feeding || s->skip || s->has_failed ||
 	    PROGRAM_ENDED != encoder->state)
 		return;
 	if (WIFSIGNALED(encoder->status))
@@ -529,26 +591,27 @@ intake_query_(struct intake *s, const char *filename)
 {
 	mdata_t 		md;
 	enum intake_result	ret;
+	size_t			i;
 
 	s->query = 0;
 	log_info("running metadata program: %s", cfg_get_metadata_program());
 	ret = intake_describe_(s, filename, &md);
-	if (NULL != md)
-		sender_compose_metadata(s->stream, md);
-	else if (INTAKE_OK == ret && !intake_is_over_(s))
+	if (NULL == md && INTAKE_OK == ret && !intake_is_over_(s))
 		log_warning("metadata update failed; keeping the current metadata");
+	for (i = 0; NULL != md && i < s->num_streams; i++)
+		sender_compose_metadata(s->streams[i].channel, md);
 	mdata_destroy(&md);
 
 	return (ret);
 }
 
 static enum intake_result
-intake_wait_for_start_(struct intake *s, enum streamer_kind kind)
+intake_wait_for_start_(struct intake *s, size_t number)
 {
 	enum intake_result	ret = INTAKE_OK;
 
 	while (INTAKE_OK == ret &&
-	    PROGRAM_ASKED == s->programs.kinds[kind].state)
+	    PROGRAM_ASKED == s->programs.kinds[number].state)
 		ret = intake_turn_(s, -1);
 
 	return (ret);
@@ -556,12 +619,13 @@ intake_wait_for_start_(struct intake *s, enum streamer_kind kind)
 
 /* Without a decoder, or once the track is over, there is no input. */
 static enum intake_result
-intake_decode_(struct intake *s, mdata_t md, int *input)
+intake_decode_(struct intake *s, mdata_t md)
 {
+	struct intake_stream	*const stream = &s->streams[0];
 	struct program		*const decoder =
 				    &s->programs.kinds[STREAMER_DECODER];
-	enum intake_result	ret;
-	int			fds[2];
+	enum intake_result	 ret;
+	int			 fds[2];
 
 	if (0 > program_ask_decoder(&s->programs, md))
 		return (INTAKE_OK);
@@ -574,67 +638,72 @@ intake_decode_(struct intake *s, mdata_t md, int *input)
 	}
 	relay_start(&s->relay, decoder->output, &fds[1]);
 	decoder->output = -1;
-	s->is_feeding = 1;
-	*input = fds[0];
+	stream->is_feeding = 1;
+	stream->input = fds[0];
 
 	return (INTAKE_OK);
 }
 
 static enum intake_result
-intake_encode_(struct intake *s, mdata_t md, int input, int *fd)
+intake_encode_(struct intake *s, size_t i, mdata_t md)
 {
+	struct intake_stream	*const stream = &s->streams[i];
 	struct program		*const encoder =
-				    &s->programs.kinds[STREAMER_ENCODER];
-	enum intake_result	ret;
+				    &s->programs.kinds[STREAMER_ENCODER + i];
+	const int		 input = stream->input;
+	enum intake_result	 ret;
 
-	if (0 > program_ask_encoder(&s->programs, 0, md, input))
+	stream->input = -1;
+	if (0 > program_ask_encoder(&s->programs, i, md, input))
 		return (INTAKE_OK);
-	ret = intake_wait_for_start_(s, STREAMER_ENCODER);
+	ret = intake_wait_for_start_(s, STREAMER_ENCODER + i);
 	if (INTAKE_OK != ret)
 		return (ret);
-	*fd = encoder->output;
+	stream->fd = encoder->output;
 	encoder->output = -1;
 
 	return (INTAKE_OK);
 }
 
 static enum intake_result
-intake_reencode_(struct intake *s, mdata_t md, int *fd)
+intake_reencode_(struct intake *s, mdata_t md)
 {
-	enum intake_result	ret;
-	int			input = -1;
+	enum intake_result	ret = intake_decode_(s, md);
+	size_t			i;
 
-	if (cfg_encoder_reads_files(s->encoder))
-		return (intake_encode_(s, md, -1, fd));
-	ret = intake_decode_(s, md, &input);
-	if (INTAKE_OK != ret || 0 > input)
-		return (ret);
+	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++) {
+		if (0 <= s->streams[i].input)
+			ret = intake_encode_(s, i, md);
+	}
 
-	return (intake_encode_(s, md, input, fd));
+	return (ret);
 }
 
+/* Only what a decoder writes can go to several streams. */
 static enum intake_result
-intake_open_(struct intake *s, const char *filename, mdata_t md, int *fd)
+intake_open_(struct intake *s, const char *filename, mdata_t md)
 {
-	enum intake_result	ret = INTAKE_OK;
+	struct intake_stream	*const first = &s->streams[0];
+	enum intake_result	 ret = INTAKE_OK;
 
-	if (NULL != s->encoder)
-		ret = intake_reencode_(s, md, fd);
-	else {
+	if (NULL == first->encoder) {
 		intake_report_(s, "file ", filename);
-		*fd = open(filename, O_RDONLY);
-		if (0 > *fd)
+		first->fd = open(filename, O_RDONLY);
+		if (0 > first->fd)
 			log_error("%s: %s", filename, strerror(errno));
 		intake_report_(s, "", "");
-	}
-	s->has_failed = 0 > *fd && !intake_is_over_(s);
+	} else if (cfg_encoder_reads_files(first->encoder))
+		ret = intake_encode_(s, 0, md);
+	else
+		ret = intake_reencode_(s, md);
+	s->has_failed = 0 > first->fd && !intake_is_over_(s);
 
 	return (ret);
 }
 
 /* Nobody describes standard input without a metadata program. */
 static enum intake_result
-intake_prepare_(struct intake *s, const char *filename, mdata_t *md, int *fd)
+intake_prepare_(struct intake *s, const char *filename, mdata_t *md)
 {
 	enum intake_result	 ret;
 	char			*extension;
@@ -656,7 +725,7 @@ intake_prepare_(struct intake *s, const char *filename, mdata_t *md, int *fd)
 	if (s->has_failed || s->is_stdin)
 		return (INTAKE_OK);
 
-	return (intake_open_(s, filename, *md, fd));
+	return (intake_open_(s, filename, *md));
 }
 
 static void
@@ -694,12 +763,14 @@ intake_log_track_(struct intake *s, const char *filename, mdata_t md)
 }
 
 static int
-intake_start_(struct intake *s, const char *filename, mdata_t md, int fd)
+intake_start_(struct intake *s, struct intake_stream *stream, mdata_t md)
 {
 	char	position[PATH_MAX];
+	int	fd = stream->fd;
 
+	stream->fd = -1;
 	/* The stream process may still have standard input. */
-	if (s->is_stdin && !s->is_open) {
+	if (s->is_stdin && !stream->is_open) {
 		fd = dup(STDIN_FILENO);
 		if (0 > fd) {
 			log_error("standard input: %s", strerror(errno));
@@ -707,12 +778,12 @@ intake_start_(struct intake *s, const char *filename, mdata_t md, int fd)
 		}
 	}
 	intake_describe_position_(s, position, sizeof(position));
-	if (0 > sender_compose_track(s->stream, fd, s->due, position, md)) {
+	if (0 > sender_compose_track(stream->channel, fd, stream->due,
+	    position, md)) {
 		(void)close(fd);
 		return (-1);
 	}
-	s->is_open = 1;
-	intake_log_track_(s, filename, md);
+	stream->is_open = 1;
 
 	return (0);
 }
@@ -731,7 +802,7 @@ intake_follow_(struct intake *s, const char *filename)
 	if (INTAKE_OK != ret || s->is_stdin)
 		return (ret);
 
-	return (intake_wait_for_(s, &s->is_open, 0));
+	return (intake_wait_for_answers_(s));
 }
 
 static enum intake_result
@@ -745,21 +816,25 @@ intake_note_error_(struct intake *s)
 }
 
 static enum intake_result
-intake_stream_(struct intake *s, const char *filename, mdata_t md, int fd)
+intake_stream_(struct intake *s, const char *filename, mdata_t md)
 {
-	enum intake_result	ret;
+	struct intake_stream	*stream;
+	enum intake_result	 ret;
+	size_t			 i;
 
 	/* A file access may have taken a while. */
 	ret = intake_turn_(s, 0);
-	if (INTAKE_OK != ret || s->has_failed || intake_is_over_(s)) {
-		if (0 <= fd)
-			(void)close(fd);
+	for (i = 0; i < s->num_streams; i++) {
+		stream = &s->streams[i];
+		if (INTAKE_OK == ret && !s->has_failed && !intake_is_over_(s))
+			s->has_failed = 0 > intake_start_(s, stream, md);
+		if (0 <= stream->fd)
+			(void)close(stream->fd);
+		stream->fd = -1;
+	}
+	if (INTAKE_OK != ret || s->has_failed || intake_is_over_(s))
 		return (ret);
-	}
-	if (0 > intake_start_(s, filename, md, fd)) {
-		s->has_failed = 1;
-		return (INTAKE_OK);
-	}
+	intake_log_track_(s, filename, md);
 
 	return (intake_follow_(s, filename));
 }
@@ -769,7 +844,7 @@ intake_play_(struct intake *s, const char *filename)
 {
 	mdata_t 		md = NULL;
 	enum intake_result	ret;
-	int			fd = -1;
+	size_t			i;
 
 	/* What has been waiting is not about this track. */
 	ret = intake_turn_(s, 0);
@@ -778,25 +853,28 @@ intake_play_(struct intake *s, const char *filename)
 	s->has_track = 1;
 	s->skip = 0;
 	s->has_failed = 0;
-	ret = intake_prepare_(s, filename, &md, &fd);
+	ret = intake_prepare_(s, filename, &md);
 	if (INTAKE_OK == ret)
-		ret = intake_stream_(s, filename, md, fd);
+		ret = intake_stream_(s, filename, md);
 	mdata_destroy(&md);
 	s->has_track = 0;
 	relay_stop(&s->relay);
 	if (INTAKE_OK == ret)
-		ret = intake_let_go_(s, STREAMER_DECODER, STREAMER_ENCODER);
+		ret = intake_let_go_(s, STREAMER_DECODER,
+		    STREAMER_ENCODER + s->num_streams - 1);
 	if (INTAKE_OK != ret)
 		return (ret);
-	intake_check_encoder_(s, filename);
+	for (i = 0; i < s->num_streams; i++) {
+		intake_check_encoder_(s, i, filename);
+		program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
+	}
 	program_forget(&s->programs.kinds[STREAMER_DECODER]);
-	program_forget(&s->programs.kinds[STREAMER_ENCODER]);
 
 	if (s->has_failed)
 		return (intake_note_error_(s));
 	s->errors = 0;
 
-	return (intake_wait_for_(s, &s->is_connected, 1));
+	return (intake_wait_for_connections_(s));
 }
 
 static int
@@ -913,42 +991,63 @@ intake_walk_(struct intake *s)
 }
 
 /*
- * The worker kills the stream process as soon as this one ends with an error.
- * It has no track, so it disconnects at once if the channel ends before.
+ * The worker kills the stream processes as soon as this one ends with an
+ * error. They have no track, so they disconnect at once if the channel ends
+ * before.
  */
 static void
 intake_wait_for_end_(struct intake *s)
 {
-	(void)shutdown(s->stream->fd, SHUT_WR);
+	size_t	i;
+
+	for (i = 0; i < s->num_streams; i++)
+		(void)shutdown(s->streams[i].channel->fd, SHUT_WR);
 	while (INTAKE_OK == intake_turn_(s, -1))
 		;
 }
 
-int
-intake_run(struct imsgbuf *stream, struct imsgbuf *worker)
+static void
+intake_init_stream_(struct intake *s, struct intake_stream *stream,
+    struct streamer_peer *peer)
 {
 	const cfg_stream_t	 cfg_stream = cfg_stream_list_get(
-				     cfg_get_streams(), CFG_DEFAULT);
-	const char		*name = cfg_stream_get_intake(cfg_stream);
+				     cfg_get_streams(), peer->stream);
 	const char		*encoder = cfg_stream_get_encoder(cfg_stream);
+
+	stream->channel = &peer->channel;
+	(void)fcntl(stream->channel->fd, F_SETFL, O_NONBLOCK);
+	if (!s->is_stdin && NULL != encoder)
+		stream->encoder = cfg_encoder_list_find(cfg_get_encoders(),
+		    encoder);
+	stream->input = stream->fd = -1;
+}
+
+/* All streams have the same intake. */
+int
+intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
+{
+	const char		*name = cfg_stream_get_intake(
+				     cfg_stream_list_get(cfg_get_streams(),
+				     peers[0].stream));
 	struct intake		*s = xcalloc(1UL, sizeof(*s));
 	enum intake_result	 ret;
+	size_t			 i;
 
-	s->stream = stream;
-	program_init(&s->programs, worker, 1);
-	relay_init(&s->relay, 1);
+	s->num_streams = (size_t)num;
+	s->streams = xcalloc(s->num_streams, sizeof(*s->streams));
+	s->fds = xcalloc(INTAKE_NUM_FDS(s->num_streams), sizeof(*s->fds));
+	program_init(&s->programs, worker, s->num_streams);
+	relay_init(&s->relay, s->num_streams);
 	s->cfg = cfg_intake_list_get(cfg_get_intakes(),
 	    NULL != name ? name : CFG_DEFAULT);
 	s->is_stdin = cfg_intake_reads_stdin(s->cfg);
-	if (!s->is_stdin && NULL != encoder)
-		s->encoder = cfg_encoder_list_find(cfg_get_encoders(),
-		    encoder);
 	s->is_refreshed = NULL != cfg_get_metadata_program() &&
 	    !cfg_get_metadata_no_updates();
-	(void)fcntl(stream->fd, F_SETFL, O_NONBLOCK);
+	for (i = 0; i < s->num_streams; i++)
+		intake_init_stream_(s, &s->streams[i], &peers[i]);
 	(void)fcntl(worker->fd, F_SETFL, O_NONBLOCK);
 
-	ret = intake_wait_for_(s, &s->is_connected, 1);
+	ret = intake_wait_for_connections_(s);
 	while (INTAKE_OK == ret && !s->stdin_ended) {
 		if (cfg_intake_reads_playlist(s->cfg))
 			ret = intake_walk_(s);
@@ -958,11 +1057,13 @@ intake_run(struct imsgbuf *stream, struct imsgbuf *worker)
 		if (cfg_intake_get_stream_once(s->cfg))
 			break;
 	}
-	if (INTAKE_FAILED == ret && !s->is_open)
+	if (INTAKE_FAILED == ret && !s->streams[0].is_open)
 		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
 	program_exit(&s->programs);
 	relay_destroy(&s->relay);
+	xfree(s->fds);
+	xfree(s->streams);
 	xfree(s);
 
 	return (INTAKE_FAILED == ret || INTAKE_INVALID == ret);

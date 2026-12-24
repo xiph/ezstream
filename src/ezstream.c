@@ -103,7 +103,7 @@ run_intake(char *argv[])
 		return (ez_shutdown(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
-	ret = intake_run(&streams[0].channel, &worker);
+	ret = intake_run(streams, num, &worker);
 	streamer_exit(streams, num);
 
 	return (ez_shutdown(ret));

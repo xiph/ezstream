@@ -708,9 +708,12 @@ static const struct script	 other_end = { act_, look_, hang_up_ };
 static int
 run_with_(const struct script *other, const struct script_step *steps)
 {
-	struct imsgbuf	channel, programs;
-	char		number[16];
-	int		pair[2], workers[2], ret;
+	char			name[] = CFG_DEFAULT;
+	struct streamer_peer	stream;
+	struct imsgbuf		*const channel = &stream.channel;
+	struct imsgbuf		programs;
+	char			number[16];
+	int			pair[2], workers[2], ret;
 
 	script_start(other, steps);
 	deaf = is_stopped = 0;
@@ -725,10 +728,10 @@ run_with_(const struct script *other, const struct script_step *steps)
 	polled = NULL;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
 	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
-	ck_assert_int_eq(imsgbuf_init(&channel, pair[1]), 0);
+	ck_assert_int_eq(imsgbuf_init(channel, pair[1]), 0);
 	imsgbuf_allow_fdpass(&peer);
-	imsgbuf_allow_fdpass(&channel);
-	ck_assert_int_eq(imsgbuf_set_maxsize(&channel, SENDER_MSG_MAX), 0);
+	imsgbuf_allow_fdpass(channel);
+	ck_assert_int_eq(imsgbuf_set_maxsize(channel, SENDER_MSG_MAX), 0);
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, workers), 0);
 	ck_assert_int_eq(fcntl(workers[0], F_SETFL, O_NONBLOCK), 0);
 	ck_assert_int_eq(imsgbuf_init(&worker, workers[0]), 0);
@@ -741,14 +744,15 @@ run_with_(const struct script *other, const struct script_step *steps)
 	(void)snprintf(number, sizeof(number), "%d", signals[0]);
 	ck_assert_int_eq(worker_take_signals(number), 0);
 
-	ret = intake_run(&channel, &programs);
+	stream.stream = name;
+	ret = intake_run(&stream, 1, &programs);
 	if (0 > fcntl(STDIN_FILENO, F_GETFD))
 		ck_assert_int_eq(open("/dev/null", O_RDONLY), STDIN_FILENO);
 
 	other->look();
 	if (0 <= peer.fd)
 		hang_up_();
-	imsgbuf_clear(&channel);
+	imsgbuf_clear(channel);
 	ck_assert_int_eq(close(pair[1]), 0);
 	imsgbuf_clear(&worker);
 	imsgbuf_clear(&programs);

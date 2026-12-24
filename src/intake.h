@@ -18,7 +18,8 @@
 #define EZ_INTAKE_H
 
 struct imsgbuf;
+struct streamer_peer;
 
-int	intake_run(struct imsgbuf *, struct imsgbuf *);
+int	intake_run(struct streamer_peer *, int, struct imsgbuf *);
 
 #endif /* EZ_INTAKE_H */
