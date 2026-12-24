@@ -1057,7 +1057,6 @@ START_TEST(test_process_start_shell)
 }
 END_TEST
 
-/* The worker ignores these, but a program has to deal with them itself. */
 START_TEST(test_process_start_shell_input)
 {
 	int	in[2], num_fds, fd;
@@ -1078,6 +1077,7 @@ START_TEST(test_process_start_shell_input)
 }
 END_TEST
 
+/* The worker ignores these, but a program has to deal with them itself. */
 START_TEST(test_process_start_shell_signals)
 {
 	static const struct {
