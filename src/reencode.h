@@ -17,12 +17,14 @@
 #ifndef EZ_REENCODE_H
 #define EZ_REENCODE_H
 
+#include <stddef.h>
+
 #include "cfg.h"
 #include "mdata.h"
 
-char *	reencode_build_decoder(const char *, const char *, cfg_stream_t,
-	    mdata_t);
-char *	reencode_build_encoder(const char *, const char *, cfg_stream_t,
+char *	reencode_build_decoder(const char *, const char *,
+	    const cfg_encoder_t *, size_t, mdata_t);
+char *	reencode_build_encoder(const char *, const char *, cfg_encoder_t,
 	    mdata_t);
 
 #endif /* EZ_REENCODE_H */

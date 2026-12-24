@@ -109,7 +109,7 @@ static long			 answer_at;
 static uint32_t 		 request;
 static long			 codec_ms[STREAMER_ENCODER + 1];
 static int			 encoder_status;
-static long			 done_at[STREAMER_NUM_KINDS];
+static long			 done_at[STREAMER_ENCODER + 1];
 static int			 is_silent;
 static int			 is_lasting;
 static long			 raw_ms;

@@ -246,7 +246,7 @@ START_TEST(test_program_reencode)
 	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
 
 	ck_assert_int_eq(pipe(input), 0);
-	ck_assert_int_eq(program_ask_encoder(&programs, md, input[0]), 0);
+	ck_assert_int_eq(program_ask_encoder(&programs, 0, md, input[0]), 0);
 	fd = expect_request_(STREAMER_ENCODE, 0, data, len);
 	write_(input[1], "x", 1);
 	ck_assert_int_eq((int)read(fd, &c, 1), 1);
@@ -270,11 +270,49 @@ START_TEST(test_program_reencode)
 	ck_assert_int_eq(close(outputs[0]), 0);
 	ck_assert_int_eq(close(outputs[1]), 0);
 
-	ck_assert_int_eq(program_ask_encoder(&programs, md, -1), 0);
+	ck_assert_int_eq(program_ask_encoder(&programs, 0, md, -1), 0);
 	mdata_destroy(&md);
 	ck_assert_int_eq(expect_request_(STREAMER_PLAYLIST, 0, NULL, 0), -1);
 	ck_assert_int_eq(expect_request_(STREAMER_ENCODE, 0, data, len), -1);
 	free(data);
+}
+END_TEST
+
+/* The encoders of all streams run side by side, and don't end in order. */
+START_TEST(test_program_encoders)
+{
+	const char	*commands[] = { "one", "two", "three" };
+	const int	 order[] = { 1, 2, 0 };
+	const char	*strings[6] = { "/a.ogg", NULL, NULL, NULL, "t", NULL };
+	char		*data;
+	size_t		 len, i;
+	mdata_t 	 md;
+	int		 outputs[3], n;
+
+	data = hooks_pack(&len, -1, strings);
+	md = mdata_unpack(data, len);
+	for (i = 0; i < 3; i++) {
+		ck_assert_int_eq(program_ask_encoder(&programs, i, md, -1),
+		    0);
+		ck_assert_int_eq(expect_request_(STREAMER_ENCODE, (uint32_t)i,
+		    data, len), -1);
+		outputs[i] = start_(commands[i]);
+	}
+	mdata_destroy(&md);
+	free(data);
+	for (n = 0; n < 3; n++) {
+		ck_assert_int_eq(encoder[order[n]].state, PROGRAM_RUNNING);
+		end_((enum streamer_kind)(STREAMER_ENCODER + order[n]),
+		    order[n] * 256);
+		ck_assert_int_eq(encoder[order[n]].state, PROGRAM_ENDED);
+	}
+	for (i = 0; i < 3; i++) {
+		ck_assert_str_eq(encoder[i].command, commands[i]);
+		ck_assert_int_eq(encoder[i].status, (int)i * 256);
+		ck_assert_int_eq(close(outputs[i]), 0);
+	}
+	ck_assert_int_eq(decoder->state, PROGRAM_NONE);
+	ck_assert_int_eq(query->state, PROGRAM_NONE);
 }
 END_TEST
 
@@ -299,12 +337,12 @@ START_TEST(test_program_reencode_long_metadata)
 		free(data);
 		ck_assert_int_eq(program_ask_decoder(&programs, md),
 		    more ? -1 : 0);
-		ck_assert_int_eq(program_ask_encoder(&programs, md, -1),
+		ck_assert_int_eq(program_ask_encoder(&programs, 0, md, -1),
 		    more ? -1 : 0);
 		ck_assert_int_eq(encoder->state, PROGRAM_ASKED);
 		if (more) {
 			ck_assert_int_eq(pipe(input), 0);
-			ck_assert_int_eq(program_ask_encoder(&programs, md,
+			ck_assert_int_eq(program_ask_encoder(&programs, 0, md,
 			    input[0]), -1);
 			ck_assert_int_eq(fcntl(input[0], F_GETFD), -1);
 			ck_assert_int_eq(close(input[1]), 0);
@@ -411,6 +449,7 @@ program_suite(void)
 	tcase_add_test(tc_program, test_program_query_lines);
 	tcase_add_test(tc_program, test_program_query_unreadable);
 	tcase_add_test(tc_program, test_program_reencode);
+	tcase_add_test(tc_program, test_program_encoders);
 	tcase_add_test(tc_program, test_program_reencode_long_metadata);
 	tcase_add_test(tc_program, test_program_not_started);
 	tcase_add_test(tc_program, test_program_let_go);
@@ -440,7 +479,7 @@ setup_checked(void)
 	imsgbuf_allow_fdpass(&worker);
 	ck_assert_int_eq(imsgbuf_set_maxsize(&channel, STREAMER_MSG_MAX), 0);
 	memset(&programs, 0xff, sizeof(programs));
-	program_init(&programs, &channel);
+	program_init(&programs, &channel, 3);
 	decoder = &programs.kinds[STREAMER_DECODER];
 	encoder = &programs.kinds[STREAMER_ENCODER];
 	query = &programs.kinds[STREAMER_QUERY];

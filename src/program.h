@@ -45,14 +45,15 @@ struct program {
 struct programs {
 	struct imsgbuf	*worker;
 	struct program	*asked;
-	struct program	 kinds[STREAMER_NUM_KINDS];
+	struct program	*kinds;		/* as numbered by streamer_kind */
+	size_t		 num;
 };
 
-void	program_init(struct programs *, struct imsgbuf *);
+void	program_init(struct programs *, struct imsgbuf *, size_t);
 void	program_exit(struct programs *);
 
 int	program_ask_decoder(struct programs *, mdata_t);
-int	program_ask_encoder(struct programs *, mdata_t, int);
+int	program_ask_encoder(struct programs *, size_t, mdata_t, int);
 void	program_ask_metadata(struct programs *, enum mdata_request);
 void	program_ask_playlist(struct programs *);
 int	program_receive(struct programs *);

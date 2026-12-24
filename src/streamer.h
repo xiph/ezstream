@@ -27,12 +27,14 @@ enum streamer_role {
 	STREAMER_NONE
 };
 
-/* One program of each kind may run, besides those that were let go. */
+/*
+ * A program's number. One of each may run, besides those that were let go.
+ * STREAMER_ENCODER is the first stream's; those of the others follow.
+ */
 enum streamer_kind {
-	STREAMER_DECODER,
-	STREAMER_ENCODER,
 	STREAMER_QUERY,
-	STREAMER_NUM_KINDS
+	STREAMER_DECODER,
+	STREAMER_ENCODER
 };
 
 /* Far more than any command that a system runs. */

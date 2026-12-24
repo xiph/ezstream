@@ -32,40 +32,16 @@
 /* The smallest Linux limit for a single exec argument, NUL included. */
 #define REENCODE_CMD_SIZE_MAX	(128UL * 1024UL)
 
-static cfg_encoder_t
-		reencode_encoder_(cfg_stream_t);
-static cfg_decoder_t
-		reencode_decoder_(cfg_encoder_t, const char *);
-static int	reencode_uses_title_(cfg_encoder_t, cfg_decoder_t);
+static int	reencode_has_title_(const char *);
 static char *	reencode_quote_(const char *);
 static char *	reencode_songinfo_(mdata_t, int);
 static char *	reencode_expand_(const char *, const char *, mdata_t, int);
 static char *	reencode_limit_(char *, const char *);
 
-static cfg_encoder_t
-reencode_encoder_(cfg_stream_t s)
-{
-	return (cfg_encoder_list_find(cfg_get_encoders(),
-	    cfg_stream_get_encoder(s)));
-}
-
-/* Returns NULL if there is none, or if the encoder doesn't need one. */
-static cfg_decoder_t
-reencode_decoder_(cfg_encoder_t encoder, const char *extension)
-{
-	if (cfg_encoder_reads_files(encoder))
-		return (NULL);
-
-	return (cfg_decoder_list_findext(cfg_get_decoders(), extension));
-}
-
 static int
-reencode_uses_title_(cfg_encoder_t encoder, cfg_decoder_t decoder)
+reencode_has_title_(const char *program)
 {
-	return (NULL != strstr(cfg_encoder_get_program(encoder),
-	    PLACEHOLDER_TITLE) ||
-	    (NULL != decoder && NULL != strstr(cfg_decoder_get_program(decoder),
-	    PLACEHOLDER_TITLE)));
+	return (NULL != strstr(program, PLACEHOLDER_TITLE));
 }
 
 static char *
@@ -146,41 +122,50 @@ reencode_limit_(char *cmd, const char *filename)
 	return (NULL);
 }
 
+/* For all of these encoders. One that is NULL doesn't count. */
 char *
 reencode_build_decoder(const char *extension, const char *filename,
-    cfg_stream_t cfg_stream, mdata_t md)
+    const cfg_encoder_t *encoders, size_t num, mdata_t md)
 {
-	const cfg_encoder_t	encoder = reencode_encoder_(cfg_stream);
-	const cfg_decoder_t	decoder = reencode_decoder_(encoder,
-				    extension);
+	const cfg_decoder_t	decoder = cfg_decoder_list_findext(
+				    cfg_get_decoders(), extension);
+	const char		*program;
+	size_t			 i;
+	int			 uses_title;
 
 	if (NULL == decoder) {
 		log_error("cannot decode: %s: unsupported file extension %s",
 		    filename, extension);
 		return (NULL);
 	}
+	program = cfg_decoder_get_program(decoder);
+	uses_title = reencode_has_title_(program);
+	for (i = 0; i < num && !uses_title; i++)
+		uses_title = NULL != encoders[i] &&
+		    reencode_has_title_(cfg_encoder_get_program(encoders[i]));
 
-	return (reencode_limit_(reencode_expand_(
-	    cfg_decoder_get_program(decoder), filename, md,
-	    reencode_uses_title_(encoder, decoder)), filename));
+	return (reencode_limit_(reencode_expand_(program, filename, md,
+	    uses_title), filename));
 }
 
 char *
 reencode_build_encoder(const char *extension, const char *filename,
-    cfg_stream_t cfg_stream, mdata_t md)
+    cfg_encoder_t encoder, mdata_t md)
 {
-	const cfg_encoder_t	encoder = reencode_encoder_(cfg_stream);
-	const cfg_decoder_t	decoder = reencode_decoder_(encoder,
-				    extension);
+	const int		 reads_files = cfg_encoder_reads_files(encoder);
+	const char		*program = cfg_encoder_get_program(encoder);
+	const cfg_decoder_t	 decoder = reads_files ? NULL :
+				    cfg_decoder_list_findext(
+				    cfg_get_decoders(), extension);
 
-	if (cfg_encoder_reads_files(encoder) &&
-	    !cfg_encoder_extsupport(encoder, extension)) {
+	if (reads_files && !cfg_encoder_extsupport(encoder, extension)) {
 		log_error("cannot encode: %s: unsupported file extension %s",
 		    filename, extension);
 		return (NULL);
 	}
 
-	return (reencode_limit_(reencode_expand_(
-	    cfg_encoder_get_program(encoder), filename, md,
-	    reencode_uses_title_(encoder, decoder)), filename));
+	return (reencode_limit_(reencode_expand_(program, filename, md,
+	    reencode_has_title_(program) || (NULL != decoder &&
+	    reencode_has_title_(cfg_decoder_get_program(decoder)))),
+	    filename));
 }

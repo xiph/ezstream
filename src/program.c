@@ -35,10 +35,10 @@
 #include "xalloc.h"
 
 static void	program_close_(struct program *);
-static void	program_ask_(struct programs *, enum streamer_kind,
-		    enum streamer_msg, uint32_t, int, const char *, size_t);
-static int	program_ask_codec_(struct programs *, enum streamer_kind,
-		    enum streamer_msg, mdata_t, int);
+static void	program_ask_(struct programs *, size_t, enum streamer_msg,
+		    uint32_t, int, const char *, size_t);
+static int	program_ask_codec_(struct programs *, size_t,
+		    enum streamer_msg, uint32_t, mdata_t, int);
 static void	program_ask_for_line_(struct programs *, enum streamer_msg,
 		    uint32_t, size_t);
 static void	program_log_command_(const struct programs *, const char *);
@@ -48,23 +48,26 @@ static void	program_note_end_(struct program *, struct imsg *);
 static int	program_note_(struct programs *, struct imsg *);
 
 void
-program_init(struct programs *p, struct imsgbuf *worker)
+program_init(struct programs *p, struct imsgbuf *worker, size_t num_streams)
 {
-	int	kind;
+	size_t	i;
 
 	memset(p, 0, sizeof(*p));
 	p->worker = worker;
-	for (kind = 0; kind < STREAMER_NUM_KINDS; kind++)
-		p->kinds[kind].output = -1;
+	p->num = STREAMER_ENCODER + num_streams;
+	p->kinds = xcalloc(p->num, sizeof(*p->kinds));
+	for (i = 0; i < p->num; i++)
+		p->kinds[i].output = -1;
 }
 
 void
 program_exit(struct programs *p)
 {
-	int	kind;
+	size_t	i;
 
-	for (kind = 0; kind < STREAMER_NUM_KINDS; kind++)
-		program_forget(&p->kinds[kind]);
+	for (i = 0; i < p->num; i++)
+		program_forget(&p->kinds[i]);
+	xfree(p->kinds);
 }
 
 static void
@@ -75,12 +78,12 @@ program_close_(struct program *p)
 	p->output = -1;
 }
 
-/* The worker lets the previous program of this kind go. */
+/* The worker lets the previous program with this number go. */
 static void
-program_ask_(struct programs *p, enum streamer_kind kind,
-    enum streamer_msg type, uint32_t id, int fd, const char *data, size_t len)
+program_ask_(struct programs *p, size_t number, enum streamer_msg type,
+    uint32_t id, int fd, const char *data, size_t len)
 {
-	p->asked = &p->kinds[kind];
+	p->asked = &p->kinds[number];
 	program_forget(p->asked);
 	p->asked->state = PROGRAM_ASKED;
 	child_compose(p->worker, type, id, fd, data, len);
@@ -96,8 +99,8 @@ program_ask_for_line_(struct programs *p, enum streamer_msg type,
 }
 
 static int
-program_ask_codec_(struct programs *p, enum streamer_kind kind,
-    enum streamer_msg type, mdata_t md, int fd)
+program_ask_codec_(struct programs *p, size_t number, enum streamer_msg type,
+    uint32_t id, mdata_t md, int fd)
 {
 	char	*data;
 	size_t	 len;
@@ -109,7 +112,7 @@ program_ask_codec_(struct programs *p, enum streamer_kind kind,
 		xfree(data);
 		return (-1);
 	}
-	program_ask_(p, kind, type, 0, fd, data, len);
+	program_ask_(p, number, type, id, fd, data, len);
 	xfree(data);
 
 	return (0);
@@ -119,19 +122,20 @@ program_ask_codec_(struct programs *p, enum streamer_kind kind,
 int
 program_ask_decoder(struct programs *p, mdata_t md)
 {
-	return (program_ask_codec_(p, STREAMER_DECODER, STREAMER_DECODE, md,
-	    -1));
+	return (program_ask_codec_(p, STREAMER_DECODER, STREAMER_DECODE, 0,
+	    md, -1));
 }
 
 /*
- * Takes over the descriptor of the encoder's input, which is -1 if it reads
- * the file itself. Returns -1 if there is too much metadata.
+ * Asks for the encoder of a stream, counted from 0. Takes over the descriptor
+ * of its input, which is -1 if it reads the file itself. Returns -1 if there
+ * is too much metadata.
  */
 int
-program_ask_encoder(struct programs *p, mdata_t md, int input)
+program_ask_encoder(struct programs *p, size_t stream, mdata_t md, int input)
 {
-	const int	ret = program_ask_codec_(p, STREAMER_ENCODER,
-			    STREAMER_ENCODE, md, input);
+	const int	ret = program_ask_codec_(p, STREAMER_ENCODER + stream,
+			    STREAMER_ENCODE, (uint32_t)stream, md, input);
 
 	if (0 > ret && 0 <= input)
 		(void)close(input);

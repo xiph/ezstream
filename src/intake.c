@@ -587,7 +587,7 @@ intake_encode_(struct intake *s, mdata_t md, int input, int *fd)
 				    &s->programs.kinds[STREAMER_ENCODER];
 	enum intake_result	ret;
 
-	if (0 > program_ask_encoder(&s->programs, md, input))
+	if (0 > program_ask_encoder(&s->programs, 0, md, input))
 		return (INTAKE_OK);
 	ret = intake_wait_for_start_(s, STREAMER_ENCODER);
 	if (INTAKE_OK != ret)
@@ -935,7 +935,7 @@ intake_run(struct imsgbuf *stream, struct imsgbuf *worker)
 	enum intake_result	 ret;
 
 	s->stream = stream;
-	program_init(&s->programs, worker);
+	program_init(&s->programs, worker, 1);
 	relay_init(&s->relay, 1);
 	s->cfg = cfg_intake_list_get(cfg_get_intakes(),
 	    NULL != name ? name : CFG_DEFAULT);

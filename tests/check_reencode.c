@@ -16,9 +16,10 @@
 #define SONGINFO	"'test artist - test title - test album'"
 #define SIZE_MAX_CMD	(128UL * 1024UL)
 
-static cfg_stream_t	stream_with_encoder_(const char *);
+static cfg_encoder_t	encoder_(const char *, const char *);
 static void		decoder_(const char *, const char *);
-static void		expect_(cfg_stream_t, const char *, const char *);
+static void		expect_encoder_(cfg_encoder_t, const char *);
+static void		expect_(cfg_encoder_t, const char *, const char *);
 static char *		repeat_(char, size_t);
 static void		expect_too_long_(char *, const char *);
 
@@ -28,19 +29,16 @@ void	teardown_checked(void);
 
 static mdata_t		md;
 
-static cfg_stream_t
-stream_with_encoder_(const char *program)
+static cfg_encoder_t
+encoder_(const char *name, const char *program)
 {
-	cfg_stream_list_t	streams = cfg_get_streams();
 	cfg_encoder_list_t	encoders = cfg_get_encoders();
-	cfg_stream_t		s = cfg_stream_list_get(streams, "test-stream");
+	cfg_encoder_t		e = cfg_encoder_list_get(encoders, name);
 
-	ck_assert_int_eq(cfg_stream_set_encoder(s, streams, "test-encoder",
-	    NULL), 0);
-	ck_assert_int_eq(cfg_encoder_set_program(cfg_encoder_list_get(encoders,
-	    "test-encoder"), encoders, program, NULL), 0);
+	ck_assert_int_eq(cfg_encoder_set_program(e, encoders, program, NULL),
+	    0);
 
-	return (s);
+	return (e);
 }
 
 static void
@@ -56,16 +54,24 @@ decoder_(const char *program, const char *ext)
 }
 
 static void
-expect_(cfg_stream_t s, const char *decoder, const char *encoder)
+expect_encoder_(cfg_encoder_t e, const char *encoder)
 {
 	char	*cmd;
 
-	cmd = reencode_build_decoder(".ogg", TRACK, s, md);
-	ck_assert_str_eq(cmd, decoder);
-	xfree(cmd);
-	cmd = reencode_build_encoder(".ogg", TRACK, s, md);
+	cmd = reencode_build_encoder(".ogg", TRACK, e, md);
 	ck_assert_str_eq(cmd, encoder);
 	xfree(cmd);
+}
+
+static void
+expect_(cfg_encoder_t e, const char *decoder, const char *encoder)
+{
+	char	*cmd;
+
+	cmd = reencode_build_decoder(".ogg", TRACK, &e, 1, md);
+	ck_assert_str_eq(cmd, decoder);
+	xfree(cmd);
+	expect_encoder_(e, encoder);
 }
 
 static char *
@@ -96,19 +102,20 @@ expect_too_long_(char *cmd, const char *filename)
 
 START_TEST(test_reencode_separately)
 {
-	cfg_stream_t	 s = stream_with_encoder_("enc @a@ @M@");
+	cfg_encoder_t	 e = encoder_("E", "enc @a@ @M@");
 	char		*cmd;
 
 	decoder_("dec @T@ @b@ @M@", ".ogg");
-	expect_(s, "dec '" TRACK "' 'test album' " SONGINFO,
+	expect_(e, "dec '" TRACK "' 'test album' " SONGINFO,
 	    "enc 'test artist' " SONGINFO);
 
-	ck_assert_ptr_eq(reencode_build_decoder(".mp3", TRACK, s, md), NULL);
+	ck_assert_ptr_eq(reencode_build_decoder(".mp3", TRACK, &e, 1, md),
+	    NULL);
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 	ck_assert_str_eq(hooks_logged(),
 	    "cannot decode: " TRACK ": unsupported file extension .mp3");
 
-	cmd = reencode_build_encoder(".mp3", TRACK, s, md);
+	cmd = reencode_build_encoder(".mp3", TRACK, e, md);
 	ck_assert_str_eq(cmd, "enc 'test artist' " SONGINFO);
 	xfree(cmd);
 }
@@ -117,39 +124,68 @@ END_TEST
 START_TEST(test_reencode_separately_title)
 {
 	decoder_("dec @T@ @M@", ".ogg");
-	expect_(stream_with_encoder_("enc @t@ @M@"),
+	expect_(encoder_("E", "enc @t@ @M@"),
 	    "dec '" TRACK "' ''", "enc 'test title' ''");
 
 	decoder_("dec @T@ @t@ @M@", ".ogg");
-	expect_(stream_with_encoder_("enc @M@"),
+	expect_(encoder_("E", "enc @M@"),
 	    "dec '" TRACK "' 'test title' ''", "enc ''");
 
 	ck_assert_int_eq(cfg_set_metadata_program("meta.sh", NULL), 0);
-	expect_(stream_with_encoder_("enc @t@ @M@"),
+	expect_(encoder_("E", "enc @t@ @M@"),
 	    "dec '" TRACK "' 'test title' " SONGINFO,
 	    "enc 'test title' " SONGINFO);
 
 	ck_assert_int_eq(cfg_set_metadata_format_str("@a@ / @t@", NULL), 0);
-	expect_(stream_with_encoder_("enc @t@ @M@"),
+	expect_(encoder_("E", "enc @t@ @M@"),
 	    "dec '" TRACK "' 'test title' 'test artist / test title'",
 	    "enc 'test title' 'test artist / test title'");
 }
 END_TEST
 
+/* The song isn't repeated next to a title, wherever that is. */
+START_TEST(test_reencode_several)
+{
+	const struct {
+		const char	*programs[4];
+		const char	*commands[4];
+	}		 cases[] = {
+		{ { "dec @M@", "enc1 @M@", "enc2 @M@", "enc3 @a@" },
+		    { "dec " SONGINFO, "enc1 " SONGINFO, "enc2 " SONGINFO,
+		    "enc3 'test artist'" } },
+		{ { "dec @M@", "enc1 @M@", "enc2 @t@ @M@", "enc3 @M@" },
+		    { "dec ''", "enc1 " SONGINFO, "enc2 'test title' ''",
+		    "enc3 " SONGINFO } },
+		{ { "dec @t@ @M@", "enc1 @M@", "enc2 @a@", "enc3 @M@" },
+		    { "dec 'test title' ''", "enc1 ''", "enc2 'test artist'",
+		    "enc3 ''" } }
+	};
+	const char	*names[] = { "E1", "E2", "E3" };
+	cfg_encoder_t	 encoders[4] = { NULL };
+	char		*cmd;
+	int		 i;
+
+	decoder_(cases[_i].programs[0], ".ogg");
+	for (i = 1; i < 4; i++)
+		encoders[i] = encoder_(names[i - 1], cases[_i].programs[i]);
+	cmd = reencode_build_decoder(".ogg", TRACK, encoders, 4, md);
+	ck_assert_str_eq(cmd, cases[_i].commands[0]);
+	xfree(cmd);
+	for (i = 1; i < 4; i++)
+		expect_encoder_(encoders[i], cases[_i].commands[i]);
+}
+END_TEST
+
 START_TEST(test_reencode_separately_reads_files)
 {
-	cfg_stream_t		 s = stream_with_encoder_("enc @T@ @M@");
-	cfg_encoder_list_t	 encoders = cfg_get_encoders();
-	char			*cmd;
+	cfg_encoder_t	e = encoder_("E", "enc @T@ @M@");
 
 	decoder_("dec @T@ @t@", ".ogg");
-	ck_assert_int_eq(cfg_encoder_add_match(cfg_encoder_list_get(encoders,
-	    "test-encoder"), encoders, ".ogg", NULL), 0);
-	cmd = reencode_build_encoder(".ogg", TRACK, s, md);
-	ck_assert_str_eq(cmd, "enc '" TRACK "' " SONGINFO);
-	xfree(cmd);
+	ck_assert_int_eq(cfg_encoder_add_match(e, cfg_get_encoders(), ".ogg",
+	    NULL), 0);
+	expect_encoder_(e, "enc '" TRACK "' " SONGINFO);
 
-	ck_assert_ptr_eq(reencode_build_encoder(".mp3", TRACK, s, md), NULL);
+	ck_assert_ptr_eq(reencode_build_encoder(".mp3", TRACK, e, md), NULL);
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
 	ck_assert_str_eq(hooks_logged(),
 	    "cannot encode: " TRACK ": unsupported file extension .mp3");
@@ -160,22 +196,22 @@ START_TEST(test_reencode_separately_size_max)
 {
 	const size_t	 len = SIZE_MAX_CMD - strlen("d ''") - 1;
 	char		*name = repeat_('x', len), *program, *cmd;
-	cfg_stream_t	 s = stream_with_encoder_("e");
+	cfg_encoder_t	 e = encoder_("E", "e");
 
 	decoder_("d @T@", ".ogg");
-	cmd = reencode_build_decoder(".ogg", name, s, md);
+	cmd = reencode_build_decoder(".ogg", name, &e, 1, md);
 	ck_assert_ptr_ne(cmd, NULL);
 	ck_assert_uint_eq(strlen(cmd), SIZE_MAX_CMD - 1);
 	xfree(cmd);
 	xfree(name);
 
 	name = repeat_('x', len + 1);
-	expect_too_long_(reencode_build_decoder(".ogg", name, s, md), name);
+	expect_too_long_(reencode_build_decoder(".ogg", name, &e, 1, md), name);
 	xfree(name);
 
 	program = repeat_('e', SIZE_MAX_CMD);
-	s = stream_with_encoder_(program);
-	expect_too_long_(reencode_build_encoder(".ogg", TRACK, s, md), TRACK);
+	e = encoder_("E", program);
+	expect_too_long_(reencode_build_encoder(".ogg", TRACK, e, md), TRACK);
 	xfree(program);
 }
 END_TEST
@@ -193,6 +229,7 @@ reencode_suite(void)
 	    teardown_checked);
 	tcase_add_test(tc_reencode, test_reencode_separately);
 	tcase_add_test(tc_reencode, test_reencode_separately_title);
+	tcase_add_loop_test(tc_reencode, test_reencode_several, 0, 3);
 	tcase_add_test(tc_reencode, test_reencode_separately_reads_files);
 	tcase_add_test(tc_reencode, test_reencode_separately_size_max);
 	suite_add_tcase(s, tc_reencode);
