@@ -51,7 +51,8 @@ struct programs {
 void	program_init(struct programs *, struct imsgbuf *);
 void	program_exit(struct programs *);
 
-int	program_ask_reencode(struct programs *, mdata_t);
+int	program_ask_decoder(struct programs *, mdata_t);
+int	program_ask_encoder(struct programs *, mdata_t, int);
 void	program_ask_metadata(struct programs *, enum mdata_request);
 void	program_ask_playlist(struct programs *);
 int	program_receive(struct programs *);

@@ -35,7 +35,8 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static struct programs	 programs;
-static struct program	*codec;
+static struct program	*decoder;
+static struct program	*encoder;
 static struct program	*query;
 static struct imsgbuf	 channel;
 static struct imsgbuf	 worker;
@@ -52,12 +53,13 @@ open_fds_(void)
 	return (num);
 }
 
-/* The request that the worker gets. */
-static void
+/* The request that the worker gets. Returns its descriptor, or -1. */
+static int
 expect_request_(uint32_t type, uint32_t id, const void *data, size_t len)
 {
 	struct imsg	msg;
 	struct ibuf	content;
+	int		fd;
 
 	ck_assert_int_eq(imsgbuf_flush(&channel), 0);
 	while (1 != imsgbuf_get(&worker, &msg))
@@ -71,7 +73,10 @@ expect_request_(uint32_t type, uint32_t id, const void *data, size_t len)
 		ck_assert_uint_eq(ibuf_size(&content), len);
 		ck_assert_int_eq(memcmp(ibuf_data(&content), data, len), 0);
 	}
+	fd = imsg_get_fd(&msg);
 	imsg_free(&msg);
+
+	return (fd);
 }
 
 static void
@@ -116,7 +121,8 @@ START_TEST(test_program_query)
 	ck_assert_int_eq(query->state, PROGRAM_ASKED);
 	ck_assert_int_eq(program_is_done(query), 0);
 	ck_assert_ptr_eq(program_line(query), NULL);
-	expect_request_(STREAMER_METADATA, MDATA_TITLE, NULL, 0);
+	ck_assert_int_eq(expect_request_(STREAMER_METADATA, MDATA_TITLE, NULL,
+	    0), -1);
 	output = start_("meta title");
 	ck_assert_int_eq(query->state, PROGRAM_RUNNING);
 	ck_assert_str_eq(query->command, "meta title");
@@ -139,7 +145,7 @@ START_TEST(test_program_query)
 
 	program_ask_playlist(&programs);
 	ck_assert_int_eq(program_is_done(query), 0);
-	expect_request_(STREAMER_PLAYLIST, 0, NULL, 0);
+	ck_assert_int_eq(expect_request_(STREAMER_PLAYLIST, 0, NULL, 0), -1);
 	output = start_("pick");
 	end_(STREAMER_QUERY, 0);
 	ck_assert_int_eq(program_is_done(query), 0);
@@ -224,28 +230,51 @@ START_TEST(test_program_reencode)
 	char		*data;
 	size_t		 len;
 	mdata_t 	 md;
-	int		 output;
+	int		 outputs[2], input[2], fd;
+	char		 c;
 
 	data = hooks_pack(&len, -1, strings);
 	md = mdata_unpack(data, len);
-	ck_assert_int_eq(program_ask_reencode(&programs, md), 0);
-	mdata_destroy(&md);
-	expect_request_(STREAMER_REENCODE, 0, data, len);
-	free(data);
-	ck_assert_int_eq(codec->state, PROGRAM_ASKED);
-	ck_assert_int_eq(query->state, PROGRAM_NONE);
-	output = start_("codec");
-	ck_assert_int_eq(codec->state, PROGRAM_RUNNING);
-	ck_assert_int_ge(codec->output, 0);
-	ck_assert_str_eq(hooks_logged(), "running command: codec");
+	ck_assert_int_eq(program_ask_decoder(&programs, md), 0);
+	ck_assert_int_eq(expect_request_(STREAMER_DECODE, 0, data, len), -1);
+	ck_assert_int_eq(decoder->state, PROGRAM_ASKED);
+	ck_assert_int_eq(encoder->state, PROGRAM_NONE);
+	outputs[0] = start_("decoder");
+	ck_assert_int_eq(decoder->state, PROGRAM_RUNNING);
+	ck_assert_int_ge(decoder->output, 0);
+	ck_assert_str_eq(hooks_logged(), "running command: decoder");
 	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
 
-	/* Both kinds may run, and end, side by side. */
+	ck_assert_int_eq(pipe(input), 0);
+	ck_assert_int_eq(program_ask_encoder(&programs, md, input[0]), 0);
+	fd = expect_request_(STREAMER_ENCODE, 0, data, len);
+	write_(input[1], "x", 1);
+	ck_assert_int_eq((int)read(fd, &c, 1), 1);
+	ck_assert_int_eq(close(fd), 0);
+	ck_assert_int_eq(close(input[1]), 0);
+	ck_assert_int_eq(encoder->state, PROGRAM_ASKED);
+	outputs[1] = start_("encoder");
+	ck_assert_int_eq(encoder->state, PROGRAM_RUNNING);
+	ck_assert_int_ge(encoder->output, 0);
+	ck_assert_str_eq(hooks_logged(), "running command: encoder");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
+
+	/* All kinds may run, and end, side by side. */
 	program_ask_playlist(&programs);
-	end_(STREAMER_CODEC, 0);
-	ck_assert_int_eq(codec->state, PROGRAM_ENDED);
+	end_(STREAMER_DECODER, 0);
+	ck_assert_int_eq(decoder->state, PROGRAM_ENDED);
+	ck_assert_int_eq(encoder->state, PROGRAM_RUNNING);
 	ck_assert_int_eq(query->state, PROGRAM_ASKED);
-	ck_assert_int_eq(close(output), 0);
+	end_(STREAMER_ENCODER, 0);
+	ck_assert_int_eq(encoder->state, PROGRAM_ENDED);
+	ck_assert_int_eq(close(outputs[0]), 0);
+	ck_assert_int_eq(close(outputs[1]), 0);
+
+	ck_assert_int_eq(program_ask_encoder(&programs, md, -1), 0);
+	mdata_destroy(&md);
+	ck_assert_int_eq(expect_request_(STREAMER_PLAYLIST, 0, NULL, 0), -1);
+	ck_assert_int_eq(expect_request_(STREAMER_ENCODE, 0, data, len), -1);
+	free(data);
 }
 END_TEST
 
@@ -255,7 +284,7 @@ START_TEST(test_program_reencode_long_metadata)
 	char		*data, *title;
 	size_t		 empty, len;
 	mdata_t 	 md;
-	int		 more;
+	int		 more, input[2];
 
 	data = hooks_pack(&empty, -1, strings);
 	free(data);
@@ -268,8 +297,18 @@ START_TEST(test_program_reencode_long_metadata)
 		ck_assert_uint_eq(len, STREAMER_MSG_MAX + (size_t)more);
 		md = mdata_unpack(data, len);
 		free(data);
-		ck_assert_int_eq(program_ask_reencode(&programs, md),
+		ck_assert_int_eq(program_ask_decoder(&programs, md),
 		    more ? -1 : 0);
+		ck_assert_int_eq(program_ask_encoder(&programs, md, -1),
+		    more ? -1 : 0);
+		ck_assert_int_eq(encoder->state, PROGRAM_ASKED);
+		if (more) {
+			ck_assert_int_eq(pipe(input), 0);
+			ck_assert_int_eq(program_ask_encoder(&programs, md,
+			    input[0]), -1);
+			ck_assert_int_eq(fcntl(input[0], F_GETFD), -1);
+			ck_assert_int_eq(close(input[1]), 0);
+		}
 		mdata_destroy(&md);
 	}
 	xfree(title);
@@ -402,7 +441,8 @@ setup_checked(void)
 	ck_assert_int_eq(imsgbuf_set_maxsize(&channel, STREAMER_MSG_MAX), 0);
 	memset(&programs, 0xff, sizeof(programs));
 	program_init(&programs, &channel);
-	codec = &programs.kinds[STREAMER_CODEC];
+	decoder = &programs.kinds[STREAMER_DECODER];
+	encoder = &programs.kinds[STREAMER_ENCODER];
 	query = &programs.kinds[STREAMER_QUERY];
 	ck_assert_int_eq(query->output, -1);
 	ck_assert_int_eq(program_is_done(query), 1);

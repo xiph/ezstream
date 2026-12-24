@@ -1276,6 +1276,34 @@ scenarios:
             exec cat {media:C.ogg}
         expect: {notes: "the second track starts after the first decoder has
           ended"}
+      - id: encoder-ends-before-lasting-decoder
+        files:
+          list.m3u: "{media:A.ogg}\n"
+          dec.sh: |
+            #!/bin/sh
+            exec sleep 1000
+          enc.sh: |
+            #!/bin/sh
+            exec cat {media:C.ogg}
+        expect:
+          log_count:
+            "streaming: ": 1
+            "program still running after its track: .*/dec.sh ": 1
+          server: "receives exactly {media:C.ogg}"
+          notes: "the track is over once the encoder's output ends, and the
+            decoder gets 2 s"
+      - id: commands-are-separate
+        config:
+          blocks: "as above, but the decoder's <program> is
+            {dir}/dec.sh @T@ || exit 1"
+        files:
+          dec.sh: "as pass-through-skipped"
+          enc.sh: |
+            #!/bin/sh
+            cat > /dev/null
+            exec cat {media:C.ogg}
+        expect: {notes: "with both commands in one shell, the server would get
+          the decoder's output"}
       - id: encoder-missing
         files: {dec.sh: "as pass-through-skipped", enc.sh: "doesn't exist"}
         expect: {server: "receives nothing"}

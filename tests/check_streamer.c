@@ -53,7 +53,8 @@
 #define READY_ENV	"CHECK_STREAMER_READY"
 #define ORDERS_ENV	"CHECK_STREAMER_ORDERS"
 #define ORDER_SIZE	16
-#define CODEC_FIFO	BUILDDIR "/check_streamer-codec-%d.txt"
+#define DECODER_FIFO	BUILDDIR "/check_streamer-decoder-%d.txt"
+#define ENCODER_FIFO	BUILDDIR "/check_streamer-encoder-%d.txt"
 #define QUERY_FIFO	BUILDDIR "/check_streamer-query-"
 #define TRACK		BUILDDIR "/check_streamer-track.txt"
 #define MARKER		BUILDDIR "/check_streamer-marker"
@@ -62,7 +63,8 @@
 #define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
 #define PIDS		BUILDDIR "/check_streamer-pids"
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
-#define RUNNING 	"intake: 6: running command: cat '" TRACK "' | "
+#define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
+#define RUNNING 	DECODING "intake: 6: running command: "
 #define INVALID 	"worker: 3: intake process sent an invalid message\n"
 
 Suite * streamer_suite(void);
@@ -75,8 +77,13 @@ static int	signals_(void);
 static int	stream_stand_in_(const char *, struct imsgbuf *);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
+static void	report_track_(void);
 static int	track_(const char *, size_t);
+static int	encoder_alone_(void);
+static int	closes_input_(void);
 static void	turn_(void);
+static int	is_running_(void);
+static int	start_encoder_(mdata_t, int);
 static int	start_track_(const char *, size_t);
 static void	read_track_(char *, size_t);
 static int	report_answer_(void);
@@ -118,7 +125,8 @@ static int		num_forks;
 static int		num_channels;
 static struct imsgbuf	worker;
 static struct programs	programs;
-static struct program	*const codec = &programs.kinds[STREAMER_CODEC];
+static struct program	*const decoder = &programs.kinds[STREAMER_DECODER];
+static struct program	*const encoder = &programs.kinds[STREAMER_ENCODER];
 static struct program	*const query = &programs.kinds[STREAMER_QUERY];
 
 static void
@@ -202,22 +210,45 @@ turn_(void)
 }
 
 static int
-start_track_(const char *filename, size_t title_len)
+is_running_(void)
 {
-	mdata_t md = metadata_(filename, title_len);
+	return (PROGRAM_RUNNING == decoder->state ||
+	    PROGRAM_RUNNING == encoder->state);
+}
 
-	(void)program_ask_reencode(&programs, md);
-	mdata_destroy(&md);
-	while (PROGRAM_ASKED == codec->state)
+static int
+start_encoder_(mdata_t md, int input)
+{
+	(void)program_ask_encoder(&programs, md, input);
+	while (PROGRAM_ASKED == encoder->state)
 		turn_();
 
-	return (PROGRAM_NONE == codec->state ? -1 : 0);
+	return (0 > encoder->output ? -1 : 0);
+}
+
+/* The encoder reads from the decoder, with nothing in between. */
+static int
+start_track_(const char *filename, size_t title_len)
+{
+	mdata_t 	md = metadata_(filename, title_len);
+	const int	is_asked = program_ask_decoder(&programs, md);
+	int		ret = -1;
+
+	while (0 == is_asked && PROGRAM_ASKED == decoder->state)
+		turn_();
+	if (0 <= decoder->output) {
+		ret = start_encoder_(md, decoder->output);
+		decoder->output = -1;
+	}
+	mdata_destroy(&md);
+
+	return (ret);
 }
 
 static void
 read_track_(char *text, size_t size)
 {
-	FILE	*file = fdopen(codec->output, "r");
+	FILE	*file = fdopen(encoder->output, "r");
 	size_t	 len;
 
 	if (NULL == file)
@@ -225,27 +256,70 @@ read_track_(char *text, size_t size)
 	len = fread(text, 1, size - 1, file);
 	text[len] = '\0';
 	(void)fclose(file);
-	codec->output = -1;
+	encoder->output = -1;
+}
+
+static void
+report_track_(void)
+{
+	char	text[256];
+
+	read_track_(text, sizeof(text));
+	(void)kill(getppid(), SIGCHLD);
+	while (is_running_())
+		turn_();
+	log_error("%s, %s", text,
+	    0 == access(MARKER, F_OK) ? "ended" : "running");
+	(void)unlink(MARKER);
 }
 
 static int
 track_(const char *filename, size_t title_len)
 {
-	char	text[256];
-
 	/* The worker must not take either signal for the end of a program. */
 	(void)kill(getppid(), SIGCHLD);
-	if (0 > start_track_(filename, title_len))
+	if (0 > start_track_(filename, title_len)) {
+		while (is_running_())
+			turn_();
 		return (-1);
-	read_track_(text, sizeof(text));
-	(void)kill(getppid(), SIGCHLD);
-	while (PROGRAM_RUNNING == codec->state)
-		turn_();
-	log_error("%s, %s", text,
-	    0 == access(MARKER, F_OK) ? "ended" : "running");
-	(void)unlink(MARKER);
+	}
+	report_track_();
 
 	return (0);
+}
+
+static int
+encoder_alone_(void)
+{
+	mdata_t 	md = metadata_(TRACK, 0);
+	const int	ret = start_encoder_(md, -1);
+
+	mdata_destroy(&md);
+	report_track_();
+
+	return (ret);
+}
+
+/* Only the encoder holds its input, which it closes, but it runs on. */
+static int
+closes_input_(void)
+{
+	mdata_t md = metadata_(TRACK, 0);
+	int	input[2], is_closed;
+	char	c;
+
+	if (0 > pipe(input) || 0 > start_encoder_(md, input[0]))
+		return (8);
+	mdata_destroy(&md);
+	if (1 != read(encoder->output, &c, 1))
+		return (9);
+	is_closed = -1 == write(input[1], "x", 1) && EPIPE == errno;
+	(void)close(encoder->output);
+	encoder->output = -1;
+	while (is_running_())
+		turn_();
+
+	return (is_closed ? 0 : 10);
 }
 
 /* Shows the end of the line that the program has written as '|'. */
@@ -320,7 +394,7 @@ queries_meanwhile_(void)
 		if (1 == i)
 			(void)ask_playlist_();
 		read_track_(text, sizeof(text));
-		while (PROGRAM_RUNNING == codec->state)
+		while (is_running_())
 			turn_();
 	}
 
@@ -376,7 +450,7 @@ let_go_(void)
 	end_lingering_(2);
 	end_lingering_(0);
 	(void)kill(lingering_(3), SIGKILL);
-	while (PROGRAM_RUNNING == codec->state)
+	while (is_running_())
 		turn_();
 	/* The last number may be that of another one, which nobody waits for. */
 	end_lingering_(3);
@@ -392,7 +466,7 @@ request_(const char *what)
 	char		*valid;
 	size_t		 len;
 	struct imsgbuf	 channel;
-	uint32_t	 type = STREAMER_REENCODE, id = 0;
+	uint32_t	 type = STREAMER_DECODE, id = 0;
 	char		 noise[64];
 	ssize_t 	 n;
 
@@ -403,6 +477,10 @@ request_(const char *what)
 		return;
 	}
 
+	if (0 == strncmp(what, "encode ", 7)) {
+		type = STREAMER_ENCODE;
+		what = &what[7];
+	}
 	if (0 != strcmp(what, "nameless"))
 		strings[0] = TRACK;
 	valid = hooks_pack(&len, -1, strings);
@@ -421,8 +499,7 @@ request_(const char *what)
 		(void)imsg_compose(&channel, STREAMER_WAITS, 0, 0, -1, "text",
 		    4);
 	else if (0 == strcmp(what, "empty"))
-		(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0, -1,
-		    NULL, 0);
+		(void)imsg_compose(&channel, type, 0, 0, -1, NULL, 0);
 	else
 		(void)imsg_compose(&channel, type, id, 0, -1, valid, len -
 		    (0 == strcmp(what, "damaged") ? 2 : 0));
@@ -478,7 +555,8 @@ report_programs_(int fd)
 		if (1 != program_receive(&programs))
 			_exit(70);
 	}
-	text[STREAMER_CODEC] = letters[codec->state];
+	text[STREAMER_DECODER] = letters[decoder->state];
+	text[STREAMER_ENCODER] = letters[encoder->state];
 	text[STREAMER_QUERY] = letters[query->state];
 	n = write(fd, text, sizeof(text));
 	(void)n;
@@ -489,7 +567,7 @@ static int
 obey_(enum streamer_role requested)
 {
 	char	order[ORDER_SIZE], path[64];
-	int	fds[STREAMER_NONE + 1], num = 0;
+	int	fds[STREAMER_NONE + 1], num[2] = { 0, 0 };
 	mdata_t md;
 	ssize_t n;
 
@@ -508,10 +586,17 @@ obey_(enum streamer_role requested)
 			continue;
 		} else if (0 == strncmp(order, "waits ", 6))
 			progress_report(&worker, 0, &order[6], "");
-		else if (0 == strcmp(order, "codec")) {
-			(void)snprintf(path, sizeof(path), CODEC_FIFO, num++);
+		else if (0 == strcmp(order, "decoder")) {
+			(void)snprintf(path, sizeof(path), DECODER_FIFO,
+			    num[0]++);
 			md = metadata_(path, 0);
-			(void)program_ask_reencode(&programs, md);
+			(void)program_ask_decoder(&programs, md);
+			mdata_destroy(&md);
+		} else if (0 == strcmp(order, "encoder")) {
+			(void)snprintf(path, sizeof(path), ENCODER_FIFO,
+			    num[1]++);
+			md = metadata_(path, 0);
+			(void)program_ask_encoder(&programs, md, -1);
 			mdata_destroy(&md);
 		} else
 			program_ask_metadata(&programs,
@@ -580,6 +665,10 @@ stand_in_(int argc, char *argv[])
 		    8 - sizeof(int)) ? 0 : 1);
 	if (0 == strcmp(what, "let go"))
 		return (let_go_());
+	if (0 == strcmp(what, "encoder alone"))
+		return (encoder_alone_());
+	if (0 == strcmp(what, "closes input"))
+		return (closes_input_());
 	if (0 == strcmp(what, "query"))
 		return (ask_metadata_(MDATA_ARTIST));
 	if (0 == strcmp(what, "pick"))
@@ -802,8 +891,11 @@ START_TEST(test_streamer_outlives_program)
 	stream_does_("");
 	ck_assert_int_eq(setenv(ROLE_ENV, "tracks", 1), 0);
 	ck_assert_int_eq(streamer_run(self), 0);
+	/* The decoder may have ended before the intake process. */
 	ck_assert_int_gt(waitpid(-1, NULL, WNOHANG), 0);
-	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
+	while (0 < waitpid(-1, NULL, WNOHANG))
+		;
+	ck_assert_int_eq(errno, ECHILD);
 }
 END_TEST
 
@@ -985,7 +1077,7 @@ START_TEST(test_streamer_init_fails)
 END_TEST
 
 static void
-configure_(const char *encoder)
+configure_(const char *command)
 {
 	cfg_decoder_t	d = cfg_decoder_list_get(cfg_get_decoders(), "D");
 	cfg_encoder_t	e = cfg_encoder_list_get(cfg_get_encoders(), "E");
@@ -1001,7 +1093,7 @@ configure_(const char *encoder)
 	ck_assert_int_eq(cfg_decoder_add_match(d, cfg_get_decoders(), ".txt",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_encoder_set_program(e, cfg_get_encoders(),
-	    encoder, NULL), 0);
+	    command, NULL), 0);
 	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
 	    NULL), 0);
 	ck_assert_int_eq(cfg_set_program_verbosity(2, NULL), 0);
@@ -1020,6 +1112,28 @@ START_TEST(test_streamer_reencode)
 	    "\nintake: 3: content, ended\n"
 	    RUNNING "cat; exec >&-; sleep 0.2; echo >" MARKER
 	    "\nintake: 3: content, ended\n");
+}
+END_TEST
+
+START_TEST(test_streamer_encoder_reads_files)
+{
+	cfg_encoder_list_t	encoders = cfg_get_encoders();
+
+	configure_("cat @T@");
+	ck_assert_int_eq(cfg_encoder_add_match(cfg_encoder_list_get(encoders,
+	    "E"), encoders, ".txt", NULL), 0);
+	expect_end_("encoder alone", 0, DECODING
+	    "intake: 3: content, running\n");
+}
+END_TEST
+
+/* A ksh keeps a copy of what it closes until it runs another program. */
+START_TEST(test_streamer_encoder_closes_input)
+{
+	configure_("exec <&-; exec sh -c 'echo x; exec cat /dev/zero'");
+	ck_assert_int_eq(cfg_set_program_verbosity(0, NULL), 0);
+	ck_assert_int_eq(cfg_set_program_quiet_stderr(1, NULL), 0);
+	expect_end_("closes input", 0, "");
 }
 END_TEST
 
@@ -1181,9 +1295,13 @@ START_TEST(test_streamer_reencode_fails)
 	configure_("cat");
 	process_libc.fork = fork_once_;
 	num_forks = 2;
-	(void)snprintf(expected, sizeof(expected), RUNNING "cat\n"
-	    "intake: 3: execution error: cat '" TRACK "' | cat: %s\n",
+	(void)snprintf(expected, sizeof(expected), DECODING
+	    "intake: 3: execution error: cat '" TRACK "': %s\n",
 	    strerror(EAGAIN));
+	expect_end_("failed", 0, expected);
+	num_forks = 3;
+	(void)snprintf(expected, sizeof(expected), RUNNING "cat\n"
+	    "intake: 3: execution error: cat: %s\n", strerror(EAGAIN));
 	expect_end_("failed", 0, expected);
 }
 END_TEST
@@ -1248,11 +1366,15 @@ START_TEST(test_streamer_requests_invalid)
 	expect_end_("request empty", 1, INVALID);
 	expect_end_("request damaged", 1, INVALID);
 	expect_end_("request nameless", 1, INVALID);
+	expect_end_("request encode empty", 1, INVALID);
+	expect_end_("request encode damaged", 1, INVALID);
+	expect_end_("request encode nameless", 1, INVALID);
 
 	s = cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT);
 	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(),
 	    "missing", NULL), 0);
 	expect_end_("request valid", 1, INVALID);
+	expect_end_("request encode valid", 1, INVALID);
 	ck_assert_int_eq(cfg_init(), 0);
 	expect_end_("request valid", 1, INVALID);
 	(void)cfg_stream_list_get(cfg_get_streams(), CFG_DEFAULT);
@@ -1283,9 +1405,11 @@ END_TEST
  * has dealt with the first one.
  */
 enum event {
-	EVENT_CODEC,
+	EVENT_DECODER,
+	EVENT_ENCODER,
 	EVENT_QUERY,
-	EVENT_CODEC_ENDS,
+	EVENT_DECODER_ENDS,
+	EVENT_ENCODER_ENDS,
 	EVENT_QUERY_ENDS,
 	EVENT_OLD_ENDS,
 	EVENT_INTAKE_WAITS,
@@ -1305,8 +1429,9 @@ enum event {
 /* The others end everything. */
 #define NUM_LASTING	((int)EVENT_INTAKE_FAILS)
 #define NUM_FIFOS	4
-#define NUM_OLD 	2	/* one of each kind */
+#define NUM_OLD 	STREAMER_NUM_KINDS	/* one of each */
 #define MAX_EVENTS	8
+#define MAX_PROGRAMS	(STREAMER_NUM_KINDS * NUM_FIFOS)
 #define COLLECT_MS	10000
 
 static const struct {
@@ -1352,10 +1477,10 @@ static struct {
 	int		 num_failures;
 
 	/* The first two are the intake and the stream process. */
-	pid_t		 pids[STREAMER_NONE + 2 * NUM_FIFOS];
+	pid_t		 pids[STREAMER_NONE + MAX_PROGRAMS];
 	int		 num_pids;
 	enum streamer_kind
-			 kinds[2 * NUM_FIFOS];
+			 kinds[MAX_PROGRAMS];
 	int		 num_asked[STREAMER_NUM_KINDS];
 	int		 has_ended[STREAMER_NUM_KINDS][NUM_FIFOS];
 } model;
@@ -1457,14 +1582,14 @@ model_end_program_(enum streamer_kind kind, int number, pid_t pid)
 static void
 model_ask_(enum streamer_kind kind)
 {
-	char	order[ORDER_SIZE];
-	int	i, num = 0;
+	const char	*names[] = { "decoder", "encoder", "query " };
+	char		 order[ORDER_SIZE];
+	int		 i, num = 0;
 
 	for (i = 0; i < STREAMER_NUM_KINDS; i++)
 		num += model.num_asked[i];
 	model.kinds[num] = kind;
-	(void)snprintf(order, sizeof(order), "%s",
-	    STREAMER_CODEC == kind ? "codec" : "query ");
+	(void)snprintf(order, sizeof(order), "%s", names[kind]);
 	if (STREAMER_QUERY == kind)
 		(void)snprintf(&order[6], sizeof(order) - 6, "%d",
 		    model.num_asked[kind]);
@@ -1509,18 +1634,21 @@ model_end_control_(void)
 static void
 model_do_(enum event event)
 {
-	const enum streamer_kind	kind = (enum streamer_kind)(event % 2);
+	const enum streamer_kind	kind = (enum streamer_kind)((int)event %
+					    (int)STREAMER_NUM_KINDS);
 	enum streamer_role		who;
 	int				number;
 	pid_t				pid = 0;
 
 	switch (event) {
-	case EVENT_CODEC:
+	case EVENT_DECODER:
+	case EVENT_ENCODER:
 	case EVENT_QUERY:
 		if (model.is_alive[STREAMER_INTAKE])
 			model_ask_(kind);
 		break;
-	case EVENT_CODEC_ENDS:
+	case EVENT_DECODER_ENDS:
+	case EVENT_ENCODER_ENDS:
 	case EVENT_QUERY_ENDS:
 		number = model_find_program_(kind, &pid);
 		model_end_program_(kind, number, pid);
@@ -1583,12 +1711,14 @@ static void
 model_check_programs_(void)
 {
 	char	text[STREAMER_NUM_KINDS];
+	int	i;
 
 	model_order_(STREAMER_INTAKE, "report");
 	ck_assert_int_eq((int)read(model.reply[0], text, sizeof(text)),
 	    (int)sizeof(text));
-	ck_assert_int_eq(text[STREAMER_CODEC], model_state_(STREAMER_CODEC));
-	ck_assert_int_eq(text[STREAMER_QUERY], model_state_(STREAMER_QUERY));
+	for (i = 0; i < STREAMER_NUM_KINDS; i++)
+		ck_assert_int_eq(text[i],
+		    model_state_((enum streamer_kind)i));
 }
 
 static void
@@ -1769,8 +1899,10 @@ model_name_fifo_(char *path, size_t size, int kind, int number)
 {
 	const char	*queries[] = { "artist", "album", "title", "" };
 
-	if (STREAMER_CODEC == kind)
-		(void)snprintf(path, size, CODEC_FIFO, number);
+	if (STREAMER_DECODER == kind)
+		(void)snprintf(path, size, DECODER_FIFO, number);
+	else if (STREAMER_ENCODER == kind)
+		(void)snprintf(path, size, ENCODER_FIFO, number);
 	else
 		(void)snprintf(path, size, QUERY_FIFO "%s", queries[number]);
 }
@@ -1779,11 +1911,12 @@ static void
 model_open_(void)
 {
 	char	text[64];
-	int	i;
+	int	i, kind;
 
-	for (i = 0; i < STREAMER_NUM_KINDS * NUM_FIFOS; i++) {
-		model_name_fifo_(text, sizeof(text), i % 2, i / 2);
-		model_open_fifo_(text, model.fifos[i % 2][i / 2]);
+	for (i = 0; i < MAX_PROGRAMS; i++) {
+		kind = i / NUM_FIFOS;
+		model_name_fifo_(text, sizeof(text), kind, i % NUM_FIFOS);
+		model_open_fifo_(text, model.fifos[kind][i % NUM_FIFOS]);
 	}
 	for (i = 0; i < STREAMER_NONE; i++) {
 		ck_assert_int_eq(pipe(model.orders[i]), 0);
@@ -1801,12 +1934,15 @@ static void
 model_close_(void)
 {
 	char	path[64];
-	int	i;
+	int	i, kind;
 
-	for (i = 0; i < STREAMER_NUM_KINDS * NUM_FIFOS * 2; i++) {
-		model_name_fifo_(path, sizeof(path), i % 2, i / 4);
+	for (i = 0; i < MAX_PROGRAMS; i++) {
+		kind = i / NUM_FIFOS;
+		model_name_fifo_(path, sizeof(path), kind, i % NUM_FIFOS);
 		(void)unlink(path);
-		ck_assert_int_eq(close(model.fifos[i % 2][i / 4][i / 2 % 2]),
+		ck_assert_int_eq(close(model.fifos[kind][i % NUM_FIFOS][0]),
+		    0);
+		ck_assert_int_eq(close(model.fifos[kind][i % NUM_FIFOS][1]),
 		    0);
 	}
 	for (i = 0; i < 2; i++) {
@@ -1819,14 +1955,18 @@ model_close_(void)
 START_TEST(test_streamer_event_pairs)
 {
 	const enum event before[] = {
-		EVENT_CODEC, EVENT_QUERY, EVENT_CODEC, EVENT_QUERY
+		EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY,
+		EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY
 	};
-	const int	 num_before = 0 == _i ? 0 : 4;
+	const int	 num_before = 0 == _i ? 0 : 2 * STREAMER_NUM_KINDS;
 	int		 first, second, num_fds = open_fds_();
 
 	configure_queries_("read line <" QUERY_FIFO "$1");
 	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(
 	    cfg_get_decoders(), "D"), cfg_get_decoders(),
+	    "read line <@T@", NULL), 0);
+	ck_assert_int_eq(cfg_encoder_set_program(cfg_encoder_list_get(
+	    cfg_get_encoders(), "E"), cfg_get_encoders(),
 	    "read line <@T@", NULL), 0);
 	ck_assert_int_eq(cfg_set_program_verbosity(0, NULL), 0);
 	model_open_();
@@ -1842,7 +1982,7 @@ START_TEST(test_streamer_event_pairs)
 			try_events_(before, num_before, first, second, 0);
 		for (second = first + 1; second < NUM_EVENTS; second++) {
 			/* The intake process waits for each answer. */
-			if (EVENT_CODEC != first || EVENT_QUERY != second)
+			if (EVENT_QUERY < second)
 				try_events_(before, num_before, first,
 				    second, 1);
 		}
@@ -1889,6 +2029,8 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_asked);
 	tcase_add_test(tc_streamer, test_streamer_invalid);
 	tcase_add_test(tc_streamer, test_streamer_reencode);
+	tcase_add_test(tc_streamer, test_streamer_encoder_reads_files);
+	tcase_add_test(tc_streamer, test_streamer_encoder_closes_input);
 	tcase_add_test(tc_streamer, test_streamer_sleeps);
 	tcase_add_test(tc_streamer, test_streamer_reencode_let_go);
 	tcase_add_test(tc_streamer, test_streamer_reencode_skipped);

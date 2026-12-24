@@ -30,7 +30,7 @@
 #include "script.h"
 
 #define SCRIPT_FOREVER	1000000000L
-#define SCRIPT_TIMERS	4
+#define SCRIPT_TIMERS	16
 
 static void	script_reach_(long);
 static void	script_step_(void);

@@ -36,7 +36,9 @@
 
 static void	program_close_(struct program *);
 static void	program_ask_(struct programs *, enum streamer_kind,
-		    enum streamer_msg, uint32_t, const char *, size_t);
+		    enum streamer_msg, uint32_t, int, const char *, size_t);
+static int	program_ask_codec_(struct programs *, enum streamer_kind,
+		    enum streamer_msg, mdata_t, int);
 static void	program_ask_for_line_(struct programs *, enum streamer_msg,
 		    uint32_t, size_t);
 static void	program_log_command_(const struct programs *, const char *);
@@ -76,26 +78,26 @@ program_close_(struct program *p)
 /* The worker lets the previous program of this kind go. */
 static void
 program_ask_(struct programs *p, enum streamer_kind kind,
-    enum streamer_msg type, uint32_t id, const char *data, size_t len)
+    enum streamer_msg type, uint32_t id, int fd, const char *data, size_t len)
 {
 	p->asked = &p->kinds[kind];
 	program_forget(p->asked);
 	p->asked->state = PROGRAM_ASKED;
-	child_compose(p->worker, type, id, -1, data, len);
+	child_compose(p->worker, type, id, fd, data, len);
 }
 
 static void
 program_ask_for_line_(struct programs *p, enum streamer_msg type,
     uint32_t id, size_t size)
 {
-	program_ask_(p, STREAMER_QUERY, type, id, NULL, 0);
+	program_ask_(p, STREAMER_QUERY, type, id, -1, NULL, 0);
 	p->asked->line = xcalloc(size, sizeof(char));
 	p->asked->size = size;
 }
 
-/* Returns -1 if there is too much metadata. */
-int
-program_ask_reencode(struct programs *p, mdata_t md)
+static int
+program_ask_codec_(struct programs *p, enum streamer_kind kind,
+    enum streamer_msg type, mdata_t md, int fd)
 {
 	char	*data;
 	size_t	 len;
@@ -107,10 +109,34 @@ program_ask_reencode(struct programs *p, mdata_t md)
 		xfree(data);
 		return (-1);
 	}
-	program_ask_(p, STREAMER_CODEC, STREAMER_REENCODE, 0, data, len);
+	program_ask_(p, kind, type, 0, fd, data, len);
 	xfree(data);
 
 	return (0);
+}
+
+/* Returns -1 if there is too much metadata. */
+int
+program_ask_decoder(struct programs *p, mdata_t md)
+{
+	return (program_ask_codec_(p, STREAMER_DECODER, STREAMER_DECODE, md,
+	    -1));
+}
+
+/*
+ * Takes over the descriptor of the encoder's input, which is -1 if it reads
+ * the file itself. Returns -1 if there is too much metadata.
+ */
+int
+program_ask_encoder(struct programs *p, mdata_t md, int input)
+{
+	const int	ret = program_ask_codec_(p, STREAMER_ENCODER,
+			    STREAMER_ENCODE, md, input);
+
+	if (0 > ret && 0 <= input)
+		(void)close(input);
+
+	return (ret);
 }
 
 /* Which program runs is up to the worker's configuration. */
@@ -129,10 +155,10 @@ program_ask_playlist(struct programs *p)
 static void
 program_log_command_(const struct programs *p, const char *command)
 {
-	if (&p->kinds[STREAMER_CODEC] == p->asked)
-		log_info("running command: %s", command);
-	else
+	if (&p->kinds[STREAMER_QUERY] == p->asked)
 		log_debug("running command: %s", command);
+	else
+		log_info("running command: %s", command);
 }
 
 /* Returns -1 if the output is missing. */

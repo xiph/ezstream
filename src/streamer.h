@@ -28,7 +28,8 @@ enum streamer_role {
 
 /* One program of each kind may run, besides those that were let go. */
 enum streamer_kind {
-	STREAMER_CODEC,
+	STREAMER_DECODER,
+	STREAMER_ENCODER,
 	STREAMER_QUERY,
 	STREAMER_NUM_KINDS
 };
@@ -36,9 +37,11 @@ enum streamer_kind {
 /* Far more than any command that a system runs. */
 #define STREAMER_MSG_MAX	(1024 * 1024)
 
+/* A descriptor that comes with a request is the program's standard input. */
 enum streamer_msg {
 	STREAMER_PEER,
-	STREAMER_REENCODE,
+	STREAMER_DECODE,
+	STREAMER_ENCODE,
 	STREAMER_METADATA,
 	STREAMER_PLAYLIST,
 	STREAMER_WAITS,

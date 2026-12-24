@@ -79,12 +79,15 @@ static void	streamer_open_(struct imsgbuf *);
 static int	streamer_start_(struct child [], const char *);
 static int	streamer_introduce_(struct child []);
 static int	streamer_encodes_(void);
-static int	streamer_build_reencode_(struct imsg *, char **);
+static int	streamer_build_codec_(struct imsg *, char **);
 static int	streamer_build_metadata_(struct imsg *, char **);
 static int	streamer_build_playlist_(char **);
 static int	streamer_build_(struct imsg *, char **);
+static enum streamer_kind
+		streamer_kind_(struct imsg *);
+static int	streamer_input_(struct imsg *);
 static void	streamer_start_program_(struct imsgbuf *, enum streamer_kind,
-		    const char *);
+		    const char *, int);
 static void	streamer_let_go_(enum streamer_kind);
 static int	streamer_answer_(struct imsgbuf *, struct imsg *);
 static int	streamer_obey_(struct imsgbuf *, enum streamer_role,
@@ -196,27 +199,31 @@ streamer_encodes_(void)
  * must not run is NULL, and has been logged.
  */
 static int
-streamer_build_reencode_(struct imsg *msg, char **command)
+streamer_build_codec_(struct imsg *msg, char **command)
 {
-	struct ibuf	 data;
-	mdata_t 	 md;
-	char		*extension;
+	const cfg_stream_t	 s = cfg_stream_list_find(cfg_get_streams(),
+				    CFG_DEFAULT);
+	struct ibuf		 data;
+	mdata_t 		 md;
+	const char		*filename;
+	char			*extension;
 
 	if (!streamer_encodes_() || 0 > imsg_get_ibuf(msg, &data))
 		return (-1);
 	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 	if (NULL == md)
 		return (-1);
-	if (NULL == mdata_get_filename(md)) {
+	filename = mdata_get_filename(md);
+	if (NULL == filename) {
 		mdata_destroy(&md);
 		return (-1);
 	}
 
-	extension = track_ext(mdata_get_filename(md));
+	extension = track_ext(filename);
 	if (NULL != extension)
-		*command = reencode_build_cmd(extension,
-		    mdata_get_filename(md),
-		    cfg_stream_list_find(cfg_get_streams(), CFG_DEFAULT), md);
+		*command = STREAMER_DECODE == imsg_get_type(msg) ?
+		    reencode_build_decoder(extension, filename, s, md) :
+		    reencode_build_encoder(extension, filename, s, md);
 	xfree(extension);
 	mdata_destroy(&md);
 
@@ -261,8 +268,9 @@ static int
 streamer_build_(struct imsg *msg, char **command)
 {
 	switch (imsg_get_type(msg)) {
-	case STREAMER_REENCODE:
-		return (streamer_build_reencode_(msg, command));
+	case STREAMER_DECODE:
+	case STREAMER_ENCODE:
+		return (streamer_build_codec_(msg, command));
 	case STREAMER_METADATA:
 		return (streamer_build_metadata_(msg, command));
 	case STREAMER_PLAYLIST:
@@ -272,15 +280,40 @@ streamer_build_(struct imsg *msg, char **command)
 	}
 }
 
+static enum streamer_kind
+streamer_kind_(struct imsg *msg)
+{
+	switch (imsg_get_type(msg)) {
+	case STREAMER_DECODE:
+		return (STREAMER_DECODER);
+	case STREAMER_ENCODE:
+		return (STREAMER_ENCODER);
+	default:
+		return (STREAMER_QUERY);
+	}
+}
+
+static int
+streamer_input_(struct imsg *msg)
+{
+	const int	fd = imsg_get_fd(msg);
+
+	if (0 > fd)
+		return (STDIN_FILENO);
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+	return (fd);
+}
+
 static void
 streamer_start_program_(struct imsgbuf *channel, enum streamer_kind kind,
-    const char *command)
+    const char *command, int in)
 {
 	const size_t	len = strlen(command) + 1;
 	int		output;
 
-	output = process_start_shell(command, STDIN_FILENO,
-	    STREAMER_CODEC == kind && cfg_get_program_quiet_stderr(),
+	output = process_start_shell(command, in,
+	    STREAMER_QUERY != kind && cfg_get_program_quiet_stderr(),
 	    &streamer_programs[kind]);
 	if (0 > output)
 		child_send(channel, STREAMER_FAILED, (uint32_t)errno, -1,
@@ -304,18 +337,21 @@ streamer_let_go_(enum streamer_kind kind)
 static int
 streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 {
-	const enum streamer_kind	 kind =
-	    STREAMER_REENCODE == imsg_get_type(msg) ? STREAMER_CODEC :
-	    STREAMER_QUERY;
+	const enum streamer_kind	 kind = streamer_kind_(msg);
 	char				*command = NULL;
+	int				 in;
 
 	streamer_let_go_(kind);
 	if (0 > streamer_build_(msg, &command))
 		return (-1);
 	if (NULL == command)
 		child_send(channel, STREAMER_REFUSED, 0, -1, NULL, 0);
-	else
-		streamer_start_program_(channel, kind, command);
+	else {
+		in = streamer_input_(msg);
+		streamer_start_program_(channel, kind, command, in);
+		if (STDIN_FILENO != in)
+			(void)close(in);
+	}
 	xfree(command);
 
 	return (1);

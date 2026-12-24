@@ -23,6 +23,7 @@
 struct intake_libc {
 	int	(*clock_gettime)(clockid_t, struct timespec *);
 	int	(*poll)(struct pollfd *, nfds_t, int);
+	int	(*pipe)(int [2]);
 };
 
 #ifdef EZ_TEST_HOOKS

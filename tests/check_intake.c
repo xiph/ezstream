@@ -71,7 +71,13 @@
 #define ENDED(ms)	#ms " > ended\n"
 #define START		"0 > connected\n"
 #define GOODBYE(ms)	#ms " < end\n" #ms " > hang-up\n"
-#define CODEC(ms)	#ms " log 6: running command: codec\n"
+#define DECODE(ms, n)	#ms " decode " n "\n" #ms " log 6: running command:" \
+			    " decoder\n"
+#define ENCODE(ms, n)	#ms " encode " n "\n" #ms " log 6: running command:" \
+			    " encoder\n"
+#define GETS(ms, raw)	#ms " encoder gets " raw "\n"
+#define CODEC(ms, n)	DECODE(ms, n) ENCODE(ms, n) GETS(ms, "raw")
+#define FED(ms) 	#ms " encoder input ends\n"
 #define LET_GO(p)	" log 4: program still running after its track: " p "\n"
 #define SKIPPING	" log 5: USR1 signal received: skipping current track\n"
 #define NO_TRACK	" log 5: USR1 signal received: no track to skip\n"
@@ -97,8 +103,17 @@ static int			 is_stopped;
 static int			 output;
 static long			 answer_at;
 static uint32_t 		 request;
-static long			 codec_ms;
-static long			 codec_at;
+static long			 codec_ms[STREAMER_ENCODER + 1];
+static long			 done_at[STREAMER_NUM_KINDS];
+static int			 is_silent;
+static int			 is_lasting;
+static long			 raw_ms;
+static long			 raw_at;
+static int			 raw_output;
+static int			 raw_input;
+static char			 raw_letter;
+static int			 num_written;
+static int			 num_read;
 static int			 leaves_job;
 static int			 answers;
 static int			 num_requests;
@@ -251,25 +266,124 @@ answer_query_(void)
 	output = -1;
 }
 
+/* What a lasting decoder writes tells its track. */
+static void
+write_raw_(void)
+{
+	if (0 > raw_output)
+		return;
+	if (1 == write(raw_output, &raw_letter, 1)) {
+		num_written++;
+		return;
+	}
+	ck_assert_int_eq(errno, EPIPE);
+	script_note("nobody reads from the decoder");
+	ck_assert_int_eq(close(raw_output), 0);
+	raw_output = -1;
+}
+
+static void
+look_at_encoder_(void)
+{
+	char	raw[16];
+	ssize_t n;
+	int	i;
+
+	while (0 <= raw_input) {
+		n = read(raw_input, raw, sizeof(raw) - 1);
+		if (0 > n) {
+			ck_assert_int_eq(errno, EAGAIN);
+			return;
+		}
+		if (0 == n) {
+			script_note("encoder input ends");
+			ck_assert_int_eq(close(raw_input), 0);
+			raw_input = -1;
+			return;
+		}
+		raw[n] = '\0';
+		script_note("encoder gets %s", raw);
+		for (i = 0; is_lasting && i < (int)n; i++)
+			ck_assert_int_eq(raw[i], raw_letter);
+		num_read += (int)n;
+	}
+}
+
+/* A decoder that writes three times without being told, and then closes. */
+static void
+go_on_(void)
+{
+	if (0 > raw_output || script_now() != raw_at)
+		return;
+	if (3 > num_written)
+		write_raw_();
+	else {
+		ck_assert_int_eq(close(raw_output), 0);
+		raw_output = -1;
+	}
+	raw_at = script_now() + raw_ms;
+	script_later(raw_ms, "goes on");
+}
+
+static int
+start_decoder_(void)
+{
+	int	fds[2];
+
+	if (!is_lasting)
+		return (output_("raw"));
+	if (0 <= raw_output) {
+		ck_assert_int_eq((int)write(raw_output, "x", 1), -1);
+		ck_assert_int_eq(errno, EPIPE);
+		ck_assert_int_eq(close(raw_output), 0);
+	}
+	ck_assert_int_eq(pipe(fds), 0);
+	raw_output = fds[1];
+	raw_letter = 'z' == raw_letter ? 'a' : (char)(raw_letter + 1);
+	num_written = num_read = 0;
+	write_raw_();
+	if (0 < raw_ms) {
+		raw_at = script_now() + raw_ms;
+		script_later(raw_ms, "goes on");
+	}
+
+	return (fds[0]);
+}
+
 static void
 start_codec_(struct imsg *msg)
 {
+	const int	is_decoder = STREAMER_DECODE == imsg_get_type(msg);
+	const int	kind = is_decoder ? STREAMER_DECODER :
+			    STREAMER_ENCODER;
+	const char	*command = is_decoder ? "decoder" : "encoder";
 	struct ibuf	data;
 	mdata_t 	md;
 
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 	ck_assert_ptr_ne(md, NULL);
-	script_note("start programs for %s", mdata_get_name(md));
+	script_note("%s %s", is_decoder ? "decode" : "encode",
+	    mdata_get_name(md));
 	mdata_destroy(&md);
-	if (refuses) {
-		tell_(STREAMER_REFUSED, 0, -1, NULL, 0);
+	if (kind == refuses) {
+		if (!is_silent)
+			tell_(STREAMER_REFUSED, 0, -1, NULL, 0);
 		return;
 	}
-	tell_(STREAMER_STARTED, 0, output_("encoded"), "codec", 6);
-	codec_at = 0 > codec_ms ? -1 : script_now() + codec_ms;
-	if (0 <= codec_ms)
-		script_later(codec_ms, "codec ends");
+	if (!is_decoder) {
+		look_at_encoder_();
+		ck_assert_int_eq(raw_input, -1);
+		raw_input = imsg_get_fd(msg);
+		if (0 <= raw_input)
+			ck_assert_int_eq(fcntl(raw_input, F_SETFL,
+			    O_NONBLOCK), 0);
+	}
+	tell_(STREAMER_STARTED, 0, is_decoder ? start_decoder_() :
+	    output_("encoded"), command, strlen(command) + 1);
+	done_at[kind] = script_now() + codec_ms[kind];
+	if (0 <= codec_ms[kind])
+		script_later(codec_ms[kind], command);
 }
 
 static void
@@ -309,7 +423,8 @@ take_request_(struct imsg *msg)
 		script_note("pick");
 		start_query_("pick", pick_ms, NULL == picks);
 		break;
-	case STREAMER_REENCODE:
+	case STREAMER_DECODE:
+	case STREAMER_ENCODE:
 		start_codec_(msg);
 		break;
 	default:
@@ -335,6 +450,7 @@ look_at_worker_(void)
 {
 	struct imsg	msg;
 
+	look_at_encoder_();
 	if (is_stopped || 0 > worker.fd)
 		return;
 	if (0 < imsgbuf_read(&worker)) {
@@ -354,9 +470,19 @@ act_as_worker_(const char *what)
 
 	if (0 == strcmp(what, "answer"))
 		answer_query_();
-	else if (0 == strcmp(what, "codec ends")) {
-		if (script_now() == codec_at)
-			tell_end_(STREAMER_CODEC, 0);
+	else if (0 == strcmp(what, "decoder")) {
+		if (script_now() == done_at[STREAMER_DECODER])
+			tell_end_(STREAMER_DECODER, 0);
+	} else if (0 == strcmp(what, "encoder")) {
+		if (script_now() == done_at[STREAMER_ENCODER])
+			tell_end_(STREAMER_ENCODER, 0);
+	} else if (0 == strcmp(what, "goes on"))
+		go_on_();
+	else if (0 == strcmp(what, "decoder writes"))
+		write_raw_();
+	else if (0 == strcmp(what, "decoder closes")) {
+		ck_assert_int_eq(close(raw_output), 0);
+		raw_output = -1;
 	} else if (0 == strcmp(what, "stopped"))
 		is_stopped = 1;
 	else if (0 == strcmp(what, "continues")) {
@@ -553,7 +679,8 @@ run_with_(const struct script *other, const struct script_step *steps)
 
 	script_start(other, steps);
 	deaf = is_stopped = 0;
-	output = -1;
+	output = raw_output = raw_input = -1;
+	raw_letter = '`';
 	num_clocks = 0;
 	num_queries = 0;
 	num_requests = 0;
@@ -592,6 +719,10 @@ run_with_(const struct script *other, const struct script_step *steps)
 	ck_assert_int_eq(close(workers[1]), 0);
 	if (0 <= output)
 		ck_assert_int_eq(close(output), 0);
+	if (0 <= raw_output)
+		ck_assert_int_eq(close(raw_output), 0);
+	if (0 <= raw_input)
+		ck_assert_int_eq(close(raw_input), 0);
 	ck_assert_int_eq(close(signals[0]), 0);
 	if (0 <= signals[1])
 		ck_assert_int_eq(close(signals[1]), 0);
@@ -641,11 +772,21 @@ use_queries_(const char *interval, long ms)
 	query_ms = ms;
 }
 
+static int
+pipe_fail_(int fds[2])
+{
+	(void)fds;
+	errno = EMFILE;
+
+	return (-1);
+}
+
 static void
 use_encoder_(void)
 {
 	cfg_stream_t	s = cfg_stream_list_get(cfg_get_streams(), CFG_DEFAULT);
 
+	(void)cfg_encoder_list_get(cfg_get_encoders(), "E");
 	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
 	    NULL), 0);
 }
@@ -890,17 +1031,132 @@ START_TEST(test_intake_encoder)
 	use_encoder_();
 	write_list_("abc");
 	expect_(steps, 0, START
-	    UNTAGGED(0, "a") "0 start programs for " PREFIX "a\n" CODEC(0)
-	    NAMED(0, "a") "0 < track [   1/3   ] " PREFIX "a e\n"
+	    UNTAGGED(0, "a") CODEC(0, PREFIX "a")
+	    NAMED(0, "a") FED(0) "0 < track [   1/3   ] " PREFIX "a e\n"
 	    "0 > USR1\n0" SKIPPING "0 < skip\n0 > nothing\n700 > ended\n"
-	    UNTAGGED(700, "b") "700 start programs for " PREFIX "b\n"
-	    CODEC(700)
-	    NAMED(700, "b") "700 < track [   2/3   ] " PREFIX "b e\n"
+	    UNTAGGED(700, "b") CODEC(700, PREFIX "b")
+	    NAMED(700, "b") FED(700) "700 < track [   2/3   ] " PREFIX "b e\n"
 	    "700 > lost\n6000 > connected\n"
-	    UNTAGGED(6000, "c") "6000 start programs for " PREFIX "c\n"
-	    CODEC(6000)
-	    NAMED(6000, "c") "6000 < track [   3/3   ] " PREFIX "c e\n"
+	    UNTAGGED(6000, "c") CODEC(6000, PREFIX "c")
+	    NAMED(6000, "c") FED(6000) "6000 < track [   3/3   ] " PREFIX
+	    "c e\n"
 	    "6000 > ended\n");
+}
+END_TEST
+
+START_TEST(test_intake_encoder_reads_files)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	cfg_encoder_list_t		encoders = cfg_get_encoders();
+
+	use_encoder_();
+	ck_assert_int_eq(cfg_encoder_add_match(cfg_encoder_list_get(encoders,
+	    "E"), encoders, ".raw", NULL), 0);
+	write_list_("a");
+	expect_(steps, 0, START UNTAGGED(0, "a") ENCODE(0, PREFIX "a")
+	    NAMED(0, "a") "0 < track [   1/1   ] " PREFIX "a e\n"
+	    ENDED(0));
+}
+END_TEST
+
+START_TEST(test_intake_encoder_not_started)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ NULL, NULL }
+	};
+	const struct script_step	errs[] = {
+		{ "0", "connected" },
+		{ "500", "worker errs" },
+		{ NULL, NULL }
+	};
+	char				expected[1024];
+
+	use_encoder_();
+	write_list_("a");
+	refuses = STREAMER_ENCODER;
+	codec_ms[STREAMER_DECODER] = -1;
+	expect_(steps, 0, START UNTAGGED(0, "a") DECODE(0, PREFIX "a")
+	    "0 encode " PREFIX "a\n2000" LET_GO("decoder"));
+
+	is_silent = 1;
+	ck_assert_int_eq(run_(errs), 1);
+
+	intake_libc.pipe = pipe_fail_;
+	(void)snprintf(expected, sizeof(expected), "%s%s\n2000%s", START
+	    UNTAGGED(0, "a") DECODE(0, PREFIX "a") "0 log 3: pipe: ",
+	    strerror(EMFILE), LET_GO("decoder"));
+	expect_(steps, 0, expected);
+}
+END_TEST
+
+/* 100 errors in a row are allowed, and a skipped track isn't one. */
+START_TEST(test_intake_decoder_skipped)
+{
+	const struct script_step	steps[] = {
+		{ "0", "stopped" },
+		{ "0", "connected" },
+		{ "500", "USR1" },
+		{ "1000", "continues" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const char			missing[] = BUILDDIR "/" PREFIX
+					    "none.raw\n";
+	const char			tracks[] = BUILDDIR "/" PREFIX
+					    "a.raw\n" BUILDDIR "/" PREFIX
+					    "b.raw\n";
+	const size_t			len = strlen(missing);
+	char				*list;
+	int				i;
+
+	list = xcalloc(100 * len + sizeof(tracks), sizeof(char));
+	for (i = 0; i < 100; i++)
+		memcpy(&list[(size_t)i * len], missing, len);
+	memcpy(&list[100 * len], tracks, sizeof(tracks));
+	write_file_(LIST, list, strlen(list));
+	xfree(list);
+
+	use_encoder_();
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n500" SKIPPING), NULL);
+	ck_assert_ptr_eq(strstr(script_trace(), " encode " PREFIX "a"), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(), "< track [ 102/102 ] " PREFIX
+	    "b e\n"), NULL);
+}
+END_TEST
+
+/* The decoder still writes, but nobody needs it any more. */
+START_TEST(test_intake_encoder_ends_first)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "nothing" },
+		{ "500", "decoder writes" },
+		{ "1000", "ended" },
+		{ "1500", "decoder writes" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_encoder_();
+	write_list_("ab");
+	is_lasting = 1;
+	codec_ms[STREAMER_DECODER] = -1;
+	expect_(steps, 0, START UNTAGGED(0, "a") DECODE(0, PREFIX "a")
+	    ENCODE(0, PREFIX "a") GETS(0, "a") NAMED(0, "a")
+	    "0 < track [   1/2   ] " PREFIX "a e\n0 > nothing\n"
+	    "500 > decoder writes\n" GETS(500, "a") "1000 > ended\n"
+	    FED(1000) "1500 > decoder writes\n"
+	    "1500 nobody reads from the decoder\n3000" LET_GO("decoder")
+	    UNTAGGED(3000, "b") DECODE(3000, PREFIX "b")
+	    ENCODE(3000, PREFIX "b") GETS(3000, "b") NAMED(3000, "b")
+	    "3000 < track [   2/2   ] " PREFIX "b e\n3000 > hang-up\n"
+	    FED(3000));
 }
 END_TEST
 
@@ -981,8 +1237,8 @@ START_TEST(test_intake_usr1_meanwhile)
 	expect_(steps, 0, START "0 pick\n1000 > USR1\n1000 > USR1\n"
 	    "1000" NO_TRACK "1000" NO_TRACK "2000 query\n2500 > USR1\n"
 	    "2500" SKIPPING "3000 pick\n5000 query\n"
-	    "6000 start programs for [unknown]\n" CODEC(6000)
-	    "6000 log 5: streaming: S2 (" PREFIX "b.raw)\n"
+	    CODEC(6000, "[unknown]")
+	    "6000 log 5: streaming: S2 (" PREFIX "b.raw)\n" FED(6000)
 	    "6000 < track [pick] T2 e\n6000 > hang-up\n");
 }
 END_TEST
@@ -1106,6 +1362,31 @@ END_TEST
 
 #define QUERY(ms)	#ms " log 6: running metadata program: meta\n" \
 			    #ms " query\n"
+
+START_TEST(test_intake_decodes_meanwhile)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "slow" },
+		{ "1000", "USR2" },
+		{ "2000", "decoder writes" },
+		{ "3000", "decoder closes" },
+		{ "update", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_("file", FILE_A, "yes");
+	use_encoder_();
+	use_queries_(NULL, 0);
+	is_lasting = 1;
+	expect_(steps, 0, START "0 query\n" DECODE(0, "[unknown]")
+	    ENCODE(0, "[unknown]") GETS(0, "a") "0 log 5: streaming: S1 ("
+	    FILE_A ")\n0 < track [] T1 e\n0 > slow\n1000 > USR2\n"
+	    QUERY(1000) "2000 > decoder writes\n" GETS(2000, "a")
+	    "3000 > decoder closes\n" FED(3000) "6000 < update T2\n"
+	    "6000 > ended\n");
+}
+END_TEST
 
 /* The time counts from the end of the last query, however long it took. */
 START_TEST(test_intake_interval)
@@ -1301,12 +1582,12 @@ START_TEST(test_intake_errors)
 	    " file type\n" TRACK(0, "   3/3   ", "a") ENDED(0));
 
 	use_encoder_();
-	refuses = 1;
+	refuses = STREAMER_DECODER;
 	use_("file", FILE_A, "no");
 	log_set_verbosity(1);
 	ck_assert_int_eq(run_(never), 1);
 	trace = script_trace();
-	for (num = 0; NULL != (trace = strstr(trace, "start programs"));
+	for (num = 0; NULL != (trace = strstr(trace, "0 decode "));
 	    trace++)
 		num++;
 	ck_assert_int_eq(num, 101);
@@ -1463,6 +1744,7 @@ START_TEST(test_intake_long_metadata)
 		{ "track", "ended" },
 		{ NULL, NULL }
 	};
+	cfg_encoder_list_t		encoders = cfg_get_encoders();
 
 	use_("file", TAGGED, "yes");
 	write_tagged_(5);
@@ -1477,6 +1759,10 @@ START_TEST(test_intake_long_metadata)
 	    "\n0 log 3: too many errors; giving up\n"), NULL);
 	use_("file", TAGGED, "yes");
 	use_encoder_();
+	expect_(steps, 0, START "0 log 3: cannot reencode: " TAGGED
+	    ": metadata longer than 1048576 bytes\n");
+	ck_assert_int_eq(cfg_encoder_add_match(cfg_encoder_list_get(encoders,
+	    "E"), encoders, ".mp3", NULL), 0);
 	expect_(steps, 0, START "0 log 3: cannot reencode: " TAGGED
 	    ": metadata longer than 1048576 bytes\n");
 }
@@ -1630,28 +1916,38 @@ START_TEST(test_intake_lets_codec_go)
 
 	use_encoder_();
 	write_list_("ab");
-	codec_ms = -1;
+	codec_ms[STREAMER_DECODER] = codec_ms[STREAMER_ENCODER] = -1;
 	(void)snprintf(expected, sizeof(expected), "%s", START
-	    UNTAGGED(0, "a") "0 start programs for " PREFIX "a\n" CODEC(0)
-	    NAMED(0, "a") "0 < track [   1/2   ] " PREFIX "a e\n"
+	    UNTAGGED(0, "a") CODEC(0, PREFIX "a")
+	    NAMED(0, "a") FED(0) "0 < track [   1/2   ] " PREFIX "a e\n"
 	    "500 > USR1\n500" SKIPPING "500 < skip\n500 > ended\n"
 	    "1000 > USR1\n1000" NO_TRACK "1500 > list ac\n1500 > HUP\n"
-	    "1500" REREAD "2500" LET_GO("codec")
+	    "1500" REREAD "2500" LET_GO("decoder")
+	    "2500" LET_GO("encoder")
 	    "2500 log 5: rereading playlist\n");
 	(void)run_(steps);
 	ck_assert_int_eq(strncmp(script_trace(), expected, strlen(expected)),
 	    0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n4000 > ended\n6000"
-	    LET_GO("codec")), NULL);
+	    LET_GO("decoder") "6000" LET_GO("encoder")), NULL);
 
 	write_list_("ab");
-	codec_ms = 2200;
+	codec_ms[STREAMER_DECODER] = 1700;
+	codec_ms[STREAMER_ENCODER] = 2200;
 	(void)run_(steps);
 	ck_assert_ptr_eq(strstr(script_trace(), "still running"), NULL);
 	ck_assert_ptr_ne(strstr(script_trace(),
 	    "\n2200 log 5: rereading playlist"), NULL);
 
-	codec_ms = -1;
+	/* They get their time together. */
+	write_list_("ab");
+	codec_ms[STREAMER_ENCODER] = -1;
+	(void)run_(steps);
+	ck_assert_ptr_eq(strstr(script_trace(), LET_GO("decoder")), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n2500" LET_GO("encoder")
+	    "2500 log 5: rereading playlist"), NULL);
+
+	codec_ms[STREAMER_DECODER] = -1;
 	ck_assert_int_eq(run_(ends), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n1000 > hang-up\n"), NULL);
 	ck_assert_ptr_eq(strstr(script_trace(), "still running"), NULL);
@@ -1757,9 +2053,9 @@ START_TEST(test_intake_worker_stopped)
 	write_list_("abc");
 	expect_(steps, 0, "0 > stopped\n0 > connected\n" UNTAGGED(0, "a")
 	    "500 > USR1\n500" SKIPPING "3000 > continues\n"
-	    "3000 start programs for " PREFIX "a\n" CODEC(3000)
-	    UNTAGGED(3000, "b") "3000 start programs for " PREFIX "b\n"
-	    CODEC(3000) NAMED(3000, "b") "3000 < track [   2/3   ] " PREFIX
+	    DECODE(3000, PREFIX "a")
+	    UNTAGGED(3000, "b") CODEC(3000, PREFIX "b") NAMED(3000, "b")
+	    FED(3000) "3000 < track [   2/3   ] " PREFIX
 	    "b e\n3000 > stopped\n5000 > USR1\n5000" SKIPPING
 	    "5000 < skip\n5000 > ended\n5000 > HUP\n5000" REREAD
 	    "5000 log 5: rereading playlist\n" UNTAGGED(5000, "c")
@@ -1801,9 +2097,9 @@ START_TEST(test_intake_worker_gone)
 	ck_assert_ptr_ne(strstr(script_trace(), error), NULL);
 	query_ms = 0;
 	use_encoder_();
-	expect_(steps, 0, START "0 query\n0 start programs for [unknown]\n"
-	    CODEC(0) "0 log 5: streaming: S1 (" FILE_A ")\n"
-	    "0 < track [] T1 e\n500 > worker ends\n");
+	expect_(steps, 0, START "0 query\n"
+	    CODEC(0, "[unknown]") "0 log 5: streaming: S1 (" FILE_A ")\n"
+	    FED(0) "0 < track [] T1 e\n500 > worker ends\n");
 }
 END_TEST
 
@@ -1926,6 +2222,8 @@ model_check_(void)
 		model.mistake = "USR1 or HUP was lost";
 	else if (0 <= model.num_queries && num_queries <= model.num_queries)
 		model.mistake = "USR2 was lost";
+	else if (is_lasting && num_read != num_written)
+		model.mistake = "raw audio was lost";
 }
 
 static void
@@ -2074,8 +2372,13 @@ START_TEST(test_intake_event_pairs)
 	use_(setups[_i].type, setups[_i].filename, "no");
 	if (setups[_i].is_queried)
 		use_queries_(setups[_i].interval, 1000);
-	if (setups[_i].is_encoded)
+	if (setups[_i].is_encoded) {
 		use_encoder_();
+		is_lasting = 1;
+		raw_ms = 600;
+		codec_ms[STREAMER_DECODER] = 1500;
+		codec_ms[STREAMER_ENCODER] = 1700;
+	}
 	pick_ms = 700;
 	log_libc.vsyslog = model_log_;
 	for (first = 0; first < NUM_MOMENTS * num; first++) {
@@ -2105,6 +2408,11 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_nothing_to_play);
 	tcase_add_test(tc_intake, test_intake_playlist_program);
 	tcase_add_test(tc_intake, test_intake_encoder);
+	tcase_add_test(tc_intake, test_intake_encoder_reads_files);
+	tcase_add_test(tc_intake, test_intake_encoder_not_started);
+	tcase_add_test(tc_intake, test_intake_decoder_skipped);
+	tcase_add_test(tc_intake, test_intake_encoder_ends_first);
+	tcase_add_test(tc_intake, test_intake_decodes_meanwhile);
 	tcase_add_test(tc_intake, test_intake_file);
 	tcase_add_test(tc_intake, test_intake_usr1);
 	tcase_add_test(tc_intake, test_intake_usr1_meanwhile);
@@ -2176,7 +2484,8 @@ setup_checked(void)
 	intake = cfg_intake_list_get(cfg_get_intakes(), CFG_DEFAULT);
 	use_("playlist", LIST, "yes");
 	picks = "";
-	pick_ms = query_ms = codec_ms = 0;
+	pick_ms = query_ms = raw_ms = 0;
+	codec_ms[STREAMER_DECODER] = codec_ms[STREAMER_ENCODER] = 0;
 	failed_query = 0;
 	fails_on = 0;
 	leaves_job = 0;
@@ -2184,7 +2493,8 @@ setup_checked(void)
 	clock_ms = 0;
 	names = "ALTS";
 	spaces = "";
-	refuses = 0;
+	refuses = -1;
+	is_lasting = is_silent = 0;
 }
 
 void
