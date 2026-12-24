@@ -54,6 +54,8 @@
 #include "script.h"
 
 #define NUM_FDS 	64
+#define NUM_STREAMS	2
+#define NUM_PROGRAMS	((int)STREAMER_ENCODER + NUM_STREAMS)
 #define TEST_TIMEOUT_S	60
 #define PREFIX		"check_intake-"
 #define LIST		BUILDDIR "/" PREFIX "list.m3u"
@@ -95,30 +97,39 @@ static void	log_fake_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static void	model_look_(void);
 
+/* The process at the other end for each stream, and its encoder. */
+static struct {
+	struct imsgbuf	 peer;
+	int		 deaf;
+	long long	 due;
+	int		 raw_input;
+	int		 num_read;
+} streams[NUM_STREAMS];
+static size_t			 num_streams;
+
+/* What concerns the second stream begins with this, except in the log. */
+static const char *const	 marks[NUM_STREAMS] = { "", "2 " };
+
 static struct intake_libc	 saved_libc;
 static struct relay_libc	 saved_relay_libc;
 static char			 real[PATH_MAX];
 static cfg_intake_t		 intake;
-static struct imsgbuf		 peer;
 static struct imsgbuf		 worker;
 static int			 signals[2];
-static int			 deaf;
 static int			 is_stopped;
 static int			 output;
 static long			 answer_at;
 static uint32_t 		 request;
-static long			 codec_ms[STREAMER_ENCODER + 1];
+static long			 codec_ms[NUM_PROGRAMS];
 static int			 encoder_status;
-static long			 done_at[STREAMER_ENCODER + 1];
+static long			 done_at[NUM_PROGRAMS];
 static int			 is_silent;
 static int			 is_lasting;
 static long			 raw_ms;
 static long			 raw_at;
 static int			 raw_output;
-static int			 raw_input;
 static char			 raw_letter;
 static int			 num_written;
-static int			 num_read;
 static int			 leaves_job;
 static int			 answers;
 static int			 num_requests;
@@ -134,7 +145,6 @@ static const char		*spaces;
 static long			 query_ms;
 static int			 refuses;
 static int			 num_messages;
-static long long		 due;
 static char			 report[128];
 static char			 reports[1024];
 static struct pollfd		*polled;
@@ -214,9 +224,9 @@ tell_(uint32_t type, uint32_t id, int fd, const void *data, size_t len)
 }
 
 static void
-tell_end_(enum streamer_kind kind, int status)
+tell_end_(int number, int status)
 {
-	tell_(STREAMER_ENDED, kind, -1, &status, sizeof(status));
+	tell_(STREAMER_ENDED, (uint32_t)number, -1, &status, sizeof(status));
 }
 
 static void
@@ -289,29 +299,30 @@ write_raw_(void)
 }
 
 static void
-look_at_encoder_(void)
+look_at_encoder_(size_t i)
 {
+	int	*const input = &streams[i].raw_input;
 	char	raw[16];
 	ssize_t n;
-	int	i;
+	int	k;
 
-	while (0 <= raw_input) {
-		n = read(raw_input, raw, sizeof(raw) - 1);
+	while (0 <= *input) {
+		n = read(*input, raw, sizeof(raw) - 1);
 		if (0 > n) {
 			ck_assert_int_eq(errno, EAGAIN);
 			return;
 		}
 		if (0 == n) {
-			script_note("encoder input ends");
-			ck_assert_int_eq(close(raw_input), 0);
-			raw_input = -1;
+			script_note("%sencoder input ends", marks[i]);
+			ck_assert_int_eq(close(*input), 0);
+			*input = -1;
 			return;
 		}
 		raw[n] = '\0';
-		script_note("encoder gets %s", raw);
-		for (i = 0; is_lasting && i < (int)n; i++)
-			ck_assert_int_eq(raw[i], raw_letter);
-		num_read += (int)n;
+		script_note("%sencoder gets %s", marks[i], raw);
+		for (k = 0; is_lasting && k < (int)n; k++)
+			ck_assert_int_eq(raw[k], raw_letter);
+		streams[i].num_read += (int)n;
 	}
 }
 
@@ -334,6 +345,7 @@ go_on_(void)
 static int
 start_decoder_(void)
 {
+	size_t	i;
 	int	fds[2];
 
 	if (!is_lasting)
@@ -346,7 +358,9 @@ start_decoder_(void)
 	ck_assert_int_eq(pipe(fds), 0);
 	raw_output = fds[1];
 	raw_letter = 'z' == raw_letter ? 'a' : (char)(raw_letter + 1);
-	num_written = num_read = 0;
+	num_written = 0;
+	for (i = 0; i < num_streams; i++)
+		streams[i].num_read = 0;
 	write_raw_();
 	if (0 < raw_ms) {
 		raw_at = script_now() + raw_ms;
@@ -357,39 +371,51 @@ start_decoder_(void)
 }
 
 static void
+start_encoder_(struct imsg *msg)
+{
+	const size_t	i = imsg_get_id(msg);
+	int		*const input = &streams[i].raw_input;
+
+	look_at_encoder_(i);
+	ck_assert_int_eq(*input, -1);
+	*input = imsg_get_fd(msg);
+	if (0 <= *input)
+		ck_assert_int_eq(fcntl(*input, F_SETFL, O_NONBLOCK), 0);
+}
+
+static void
 start_codec_(struct imsg *msg)
 {
 	const int	is_decoder = STREAMER_DECODE == imsg_get_type(msg);
-	const int	kind = is_decoder ? STREAMER_DECODER :
-			    STREAMER_ENCODER;
-	const char	*command = is_decoder ? "decoder" : "encoder";
+	const size_t	i = imsg_get_id(msg);
+	const int	number = is_decoder ? STREAMER_DECODER :
+			    STREAMER_ENCODER + (int)i;
+	const char	*commands[NUM_PROGRAMS] = {
+		"", "decoder", "encoder", "2 encoder"
+	};
 	struct ibuf	data;
 	mdata_t 	md;
 
+	ck_assert_uint_lt(i, num_streams);
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 	ck_assert_ptr_ne(md, NULL);
-	script_note("%s %s", is_decoder ? "decode" : "encode",
+	script_note("%s%s %s", marks[i], is_decoder ? "decode" : "encode",
 	    mdata_get_name(md));
 	mdata_destroy(&md);
-	if (kind == refuses) {
+	if (number == refuses) {
 		if (!is_silent)
 			tell_(STREAMER_REFUSED, 0, -1, NULL, 0);
 		return;
 	}
-	if (!is_decoder) {
-		look_at_encoder_();
-		ck_assert_int_eq(raw_input, -1);
-		raw_input = imsg_get_fd(msg);
-		if (0 <= raw_input)
-			ck_assert_int_eq(fcntl(raw_input, F_SETFL,
-			    O_NONBLOCK), 0);
-	}
+	if (!is_decoder)
+		start_encoder_(msg);
 	tell_(STREAMER_STARTED, 0, is_decoder ? start_decoder_() :
-	    output_("encoded"), command, strlen(command) + 1);
-	done_at[kind] = script_now() + codec_ms[kind];
-	if (0 <= codec_ms[kind])
-		script_later(codec_ms[kind], command);
+	    output_("encoded"), commands[number],
+	    strlen(commands[number]) + 1);
+	done_at[number] = script_now() + codec_ms[number];
+	if (0 <= codec_ms[number])
+		script_later(codec_ms[number], commands[number]);
 }
 
 static void
@@ -456,8 +482,10 @@ look_at_worker_(void)
 {
 	struct pollfd	fds;
 	struct imsg	msg;
+	size_t		i;
 
-	look_at_encoder_();
+	for (i = 0; i < num_streams; i++)
+		look_at_encoder_(i);
 	if (is_stopped || 0 > worker.fd)
 		return;
 	fds.fd = worker.fd;
@@ -482,9 +510,6 @@ act_as_worker_(const char *what)
 	else if (0 == strcmp(what, "decoder")) {
 		if (script_now() == done_at[STREAMER_DECODER])
 			tell_end_(STREAMER_DECODER, 0);
-	} else if (0 == strcmp(what, "encoder")) {
-		if (script_now() == done_at[STREAMER_ENCODER])
-			tell_end_(STREAMER_ENCODER, encoder_status);
 	} else if (0 == strcmp(what, "goes on"))
 		go_on_();
 	else if (0 == strcmp(what, "decoder writes"))
@@ -492,9 +517,6 @@ act_as_worker_(const char *what)
 	else if (0 == strcmp(what, "decoder closes")) {
 		ck_assert_int_eq(close(raw_output), 0);
 		raw_output = -1;
-	} else if (0 == strcmp(what, "encoder closes")) {
-		ck_assert_int_eq(close(raw_input), 0);
-		raw_input = -1;
 	} else if (0 == strcmp(what, "stopped"))
 		is_stopped = 1;
 	else if (0 == strcmp(what, "continues")) {
@@ -516,56 +538,89 @@ act_as_worker_(const char *what)
 	return (1);
 }
 
+static void
+answer_(size_t i, uint32_t type, size_t len)
+{
+	ck_assert_int_eq(imsg_compose(&streams[i].peer, type, 0, 0, -1,
+	    &streams[i].due, len), 1);
+	ck_assert_int_eq(imsgbuf_flush(&streams[i].peer), 0);
+}
+
 /* Every answer about a track says when the next one is due. */
 static void
-send_(uint32_t type)
+send_(size_t i, uint32_t type)
 {
-	size_t	len = 0;
+	streams[i].due = SENDER_LOST == type ? 0 : streams[i].due + 1;
+	answer_(i, type, sizeof(streams[i].due));
+}
 
-	if (SENDER_CONNECTED != type) {
-		due = SENDER_LOST == type ? 0 : due + 1;
-		len = sizeof(due);
-	}
-	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, -1, &due, len), 1);
-	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+static void
+hang_up_one_(size_t i)
+{
+	imsgbuf_clear(&streams[i].peer);
+	ck_assert_int_eq(close(streams[i].peer.fd), 0);
+	streams[i].peer.fd = -1;
 }
 
 static void
 hang_up_(void)
 {
-	imsgbuf_clear(&peer);
-	ck_assert_int_eq(close(peer.fd), 0);
-	peer.fd = -1;
+	size_t	i;
+
+	for (i = 0; i < num_streams; i++) {
+		if (0 <= streams[i].peer.fd)
+			hang_up_one_(i);
+	}
+}
+
+/* Returns 0 if it isn't about a stream. */
+static int
+act_as_stream_(size_t i, const char *what)
+{
+	const char	no_size[IMSG_HEADER_SIZE] = { 0 };
+	const int	number = STREAMER_ENCODER + (int)i;
+
+	if (0 == strcmp(what, "connected"))
+		answer_(i, SENDER_CONNECTED, 0);
+	else if (0 == strcmp(what, "ended"))
+		send_(i, SENDER_ENDED);
+	else if (0 == strcmp(what, "refused"))
+		send_(i, SENDER_REFUSED);
+	else if (0 == strcmp(what, "lost"))
+		send_(i, SENDER_LOST);
+	else if (0 == strcmp(what, "invalid"))
+		send_(i, SENDER_SKIP);
+	else if (0 == strcmp(what, "ended somehow"))
+		answer_(i, SENDER_ENDED, 0);
+	else if (0 == strcmp(what, "damaged"))
+		ck_assert_int_eq((int)write(streams[i].peer.fd, no_size,
+		    sizeof(no_size)), (int)sizeof(no_size));
+	else if (0 == strcmp(what, "hang-up"))
+		hang_up_one_(i);
+	else if (0 == strcmp(what, "deaf"))
+		streams[i].deaf = 1;
+	else if (0 == strcmp(what, "listens"))
+		streams[i].deaf = 0;
+	else if (0 == strcmp(what, "encoder closes")) {
+		ck_assert_int_eq(close(streams[i].raw_input), 0);
+		streams[i].raw_input = -1;
+	} else if (0 == strcmp(what, "encoder")) {
+		if (script_now() == done_at[number])
+			tell_end_(number, encoder_status);
+	} else
+		return (0);
+
+	return (1);
 }
 
 static void
 act_(const char *what)
 {
-	if (act_as_worker_(what))
-		return;
-	if (0 == strcmp(what, "connected"))
-		send_(SENDER_CONNECTED);
-	else if (0 == strcmp(what, "ended"))
-		send_(SENDER_ENDED);
-	else if (0 == strcmp(what, "refused"))
-		send_(SENDER_REFUSED);
-	else if (0 == strcmp(what, "lost"))
-		send_(SENDER_LOST);
-	else if (0 == strcmp(what, "invalid"))
-		send_(SENDER_SKIP);
-	else if (0 == strcmp(what, "ended somehow")) {
-		ck_assert_int_eq(imsg_compose(&peer, SENDER_ENDED, 0, 0, -1,
-		    NULL, 0), 1);
-		ck_assert_int_eq(imsgbuf_flush(&peer), 0);
-	}
-	else if (0 == strcmp(what, "damaged")) {
-		const char	no_size[IMSG_HEADER_SIZE] = { 0 };
+	const size_t	i = 0 == strncmp(what, marks[1], 2);
 
-		ck_assert_int_eq((int)write(peer.fd, no_size,
-		    sizeof(no_size)), (int)sizeof(no_size));
-	} else if (0 == strcmp(what, "hang-up"))
-		hang_up_();
-	else if (0 == strcmp(what, "HUP"))
+	if (act_as_worker_(what) || act_as_stream_(i, &what[2 * i]))
+		return;
+	if (0 == strcmp(what, "HUP"))
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
 	else if (0 == strcmp(what, "USR1"))
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR1), 0);
@@ -580,10 +635,6 @@ act_(const char *what)
 		write_list_(&what[5]);
 	else if (0 == strcmp(what, "no list"))
 		ck_assert_int_eq(unlink(LIST), 0);
-	else if (0 == strcmp(what, "deaf"))
-		deaf = 1;
-	else if (0 == strcmp(what, "listens"))
-		deaf = 0;
 	else if (0 == strcmp(what, "report"))
 		script_note("%s", report);
 	else if (0 != strcmp(what, "nothing"))
@@ -592,16 +643,16 @@ act_(const char *what)
 
 /* With one stream, a track starts when that stream is through. */
 static void
-check_start_(struct ibuf *data)
+check_start_(size_t i, struct ibuf *data)
 {
 	long long	start;
 
 	ck_assert_int_eq(ibuf_get(data, &start, sizeof(start)), 0);
-	ck_assert_int_eq(start, due);
+	ck_assert_int_eq(start, streams[i].due);
 }
 
 static void
-note_track_(struct imsg *msg)
+note_track_(size_t i, struct imsg *msg)
 {
 	struct ibuf	 data;
 	const char	*position;
@@ -611,7 +662,7 @@ note_track_(struct imsg *msg)
 	int		 fd = imsg_get_fd(msg);
 
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
-	check_start_(&data);
+	check_start_(i, &data);
 	position = ibuf_data(&data);
 	len = strlen(position) + 1;
 	if (len < ibuf_size(&data)) {
@@ -623,36 +674,39 @@ note_track_(struct imsg *msg)
 			content = '?';
 		ck_assert_int_eq(close(fd), 0);
 	}
-	script_note("< track [%s] %s %s%c", position, NULL == md ? "-" :
-	    NULL != mdata_get_title(md) ? mdata_get_title(md) :
-	    mdata_get_name(md), 0 > fd ? "same input" : "",
-	    0 > fd ? ' ' : content);
+	script_note("%s< track [%s] %s %s%c", marks[i], position,
+	    NULL == md ? "-" : NULL != mdata_get_title(md) ?
+	    mdata_get_title(md) : mdata_get_name(md),
+	    0 > fd ? "same input" : "", 0 > fd ? ' ' : content);
 	mdata_destroy(&md);
 }
 
 static void
-note_message_(struct imsg *msg)
+note_message_(size_t i, struct imsg *msg)
 {
-	struct ibuf	data;
-	mdata_t 	md;
+	const char	*const tracks[] = { "track", "2 track" };
+	const char	*const updates[] = { "update", "2 update" };
+	const char	*const skips[] = { "skip", "2 skip" };
+	struct ibuf	 data;
+	mdata_t 	 md;
 
 	num_messages++;
 	switch (imsg_get_type(msg)) {
 	case SENDER_TRACK:
-		note_track_(msg);
-		script_event("track");
+		note_track_(i, msg);
+		script_event(tracks[i]);
 		break;
 	case SENDER_METADATA:
 		ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 		md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 		ck_assert_ptr_ne(md, NULL);
-		script_note("< update %s", mdata_get_title(md));
+		script_note("%s< update %s", marks[i], mdata_get_title(md));
 		mdata_destroy(&md);
-		script_event("update");
+		script_event(updates[i]);
 		break;
 	case SENDER_SKIP:
-		script_note("< skip");
-		script_event("skip");
+		script_note("%s< skip", marks[i]);
+		script_event(skips[i]);
 		break;
 	default:
 		abort();
@@ -660,26 +714,37 @@ note_message_(struct imsg *msg)
 }
 
 static void
-look_(void)
+look_at_stream_(size_t i)
 {
-	struct pollfd	fds;
-	struct imsg	msg;
+	const char	*const ends[] = { "end", "2 end" };
+	struct imsgbuf	*const peer = &streams[i].peer;
+	struct pollfd	 fds;
+	struct imsg	 msg;
 
-	look_at_worker_();
-	fds.fd = peer.fd;
+	fds.fd = peer->fd;
 	fds.events = POLLIN;
-	while (!deaf && 0 <= peer.fd && 1 == poll(&fds, 1, 0)) {
-		if (0 == imsgbuf_read(&peer)) {
-			script_note("< end");
-			script_event("end");
-			deaf = 1;
+	while (!streams[i].deaf && 0 <= peer->fd && 1 == poll(&fds, 1, 0)) {
+		if (0 == imsgbuf_read(peer)) {
+			script_note("%s< end", marks[i]);
+			script_event(ends[i]);
+			streams[i].deaf = 1;
 			break;
 		}
-		while (1 == imsgbuf_get(&peer, &msg)) {
-			note_message_(&msg);
+		while (1 == imsgbuf_get(peer, &msg)) {
+			note_message_(i, &msg);
 			imsg_free(&msg);
 		}
 	}
+}
+
+static void
+look_(void)
+{
+	size_t	i;
+
+	look_at_worker_();
+	for (i = 0; i < num_streams; i++)
+		look_at_stream_(i);
 }
 
 static int
@@ -705,33 +770,56 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 
 static const struct script	 other_end = { act_, look_, hang_up_ };
 
+static void
+open_stream_(size_t i, struct streamer_peer *peer, char *name)
+{
+	struct imsgbuf	*const channel = &peer->channel;
+	int		 pair[2];
+
+	streams[i].deaf = 0;
+	streams[i].due = 0;
+	streams[i].raw_input = -1;
+	peer->stream = name;
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	ck_assert_int_eq(imsgbuf_init(&streams[i].peer, pair[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(channel, pair[1]), 0);
+	imsgbuf_allow_fdpass(&streams[i].peer);
+	imsgbuf_allow_fdpass(channel);
+	ck_assert_int_eq(imsgbuf_set_maxsize(channel, SENDER_MSG_MAX), 0);
+}
+
+static void
+close_stream_(size_t i, struct streamer_peer *peer)
+{
+	imsgbuf_clear(&peer->channel);
+	ck_assert_int_eq(close(peer->channel.fd), 0);
+	if (0 <= streams[i].raw_input)
+		ck_assert_int_eq(close(streams[i].raw_input), 0);
+}
+
 static int
 run_with_(const struct script *other, const struct script_step *steps)
 {
-	char			name[] = CFG_DEFAULT;
-	struct streamer_peer	stream;
-	struct imsgbuf		*const channel = &stream.channel;
+	char			first[] = CFG_DEFAULT, second[] = "second";
+	char			*const stream_names[] = { first, second };
+	struct streamer_peer	peers[NUM_STREAMS];
 	struct imsgbuf		programs;
 	char			number[16];
-	int			pair[2], workers[2], ret;
+	size_t			i;
+	int			workers[2], ret;
 
 	script_start(other, steps);
-	deaf = is_stopped = 0;
-	output = raw_output = raw_input = -1;
+	is_stopped = 0;
+	output = raw_output = -1;
 	raw_letter = '`';
 	num_clocks = 0;
 	num_queries = 0;
 	num_requests = 0;
 	num_messages = 0;
-	due = 0;
 	report[0] = reports[0] = '\0';
 	polled = NULL;
-	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
-	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
-	ck_assert_int_eq(imsgbuf_init(channel, pair[1]), 0);
-	imsgbuf_allow_fdpass(&peer);
-	imsgbuf_allow_fdpass(channel);
-	ck_assert_int_eq(imsgbuf_set_maxsize(channel, SENDER_MSG_MAX), 0);
+	for (i = 0; i < num_streams; i++)
+		open_stream_(i, &peers[i], stream_names[i]);
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, workers), 0);
 	ck_assert_int_eq(fcntl(workers[0], F_SETFL, O_NONBLOCK), 0);
 	ck_assert_int_eq(imsgbuf_init(&worker, workers[0]), 0);
@@ -744,16 +832,14 @@ run_with_(const struct script *other, const struct script_step *steps)
 	(void)snprintf(number, sizeof(number), "%d", signals[0]);
 	ck_assert_int_eq(worker_take_signals(number), 0);
 
-	stream.stream = name;
-	ret = intake_run(&stream, 1, &programs);
+	ret = intake_run(peers, (int)num_streams, &programs);
 	if (0 > fcntl(STDIN_FILENO, F_GETFD))
 		ck_assert_int_eq(open("/dev/null", O_RDONLY), STDIN_FILENO);
 
 	other->look();
-	if (0 <= peer.fd)
-		hang_up_();
-	imsgbuf_clear(channel);
-	ck_assert_int_eq(close(pair[1]), 0);
+	hang_up_();
+	for (i = 0; i < num_streams; i++)
+		close_stream_(i, &peers[i]);
 	imsgbuf_clear(&worker);
 	imsgbuf_clear(&programs);
 	if (0 <= worker.fd)
@@ -763,8 +849,6 @@ run_with_(const struct script *other, const struct script_step *steps)
 		ck_assert_int_eq(close(output), 0);
 	if (0 <= raw_output)
 		ck_assert_int_eq(close(raw_output), 0);
-	if (0 <= raw_input)
-		ck_assert_int_eq(close(raw_input), 0);
 	ck_assert_int_eq(close(signals[0]), 0);
 	if (0 <= signals[1])
 		ck_assert_int_eq(close(signals[1]), 0);
@@ -2454,7 +2538,7 @@ model_end_track_(uint32_t answer)
 	model.has_input = 0;
 	model.must_skip = 0;
 	model.has_crashed = 0;
-	send_(answer);
+	send_(0, answer);
 }
 
 static void
@@ -2468,7 +2552,8 @@ model_check_(void)
 		model.mistake = "USR1 or HUP was lost";
 	else if (0 <= model.num_queries && num_queries <= model.num_queries)
 		model.mistake = "USR2 was lost";
-	else if (is_lasting && !model.has_crashed && num_read != num_written)
+	else if (is_lasting && !model.has_crashed &&
+	    streams[0].num_read != num_written)
 		model.mistake = "raw audio was lost";
 	else if (0 != model.num_early)
 		model.mistake = "a warning is missing, or wrong";
@@ -2488,7 +2573,7 @@ model_act_(const char *what)
 {
 	if (0 == strcmp(what, "connected")) {
 		if (!model.is_connected)
-			send_(SENDER_CONNECTED);
+			answer_(0, SENDER_CONNECTED, 0);
 		model.is_connected = 1;
 	} else if (0 == strcmp(what, "ended") || 0 == strcmp(what, "lost")) {
 		if (!model.has_input || model.is_busy)
@@ -2507,7 +2592,7 @@ model_act_(const char *what)
 	} else if (0 == strcmp(what, "check"))
 		model_check_();
 	else if (0 == strcmp(what, "encoder crashes")) {
-		if (0 > raw_input)
+		if (0 > streams[0].raw_input)
 			return;
 		model.has_crashed = 1;
 		model.num_before = num_written;
@@ -2535,7 +2620,7 @@ model_take_track_(struct imsg *msg)
 	struct ibuf	data;
 
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
-	check_start_(&data);
+	check_start_(0, &data);
 	if (!model.is_connected)
 		model.mistake = "a track before the connection";
 	if (0 > fd)
@@ -2553,15 +2638,16 @@ model_take_track_(struct imsg *msg)
 static void
 model_look_(void)
 {
-	struct pollfd	fds;
-	struct imsg	msg;
+	struct imsgbuf	*const peer = &streams[0].peer;
+	struct pollfd	 fds;
+	struct imsg	 msg;
 
 	look_at_worker_();
-	fds.fd = peer.fd;
+	fds.fd = peer->fd;
 	fds.events = POLLIN;
-	while (!model.is_busy && 0 <= peer.fd && 1 == poll(&fds, 1, 0) &&
-	    0 < imsgbuf_read(&peer)) {
-		while (1 == imsgbuf_get(&peer, &msg)) {
+	while (!model.is_busy && 0 <= peer->fd && 1 == poll(&fds, 1, 0) &&
+	    0 < imsgbuf_read(peer)) {
+		while (1 == imsgbuf_get(peer, &msg)) {
 			if (SENDER_TRACK == imsg_get_type(&msg))
 				model_take_track_(&msg);
 			else if (SENDER_SKIP == imsg_get_type(&msg) &&
@@ -2760,7 +2846,8 @@ setup_checked(void)
 	use_("playlist", LIST, "yes");
 	picks = "";
 	pick_ms = query_ms = raw_ms = 0;
-	codec_ms[STREAMER_DECODER] = codec_ms[STREAMER_ENCODER] = 0;
+	memset(codec_ms, 0, sizeof(codec_ms));
+	num_streams = 1;
 	encoder_status = 0;
 	failed_query = 0;
 	fails_on = 0;
