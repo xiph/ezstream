@@ -1698,6 +1698,52 @@ scenarios:
           log_contains: ["stream: two: referencing unconfigured encoder \\(None\\)"]
           log_count: {"streaming: ": 0}
           server: "no data"
+      - id: first-connection-unanswered
+        status: will-change
+        run:
+          second_server: {answer_delay: "longer than the run"}
+          signals: "TERM once the first server's connection has been closed for
+            1 s"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3,
+            "stream: two: not connected; starting without it": 1,
+            "running command: .*/enc.sh two": 0}
+          server: "the first receives exactly all three tracks. Its data begins 8
+            to 8.5 s after the log says that it is connected, and compares with
+            a control run at the same time as in connection-lost-for-good"
+          processes_left: none
+          notes: "until TERM, ezstream waits for the second server. Multi-output
+            story 7 ends it by itself, with a warning"
+      - id: first-connection-late
+        files: {list.m3u: "{media:tone4.ogg}\n{media:A.ogg}\n"}
+        run: {second_server: "answers its first connection after 9 s, and all
+          others at once"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2,
+            "stream: two: not connected; starting without it": 1}
+          server: "the first receives exactly both tracks, the second one only
+            {media:A.ogg}, in sync with the first"
+      - id: first-connection-slow
+        run: {second_server: {answer_delay: 1.5}}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3, "starting without it": 0}
+          server: "both receive exactly all three tracks, and the first one is
+            in sync"
+          notes: "libshout connects twice, so the start takes 3 s"
+      - id: first-connection-fails-late
+        status: will-change
+        files: {list.m3u: "{media:tone60.ogg}\n"}
+        run: "the second server doesn't answer, and goes away once the first one
+          has data"
+        expect:
+          exit: 1
+          log_contains: ["initial server connection failed"]
+          log_count: {"streaming: ": 1}
+          processes_left: none
+          notes: "multi-output story 16 lets the others continue"
       - id: first-connection-fails
         status: will-change
         run: "the second server is down"

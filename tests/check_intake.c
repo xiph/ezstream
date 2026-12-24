@@ -2563,6 +2563,70 @@ START_TEST(test_intake_streams)
 }
 END_TEST
 
+#define MISSING(name)	" log 4: stream: " name ": not connected; starting" \
+			    " without it\n"
+
+/* The first connection waits for the others for 8 s. */
+START_TEST(test_intake_streams_start)
+{
+	const struct script_step	never[] = {
+		{ "0", "connected" },
+		{ "3000", "HUP" },
+		{ "10000", "2 connected" },
+		{ "12000", "ended at 12000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	in_time[] = {
+		{ "5000", "2 connected" },
+		{ "12999", "connected" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	ends[] = {
+		{ "0", "connected" },
+		{ "3000", "control ends" },
+		{ NULL, NULL }
+	};
+	const struct script_step	three[] = {
+		{ "1000", "3 connected" },
+		{ "8000", "2 connected" },
+		{ "track 3", "3 hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	alone[] = {
+		{ "1000", "2 connected" },
+		{ "track 2", "2 hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	write_list_("ab");
+	expect_(never, 0, START "3000 > HUP\n3000" REREAD "8000"
+	    MISSING("second") UNTAGGED(8000, "a") CODEC(8000, PREFIX "a")
+	    NAMED(8000, "a") FED(8000)
+	    STARTS(8000, "", "   1/2   ", "a", 8000)
+	    "10000 > 2 connected\n12000 > ended at 12000\n"
+	    "12000 log 5: rereading playlist\n"
+	    TRACK2(12000, "   2/2   ", "b", 12000) "12000 > hang-up\n");
+	expect_(in_time, 0, "5000 > 2 connected\n12999 > connected\n"
+	    TRACK2(12999, "   1/2   ", "a", 12999) "12999 > hang-up\n");
+	expect_(ends, 0, START "3000 > control ends\n");
+
+	use_streams_(3);
+	ck_assert_int_eq(run_(alone), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "1000 > 2 connected\n9000"
+	    MISSING(CFG_DEFAULT) "9000" MISSING("third")
+	    UNTAGGED(9000, "a")), NULL);
+	ck_assert_int_eq(run_(three), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "8000 > 2 connected\n9000"
+	    MISSING(CFG_DEFAULT) UNTAGGED(9000, "a")), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n9000 2 < track [   1/2   ] "
+	    PREFIX "a e at 9000\n9000 3 < track [   1/2   ] " PREFIX
+	    "a e at 9000\n"), NULL);
+}
+END_TEST
+
 /* After a skip, the stream that is farthest along decides. */
 START_TEST(test_intake_streams_usr1)
 {
@@ -3365,6 +3429,7 @@ static struct {
 		int	 is_early;	/* its end is worth a warning */
 	}		 streams[NUM_STREAMS];
 	char		 letter;	/* of the last decoder */
+	int		 is_complete;	/* all have been connected */
 	int		 has_started;	/* a stream has its track */
 	long long	 decoded_at;	/* its start */
 	long long	 start;		/* of the track */
@@ -3407,16 +3472,18 @@ static const struct {
 	const char	*interval;
 	int		 num_encoded;
 	int		 num_events;
+	long		 late_ms;	/* until the second stream connects */
 } setups[] = {
-	{ "stdin", "ignored", 0, NULL, 0, 6 },
-	{ "stdin", "ignored", 1, NULL, 0, 8 },
-	{ "stdin", "ignored", 1, "2", 0, 8 },
-	{ "playlist", LIST, 0, NULL, 0, 6 },
-	{ "playlist", LIST, 1, NULL, 0, 8 },
-	{ "playlist", LIST, 1, "2", 0, 8 },
-	{ "playlist", LIST, 1, NULL, 1, 9 },
-	{ "playlist", LIST, 1, NULL, 2, 13 },
-	{ "program", "/some/pick", 1, NULL, 0, 8 }
+	{ "stdin", "ignored", 0, NULL, 0, 6, 0 },
+	{ "stdin", "ignored", 1, NULL, 0, 8, 0 },
+	{ "stdin", "ignored", 1, "2", 0, 8, 0 },
+	{ "playlist", LIST, 0, NULL, 0, 6, 0 },
+	{ "playlist", LIST, 1, NULL, 0, 8, 0 },
+	{ "playlist", LIST, 1, "2", 0, 8, 0 },
+	{ "playlist", LIST, 1, NULL, 1, 9, 0 },
+	{ "playlist", LIST, 1, NULL, 2, 13, 0 },
+	{ "playlist", LIST, 1, NULL, 2, 13, 9000 },
+	{ "program", "/some/pick", 1, NULL, 0, 8, 0 }
 };
 
 #define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
@@ -3425,6 +3492,7 @@ static const struct {
 #define SETTLE_MS	13000
 #define AGAIN_MS	9000
 #define SYNC_MS 	500
+#define LAG_MS		8000
 #define MAX_STEPS	10
 
 static struct script_step	 pair[MAX_STEPS + 1];
@@ -3640,6 +3708,10 @@ model_act_as_stream_(size_t i, const char *what)
 		if (!model.streams[i].is_connected)
 			answer_(i, SENDER_CONNECTED, 0);
 		model.streams[i].is_connected = 1;
+		if (!model.is_complete && LAG_MS < script_now() &&
+		    0 == num_queries)
+			model.mistake = "a start waited too long";
+		model.is_complete |= num_streams - 1 == i;
 		if (model.is_skipped)
 			model_note_waiting_();
 	} else if (0 == strcmp(what, "ended") || 0 == strcmp(what, "lost")) {
@@ -3779,6 +3851,8 @@ model_look_(void)
 		model.decoded_at = CLOCK_MS + script_now();
 		model.has_started = model.is_skipped = 0;
 		model.waits_since = -1;
+		if (!model.is_complete && LAG_MS > script_now())
+			model.mistake = "a start didn't wait";
 		for (i = 0; i < num_streams; i++) {
 			if (model_is_waited_for_(i))
 				model.mistake = "the next track is too early";
@@ -3824,7 +3898,7 @@ add_event_(int moment, int event)
 }
 
 static void
-try_pair_(int num, int first, int second)
+try_pair_(int num, int first, int second, long late_ms)
 {
 	long	last;
 	int	ret;
@@ -3833,7 +3907,7 @@ try_pair_(int num, int first, int second)
 	pair_len = 0;
 	add_step_(0, "connected");
 	if (1 < num_streams)
-		add_step_(0, "2 connected");
+		add_step_(late_ms, "2 connected");
 	(void)add_event_(first / num, first % num);
 	last = add_event_(second / num, second % num);
 	if (1 < num_streams)
@@ -3875,7 +3949,8 @@ START_TEST(test_intake_event_pairs)
 	for (first = 0; first < NUM_MOMENTS * num; first++) {
 		for (second = first - first % num;
 		    second < NUM_MOMENTS * num; second++)
-			try_pair_(num, first, second);
+			try_pair_(num, first, second,
+			    setups[_i].late_ms);
 	}
 	ck_assert_int_eq(open_fds_(), num_fds);
 }
@@ -3939,6 +4014,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_worker_gone);
 	tcase_add_test(tc_intake, test_intake_worker_errs);
 	tcase_add_test(tc_intake, test_intake_streams);
+	tcase_add_test(tc_intake, test_intake_streams_start);
 	tcase_add_test(tc_intake, test_intake_streams_usr1);
 	tcase_add_test(tc_intake, test_intake_streams_lost);
 	tcase_add_test(tc_intake, test_intake_streams_all_lost);

@@ -57,6 +57,7 @@
 #define INTAKE_MAX_ERRORS	100
 #define INTAKE_PATIENCE_S	2
 #define INTAKE_SYNC_MS		500
+#define INTAKE_LAG_S		8
 
 #define INTAKE_NUM_FDS(num)	((num) + 4 + (num))
 
@@ -159,6 +160,7 @@ static enum intake_result
 static enum intake_result
 		intake_wait_for_connections_(struct intake *);
 static int	intake_has_connection_(const struct intake *);
+static int	intake_lacks_connection_(const struct intake *);
 static enum intake_result
 		intake_wait_for_answers_(struct intake *);
 static void	intake_report_(struct intake *, const char *, const char *);
@@ -583,10 +585,24 @@ static enum intake_result
 intake_wait_for_connections_(struct intake *s)
 {
 	enum intake_result	ret = INTAKE_OK;
+	struct timespec 	due;
+	int			left;
 	size_t			i;
 
-	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++)
-		ret = intake_wait_for_(s, &s->streams[i].is_connected, 1);
+	while (INTAKE_OK == ret && !intake_has_connection_(s))
+		ret = intake_turn_(s, -1);
+	if (!intake_lacks_connection_(s))
+		return (ret);
+	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &due);
+	due.tv_sec += INTAKE_LAG_S;
+	while (INTAKE_OK == ret && intake_lacks_connection_(s) &&
+	    0 < (left = intake_ms_until_(&due)))
+		ret = intake_turn_(s, left);
+	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++) {
+		if (!s->streams[i].is_connected)
+			log_warning("stream: %s: not connected; starting without it",
+			    s->streams[i].name);
+	}
 
 	return (ret);
 }
@@ -598,6 +614,19 @@ intake_has_connection_(const struct intake *s)
 
 	for (i = 0; i < s->num_streams; i++) {
 		if (intake_can_play_(&s->streams[i]))
+			return (1);
+	}
+
+	return (0);
+}
+
+static int
+intake_lacks_connection_(const struct intake *s)
+{
+	size_t	i;
+
+	for (i = 0; i < s->num_streams; i++) {
+		if (!s->streams[i].is_connected)
 			return (1);
 	}
 
