@@ -1428,7 +1428,8 @@ scenarios:
   - id: several-streams
     title: Streams that reencode the same intake play the same tracks at the
       same time
-    refs: ["multi-output story 5, part 5c", "multi-output story 6"]
+    refs: ["multi-output story 5, part 5c", "multi-output story 6",
+      "multi-output story 7"]
     status: expected
     config:
       server_extra: "<name>default</name>"
@@ -1552,6 +1553,44 @@ scenarios:
           server: "the first receives exactly all three tracks on one
             connection, and the first one on schedule; the second one's second
             connection receives exactly the last two, in sync with the first"
+      - id: connection-lost-for-good
+        status: will-change
+        config:
+          format: "MP3, for all streams and encoders"
+          more_streams: "as above, and then a third one, with the first server
+            and <mountpoint>/three</mountpoint>"
+          blocks: "as above for .mp3 files, with a third encoder"
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run:
+          second_server: {drop_after_bytes: 40000,
+            answer_delay_after_drop: "longer than the run"}
+          signals: "TERM once the first server's connections have been closed
+            for 1 s"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3, "reconnect: .*success": 0}
+          server: "the first receives exactly all three tracks on each of its
+            two connections. A control run at the same time loses no
+            connection. By how much its data and metadata updates arrive
+            earlier or later changes by less than 0.5 s during the run"
+          processes_left: none
+          notes: "until TERM, ezstream waits for the second server. Multi-output
+            story 7 ends it by itself, with a warning"
+      - id: server-stalls
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run: {second_server: "small_buffers; reads nothing from second 1.5 to
+          5"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3, "reconnect: ": 0}
+          server: "both receive exactly all three tracks on each connection,
+            and the first one's compare with a control run as in
+            connection-lost-for-good"
+          notes: "the kernel takes what is due until the first track ends, so
+            ezstream's send blocks only during the second one, for more than
+            0.5 s. If it still blocked at a track's end, the others would have
+            to wait"
       - id: encoder-ends-early
         files:
           dec.sh: |
