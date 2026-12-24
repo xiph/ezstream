@@ -68,6 +68,8 @@ Suppress the output that external programs send to standard error.
 .It Fl r
 Maintain a line of real-time status information about the stream on standard
 output.
+With several streams, the line is about the main one, see
+.Sx Streams block .
 .Po
 Implies
 .Fl q .
@@ -105,13 +107,13 @@ utility, a certain action will be triggered.
 .Pp
 While streaming,
 .Xr ps 1
-shows four more processes:
+shows at least four more processes:
 .Dq ezstream: intake
 chooses the tracks,
-.Dq ezstream: stream
-sends them to the server,
+.Dq ezstream: stream ,
+one for each stream, sends them to the server,
 .Dq ezstream: worker
-starts these two and all programs, and
+starts these and all programs, and
 .Dq ezstream: watcher
 ends everything if the main process dies unexpectedly.
 .Pp
@@ -312,12 +314,17 @@ Its parent is the
 .Sy \&<ezstream\ /\&>
 element.
 .Pp
-.Em Note:
-While multiple stream configurations are supported by the file format, only
-the one configuration with the name
-.Ar default
-will be used by
-.Nm .
+A configuration file may contain multiple named stream configurations.
+The main stream is the one with the name
+.Ar default ,
+or the first one if none has that name.
+.Pp
+All streams with the same intake as the main one are started together with it,
+and stream the same tracks at the same time, each with its own encoder and to
+its own server or mountpoint.
+This requires that the main stream and the others reencode the output of a
+decoder.
+All other stream configurations are ignored with a warning.
 .El
 .Ss Stream block
 .Bl -tag -width -Ds
@@ -336,15 +343,12 @@ Set the name of the stream configuration.
 The name must be set if there is more than one stream configuration.
 The name is case-aware, but not case-sensitive.
 .Pp
-.Em Note:
-At this time, only the stream configuration with the default name is
-used and must be present.
-.Pp
 Default:
 .Ar default
 .It Sy \&<mountpoint\ /\&>
 .Pq Mandatory.
 Stream mountpoint on the server.
+Streams that are started together need different ones on the same server.
 .It Sy \&<public\ /\&>
 Boolean setting of whether the broadcast may be listed in a public YP
 directory, or not.
@@ -887,6 +891,12 @@ If ('@M@ is present')
     Endif
 Endif
 .Ed
+.Pp
+Whether
+.Sq Li @t@
+is present depends on both commands, the decoder's and the encoder's.
+If a decoder feeds several encoders, the commands of all of them count for the
+decoder, but only its own and the decoder's for each encoder.
 .Pp
 The generated metadata string for
 .Sq Li @M@

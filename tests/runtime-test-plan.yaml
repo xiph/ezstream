@@ -11,6 +11,7 @@
 #
 # Placeholders, replaced by the harness:
 #   {port}       TCP port of the fake server on 127.0.0.1 (pick a free one)
+#   {port2}      the same of a second fake server, for several streams
 #   {dir}        the scenario's private scratch directory (mode 0700)
 #   {src}        the ezstream source tree (for fixtures in {src}/tests)
 #   {ezstream}   the ezstream binary under test
@@ -86,12 +87,13 @@ environment:
   config_template: |
     <?xml version="1.0" encoding="UTF-8"?>
     <ezstream>
-      <servers><server><hostname>127.0.0.1</hostname><port>{port}</port><password>hackme</password>{server_extra}</server></servers>
-      <streams><stream><mountpoint>/s</mountpoint><format>{format}</format>{stream_extra}</stream></streams>
-      <intakes><intake>{intake}</intake></intakes>
+      <servers><server><hostname>127.0.0.1</hostname><port>{port}</port><password>hackme</password>{server_extra}</server>{more_servers}</servers>
+      <streams><stream><mountpoint>/s</mountpoint><format>{format}</format>{stream_extra}</stream>{more_streams}</streams>
+      <intakes><intake>{intake}</intake>{more_intakes}</intakes>
       {blocks}
     </ezstream>
-  config_defaults: {format: Ogg, server_extra: "", stream_extra: "", blocks: ""}
+  config_defaults: {format: Ogg, server_extra: "", stream_extra: "", blocks: "",
+    more_servers: "", more_streams: "", more_intakes: ""}
   pitfalls:
     - "Start the fake server as its own command, not at the end of an '&&'
       chain followed by '&': that backgrounds a subshell, and killing its PID
@@ -1037,6 +1039,15 @@ scenarios:
       log_contains: ["dec arg: \\[.*a b'c;touch PWN_FILE;.ogg\\]",
         "enc arg: \\[\\$\\(touch PWN_ARTIST\\)\\]"]
       files_absent: [PWN_FILE, PWN_ARTIST, PWN_ALBUM, PWN_TITLE]
+    variants:
+      - id: second-stream
+        config:
+          stream_extra: "<name>default</name><encoder>E</encoder>"
+          more_streams: "<stream><name>two</name><mountpoint>/two</mountpoint><format>Ogg</format><encoder>F</encoder></stream>"
+          blocks: "as above, with a second encoder F whose <program> is
+            {dir}/args.sh two @a@ @b@ @t@ @M@"
+        expect:
+          log_contains: ["two arg: \\[\\$\\(touch PWN_ARTIST\\)\\]"]
 
   - id: track-placeholder-path
     title: "@T@ is the media file's path everywhere, empty on stdin"
@@ -1410,6 +1421,169 @@ scenarios:
           server: "the first data connection receives only the start of
             {dir}/long.ogg, the second exactly {media:A.ogg}"
 
+  - id: several-streams
+    title: Streams that reencode the same intake play the same tracks at the
+      same time
+    refs: ["multi-output story 5, part 5c"]
+    status: expected
+    config:
+      server_extra: "<name>default</name>"
+      stream_extra: "<name>default</name><encoder>One</encoder>"
+      more_servers: "<server><name>Second</name><hostname>127.0.0.1</hostname><port>{port2}</port><password>hackme</password></server>"
+      more_streams: "<stream><name>two</name><server>Second</server><mountpoint>/two</mountpoint><format>Ogg</format><encoder>Two</encoder></stream>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders>
+          <encoder><name>One</name><format>Ogg</format><program>{dir}/enc.sh one</program></encoder>
+          <encoder><name>Two</name><format>Ogg</format><program>{dir}/enc.sh two</program></encoder>
+        </encoders>
+    files:
+      list.m3u: "{media:A.ogg}\n{media:B.ogg}\n{media:C.ogg}\n"
+      dec.sh: |
+        #!/bin/sh
+        exec cat "$1"
+      enc.sh: |
+        #!/bin/sh
+        exec cat
+    notes: "Together means that the first data of a track reaches both servers
+      within 0.5 s."
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 3, "running command: .*/dec.sh": 3,
+        "running command: .*/enc.sh one": 3,
+        "running command: .*/enc.sh two": 3, "not started": 0}
+      server: "both receive exactly {media:A.ogg}, {media:B.ogg} and
+        {media:C.ogg}, and every track starts together"
+      processes_left: none
+    variants:
+      - id: without-default-stream
+        config: {stream_extra: "<name>one</name><encoder>One</encoder>"}
+        expect: {notes: "as above"}
+      - id: real-encoders
+        config:
+          stream_extra: "<name>default</name><encoder>Vorbis</encoder>"
+          more_streams: "one as Opus and one as MP3, on different mountpoints
+            of the second server"
+          blocks: "oggdec, and oggenc, opusenc and lame, with raw audio"
+        files: {list.m3u: "{media:tone4.ogg}, twice"}
+        expect:
+          exit: 0
+          server: "every stream has 8 s of audio, and no page or frame arrives
+            more than 0.5 s after its end is due"
+      - id: shuffled
+        config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle><stream_once>Yes</stream_once>"}
+        files: {list.m3u: "{media:A.ogg} to {media:E.ogg}"}
+        expect:
+          exit: 0
+          server: "both receive the same tracks in the same order"
+      - id: programs-run-once
+        config:
+          format: "MP3, for all streams and encoders"
+          intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"
+          blocks: "as above for .mp3 files, and <metadata><program>{dir}/meta.sh</program></metadata>"
+        files:
+          prog.sh: "prints {media:noise3.mp3} in the first two runs, then
+            nothing"
+          meta.sh: |
+            #!/bin/sh
+            echo "[$1]" >> {dir}/calls
+            echo "Song $(wc -l < {dir}/calls)"
+        expect:
+          exit: 0
+          server: "both receive the same two metadata updates"
+          notes: "prog.sh runs three times. meta.sh runs four times a track:
+            with artist, album and title, and without an argument"
+      - id: usr1-skips
+        files: {list.m3u: "{media:tone60.ogg}\n{media:A.ogg}\n"}
+        run: {signals: "USR1 once both servers have data"}
+        expect:
+          exit: 0
+          server: "both receive the start of the first track, and then exactly
+            the second one, which starts together"
+      - id: usr2-refreshes
+        config: {blocks: "as above, and a metadata program that prints the
+          content of {dir}/song"}
+        files: {list.m3u: "{media:tone60.ogg}\n", song: "First\n"}
+        run: {signals: "once both servers have data, {dir}/song changes to
+          Second, then USR2; TERM once both servers have an update"}
+        expect: {exit: 0, server: "both receive the metadata update Second"}
+      - id: hup-rereads
+        files: {list.m3u: "{media:tone4.ogg}\n{media:A.ogg}\n"}
+        run: {signals: "once the first track plays, the second entry changes
+          to {media:B.ogg}, then HUP"}
+        expect: {exit: 0, server: "both receive exactly {media:tone4.ogg} and
+          {media:B.ogg}"}
+      - id: connection-lost
+        config:
+          format: "MP3, for all streams and encoders"
+          blocks: "as above for .mp3 files"
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run: {second_server: {drop_after_bytes: 40000}}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3, "reconnect: .*success": 1}
+          server: "the first receives exactly all three tracks on one
+            connection, and no frame more than 0.5 s late; the second one's
+            second connection receives exactly the last two"
+      - id: encoder-ends-early
+        files:
+          enc.sh: |
+            #!/bin/sh
+            [ "$1" = one ] || exit 3
+            exec cat
+        expect:
+          exit: 0
+          log_count: {"encoder exited with code 3 before the end of .*/[ABC].ogg: .*/enc.sh two": 3}
+          server: "the first receives all three tracks, the second one
+            nothing"
+      - id: others-not-started
+        config:
+          intake: "as above, with <name>default</name>"
+          more_streams: "one with another intake, one without an encoder, one
+            whose encoder has a <file_ext>"
+        expect:
+          exit: 0
+          log_contains:
+            - "stream: elsewhere: not started: stream default has another intake"
+            - "stream: copy: not started: only streams that reencode the output of a decoder can share an intake"
+            - "stream: file: not started: only streams that reencode the output of a decoder can share an intake"
+          server: "the first receives all three tracks, the second one no
+            connection"
+      - id: same-mountpoint
+        config: {more_streams: "as above, but with the first server and
+          <mountpoint>/s</mountpoint>"}
+        expect:
+          exit: 1
+          log_contains: ["stream: two: mountpoint: /s is already used by stream default on the same server"]
+          server: "no connection"
+      - id: unknown-encoder
+        config: {more_streams: "as above, but with <encoder>None</encoder>"}
+        expect:
+          exit: 1
+          log_contains: ["stream: two: referencing unconfigured encoder \\(None\\)"]
+          log_count: {"streaming: ": 0}
+          server: "no data"
+      - id: first-connection-fails
+        status: will-change
+        run: "the second server is down"
+        expect:
+          exit: 1
+          log_count: {"streaming: ": 0}
+          server: "the first one receives no data"
+          notes: "multi-output story 16 lets the others continue"
+      - id: stream-gives-up
+        status: will-change
+        config: {more_servers: "as above, with
+          <reconnect_attempts>1</reconnect_attempts>"}
+        files: {list.m3u: "{media:tone60.ogg}\n"}
+        run: "the second server goes away once both have data"
+        expect:
+          exit: 1
+          log_contains: ["reconnect failed: giving up"]
+          processes_left: none
+          notes: "multi-output story 16 lets the others continue"
+
   - id: encoder-reads-files
     title: An encoder with <file_ext> reads the files itself, without a decoder
     refs: ["GH#45"]
@@ -1479,13 +1653,11 @@ scenarios:
       - id: named-stream-only
         config:
           stream_extra: "<name>main</name>"
-          intake: "<filename>{dir}/list.m3u</filename>"
+          intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"
         expect:
-          exit: 1
-          log_contains: ["stream: default: no configuration"]
-          log_count: {"unknown element": 0}
-          notes: "only the stream named 'default' (or without a name) is
-            used, as documented"
+          exit: 0
+          server: "receives exactly {media:A.ogg}"
+          notes: "without a stream named 'default', the first one counts"
 
   # ---------------------------------------------------------------- tools
 

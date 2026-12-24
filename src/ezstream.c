@@ -33,11 +33,13 @@
 #include "parser.h"
 #include "playlist.h"
 #include "process.h"
+#include "programme.h"
 #include "sender.h"
 #include "stream.h"
 #include "streamer.h"
 #include "util.h"
 #include "worker.h"
+#include "xalloc.h"
 
 static int	ez_shutdown(int);
 static int	run_control(char *[]);
@@ -75,8 +77,10 @@ run_control(char *argv[])
 static int
 run_worker(const char *path, int cfg_fd)
 {
-	const char	*const streams[] = { CFG_DEFAULT };
-	const char	*errstr;
+	const char	**streams;
+	const char	 *errstr;
+	size_t		  num;
+	int		  ret;
 
 	if (0 > parser_load(path, cfg_fd))
 		return (ez_shutdown(1));
@@ -88,7 +92,13 @@ run_worker(const char *path, int cfg_fd)
 		return (ez_shutdown(2));
 	}
 
-	return (ez_shutdown(streamer_run(path, streams, 1)));
+	streams = programme_find_streams(&num);
+	if (NULL == streams)
+		return (ez_shutdown(1));
+	ret = streamer_run(path, streams, num);
+	xfree(streams);
+
+	return (ez_shutdown(ret));
 }
 
 static int

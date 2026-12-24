@@ -598,8 +598,10 @@ stream_stand_in_(const char *what)
 			descriptor = 0 <= imsg_get_fd(&msg);
 			if (0 == strcmp(what, "peers") &&
 			    0 == imsg_get_ibuf(&msg, &name)) {
-				log_error("%s, %s, %d", peers[0].stream,
-				    (char *)ibuf_data(&name), num_peers);
+				log_error("%s, %s, %d%s", peers[0].stream,
+				    (char *)ibuf_data(&name), num_peers,
+				    cfg_get_program_rtstatus_output() ?
+				    ", status" : "");
 				child_send(peer, 1, 0, -1, NULL, 0);
 			}
 			imsg_free(&msg);
@@ -940,6 +942,18 @@ START_TEST(test_streamer_peers)
 		    stream_names[i], stream_names[i], stream_names[i]);
 	stream_does_("peers");
 	expect_end_("peers", 0, expected);
+}
+END_TEST
+
+START_TEST(test_streamer_one_status_line)
+{
+	ck_assert_int_eq(cfg_set_program_rtstatus_output(1, NULL), 0);
+	num_streams = 3;
+	stream_does_("peers");
+	expect_end_("peers", 0, "intake: 3: default\n"
+	    "stream: 3: default, default, 1, status\n"
+	    "intake: 3: second\nstream: 3: second, second, 1\n"
+	    "intake: 3: third\nstream: 3: third, third, 1\n");
 }
 END_TEST
 
@@ -2245,6 +2259,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_requested);
 	tcase_add_test(tc_streamer, test_streamer_settings);
 	tcase_add_loop_test(tc_streamer, test_streamer_peers, 1, 4);
+	tcase_add_test(tc_streamer, test_streamer_one_status_line);
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_dies);
 	tcase_add_test(tc_streamer, test_streamer_status);

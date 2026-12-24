@@ -206,6 +206,8 @@ streamer_introduce_(struct child c[])
 
 	for (i = 0; i < streamer_num_children; i++) {
 		streamer_open_(&c[i].channel);
+		if (STREAMER_STREAM < i)
+			cfg_set_program_rtstatus_output(0, NULL);
 		cfg_msg_compose_program(&c[i].channel);
 		cfg_msg_compose(&c[i].channel);
 	}

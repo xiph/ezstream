@@ -89,7 +89,9 @@
       <!--
         Identifying name (default: "default")
 
-        NB: Only the "default" stream is supported at this point.
+        NB: Other streams are started together with the "default" stream if
+            they have the same intake, and if all of them use a decoder and an
+            encoder.
         -->
       <!-- <name>default</name> -->
 
