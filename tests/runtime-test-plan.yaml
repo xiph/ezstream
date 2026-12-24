@@ -1589,8 +1589,71 @@ scenarios:
             connection-lost-for-good"
           notes: "the kernel takes what is due until the first track ends, so
             ezstream's send blocks only during the second one, for more than
-            0.5 s. If it still blocked at a track's end, the others would have
-            to wait"
+            0.5 s"
+      - id: server-stops-reading
+        status: will-change
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, four times"}
+        run:
+          second_server: "small_buffers; reads nothing from second 1.5 on"
+          signals: "TERM once the first server's connections have been closed
+            for 1 s"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 4,
+            "stream: two: late; going on without it": 1,
+            "running command: .*/enc.sh two": 2}
+          server: "the first compares with a control run as in
+            connection-lost-for-good, but the limit is 0.85 s: the others wait
+            for 0.5 s, the programs need their time, and a metadata update
+            usually comes up to 0.1 s before its track"
+          processes_left: none
+          notes: "until TERM, ezstream waits for the second server. Multi-output
+            story 7 ends it by itself, with a warning"
+      - id: server-reads-slowly
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, four times"}
+        run: {second_server: "small_buffers; reads 20000 bytes a second, half of
+          what it gets"}
+        expect:
+          exit: 0
+          log_contains: ["stream: two: late; going on without it"]
+          log_count: {"streaming: ": 4}
+          server: "the first compares with a control run as in
+            server-stops-reading"
+      - id: server-reads-again
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, four times"}
+        run: {second_server: "small_buffers; reads nothing from second 1.5 to
+          7.5"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 4,
+            "stream: two: late; going on without it": 1,
+            "running command: .*/enc.sh two": 3}
+          server: "the first compares with a control run as in
+            server-stops-reading. The second receives, on one connection, the
+            first track, a part of the second one, nothing of the third, and all
+            of the fourth, in sync with the first server"
+          notes: "libshout drops the MP3 frame that the skip has cut, and with
+            it up to 1 KiB of the fourth track"
+      - id: server-stops-reading-usr1
+        status: will-change
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, four times"}
+        run:
+          second_server: "small_buffers; reads nothing from second 1.5 on"
+          signals: "USR1 at 4.5 s, and TERM once the first server's connections
+            have been closed for 1 s"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 4,
+            "stream: two: late; going on without it": 1}
+          server: "the first receives the first track, a part of the second one,
+            and all of the others on each connection. The third track begins
+            less than 0.85 s after USR1"
+          processes_left: none
+          notes: "as server-stops-reading"
       - id: encoder-ends-early
         files:
           dec.sh: |

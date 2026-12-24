@@ -27,15 +27,20 @@ struct imsgbuf;
  * server has refused its metadata, or the connection was lost. A track
  * without one goes on with the same data. The answer says when the next track
  * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0.
+ *
+ * Asked during a track, a stream process says once that it is on time: as soon
+ * as no audio is waiting that is due.
  */
 enum sender_msg {
 	SENDER_TRACK,
 	SENDER_METADATA,
 	SENDER_SKIP,
+	SENDER_ASK,
 	SENDER_CONNECTED,
 	SENDER_ENDED,
 	SENDER_REFUSED,
-	SENDER_LOST
+	SENDER_LOST,
+	SENDER_ON_TIME
 };
 
 int	sender_compose_track(struct imsgbuf *, int, long long, const char *,

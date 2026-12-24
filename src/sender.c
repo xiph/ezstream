@@ -76,6 +76,8 @@ struct sender {
 	mdata_t 	 metadata;
 	int		 is_update;
 
+	int		 is_asked;
+
 	/* Without a connection, there is no track. */
 	int		 connected;
 	unsigned int	 attempts;
@@ -121,6 +123,7 @@ static int	sender_until_attempt_(struct sender *);
 static int	sender_is_reading_(const struct sender *);
 static int	sender_has_piece_(const struct sender *);
 static int	sender_timeout_(struct sender *);
+static int	sender_is_on_time_(struct pollfd *, int);
 static int	sender_act_(struct sender *);
 static int	sender_loop_(struct sender *);
 
@@ -209,6 +212,7 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 	s->first = 0;
 	s->len = 0;
 	s->at_end = 0;
+	s->is_asked = 0;
 	child_send(s->channel, answer, 0, -1, &due, sizeof(due));
 }
 
@@ -327,6 +331,9 @@ sender_obey_(struct sender *s, struct imsg *msg)
 	case SENDER_SKIP:
 		if (0 <= s->input)
 			sender_end_track_(s, SENDER_ENDED);
+		return (1);
+	case SENDER_ASK:
+		s->is_asked = 0 <= s->input;
 		return (1);
 	default:
 		return (-1);
@@ -584,6 +591,14 @@ sender_timeout_(struct sender *s)
 	return (0 < left ? (int)left : 0);
 }
 
+/* Without a piece to send, there may be one to read. */
+static int
+sender_is_on_time_(struct pollfd *fds, int timeout)
+{
+	return (0 < timeout ||
+	    (0 > timeout && 0 == sender_libc.poll(fds, 2, 0)));
+}
+
 static int
 sender_act_(struct sender *s)
 {
@@ -614,6 +629,11 @@ sender_loop_(struct sender *s)
 	while (0 < ret) {
 		fds[1].fd = sender_is_reading_(s) ? s->input : -1;
 		timeout = sender_timeout_(s);
+		if (s->is_asked && sender_is_on_time_(fds, timeout)) {
+			s->is_asked = 0;
+			child_send(s->channel, SENDER_ON_TIME, 0, -1, NULL,
+			    0);
+		}
 		sender_report_wait_(s, timeout);
 		num = sender_libc.poll(fds, 2, timeout);
 		if (0 > num)

@@ -71,7 +71,7 @@ static void	model_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
-	"?", "?", "?", "connected", "ended", "refused", "lost"
+	"?", "?", "?", "?", "connected", "ended", "refused", "lost", "on time"
 };
 static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
@@ -346,6 +346,9 @@ act_(const char *what)
 	} else if (0 == strcmp(command, "skip"))
 		ck_assert_int_eq(imsg_compose(&peer, SENDER_SKIP, 0, 0, -1,
 		    NULL, 0), 1);
+	else if (0 == strcmp(command, "ask"))
+		ck_assert_int_eq(imsg_compose(&peer, SENDER_ASK, 0, 0, -1,
+		    NULL, 0), 1);
 	else if (0 == strcmp(command, "start"))
 		start = atol(arg);
 	else if (0 == strcmp(command, "step"))
@@ -367,7 +370,8 @@ read_due_(struct imsg *msg)
 {
 	long long	ms;
 
-	if (SENDER_CONNECTED == imsg_get_type(msg)) {
+	if (SENDER_CONNECTED == imsg_get_type(msg) ||
+	    SENDER_ON_TIME == imsg_get_type(msg)) {
 		ck_assert_uint_eq(imsg_get_len(msg), 0);
 		return;
 	}
@@ -392,7 +396,7 @@ read_answers_(void)
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			ck_assert_uint_ge(imsg_get_type(&msg),
 			    SENDER_CONNECTED);
-			ck_assert_uint_le(imsg_get_type(&msg), SENDER_LOST);
+			ck_assert_uint_le(imsg_get_type(&msg), SENDER_ON_TIME);
 			script_event(answers[imsg_get_type(&msg)]);
 			script_note("< %s", answers[imsg_get_type(&msg)]);
 			read_due_(&msg);
@@ -733,6 +737,90 @@ START_TEST(test_sender_stuck)
 	    "8000 < connected\n8000 > play 100\n8000 send 100 b\n"
 	    "8000 < ended\n8000 > hang-up\n8000 close\n"
 	    "8000 log 6: exiting\n");
+}
+END_TEST
+
+/* It is on time if no audio waits that is due. */
+START_TEST(test_sender_on_time)
+{
+	const struct script_step	early[] = {
+		{ "connected", "play 12288" },
+		{ "500", "ask" },
+		{ "700", "ask" },
+		{ "1500", "skip" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	without_audio[] = {
+		{ "connected", "live 4096" },
+		{ "1500", "ask" },
+		{ "on time", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	unread[] = {
+		{ "connected", "live 4096" },
+		{ "2500", "more 8192" },
+		{ "2500", "ask" },
+		{ "on time", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	late[] = {
+		{ "connected", "play 8192" },
+		{ "3000", "ask" },
+		{ "ended", "start 6500" },
+		{ "8000", "play 12288" },
+		{ "8000", "ask" },
+		{ "on time", "skip" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	skipped[] = {
+		{ "connected", "play 12288" },
+		{ "3000", "ask" },
+		{ "4000", "skip" },
+		{ "ended", "start 9000" },
+		{ "8000", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	without_track[] = {
+		{ "connected", "ask" },
+		{ "10", "live 0" },
+		{ "500", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	expect_(early, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "500 > ask\n500 < on time\n700 > ask\n700 < on time\n"
+	    "1000 send 4096 a\n1500 > skip\n1500 < ended\n"
+	    "1500 > hang-up\n1500 close\n1500 log 6: exiting\n");
+	expect_(without_audio, 0, CONNECTED "0 > live 4096\n"
+	    "0 send 4096 a\n1500 > ask\n1500 < on time\n1500 > cut\n"
+	    "1500 < ended\n1500 > hang-up\n1500 close\n"
+	    "1500 log 6: exiting\n");
+	expect_(unread, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
+	    "2500 > more 8192\n2500 > ask\n2500 send 4096 a\n"
+	    "2500 send 4096 a\n2500 < on time\n2500 > cut\n"
+	    "2500 < ended\n2500 > hang-up\n2500 close\n"
+	    "2500 log 6: exiting\n");
+	expect_(without_track, 0, CONNECTED "0 > ask\n10 > live 0\n"
+	    "500 > cut\n500 < ended\n500 > hang-up\n500 close\n"
+	    "500 log 6: exiting\n");
+	stall_at = 2;
+	expect_(late, 0, CONNECTED "0 > play 8192\n0 send 4096 a\n"
+	    "1000 send 4096 a\n3000 > ask\n8000 goes on\n8000 < ended\n"
+	    "8000 > start 6500\n8000 > play 12288\n8000 > ask\n"
+	    "8000 send 4096 b\n8000 send 4096 b\n8000 < on time\n"
+	    "8000 > skip\n8000 < ended\n8000 > hang-up\n8000 close\n"
+	    "8000 log 6: exiting\n");
+	expect_(skipped, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send 4096 a\n3000 > ask\n4000 > skip\n8000 goes on\n"
+	    "8000 < ended\n8000 > start 9000\n8000 > play 100\n"
+	    "9000 send 100 b\n9000 < ended\n9000 > hang-up\n9000 close\n"
+	    "9000 log 6: exiting\n");
 }
 END_TEST
 
@@ -1531,6 +1619,9 @@ static struct {
 	int		 is_stalled;
 	int		 must_skip;
 	int		 must_describe;
+	int		 must_answer;
+	int		 num_asked;	/* without an answer so far */
+	int		 is_old_news;
 	int		 is_refused;
 	int		 num_updates;
 	char		 title[16];
@@ -1557,6 +1648,7 @@ static const struct {
 	{ "skip", NULL, 0 },
 	{ "update", NULL, 0 },
 	{ "again", NULL, 0 },
+	{ "ask", NULL, 0 },
 	{ "deaf", "hears", 1500 },
 	{ "stall", "go on", 1500 },
 	{ "cut", NULL, 0 },
@@ -1648,6 +1740,16 @@ model_play_(void)
 	(void)snprintf(model.title, sizeof(model.title), "Title");
 }
 
+static int
+model_is_late_(void)
+{
+	const size_t	left = model.given - model.taken;
+
+	return (0 < model.taken && (4096 <= left || (0 < left &&
+	    model.has_ended)) && (long)(model.sent * 1000 / BYTES_PER_S) <
+	    script_now() - model.begun);
+}
+
 static void
 model_answer_(uint32_t answer)
 {
@@ -1657,6 +1759,15 @@ model_answer_(uint32_t answer)
 		return;
 	}
 	model_expect_(model.has_input, "an answer about no track");
+	if (SENDER_ON_TIME == answer) {
+		model_expect_(0 < model.num_asked--, "nobody has asked");
+		model_expect_(model.is_old_news || !model_is_late_(),
+		    "it isn't on time");
+		model.must_answer = 0;
+		return;
+	}
+	model.must_answer = 0;
+	model.num_asked = 0;
 	if (SENDER_ENDED == answer && !model.must_skip)
 		model_expect_(model.has_ended && model.given == model.taken,
 		    "a track ended early");
@@ -1728,6 +1839,7 @@ model_check_(void)
 {
 	model_expect_(model.is_connected && model.has_input &&
 	    !model.must_skip && !model.must_describe, "nothing plays");
+	model_expect_(!model.must_answer, "a question was lost");
 	model_expect_(script_now() - model.sent_at <= 1000 + FEED_MS,
 	    "nothing is sent");
 }
@@ -1750,6 +1862,10 @@ model_tell_(const char *what)
 	if (0 == strcmp(what, "skip")) {
 		(void)imsg_compose(&peer, SENDER_SKIP, 0, 0, -1, NULL, 0);
 		model.must_skip = model.has_input;
+	} else if (0 == strcmp(what, "ask")) {
+		(void)imsg_compose(&peer, SENDER_ASK, 0, 0, -1, NULL, 0);
+		model.must_answer = model.has_input;
+		model.num_asked += model.has_input;
 	} else if (0 == strcmp(what, "update"))
 		model_update_();
 	else if (0 == strcmp(what, "again")) {
@@ -1776,7 +1892,9 @@ model_act_(const char *what)
 		model.is_deaf = 1;
 	else if (0 == strcmp(what, "hears")) {
 		model.is_deaf = 0;
+		model.is_old_news = 1;
 		model_look_();
+		model.is_old_news = 0;
 	} else if (0 == strcmp(what, "stall"))
 		model.is_stalled = 1;
 	else if (0 == strcmp(what, "go on"))
@@ -1994,6 +2112,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_live);
 	tcase_add_test(tc_sender, test_sender_skip);
 	tcase_add_test(tc_sender, test_sender_stuck);
+	tcase_add_test(tc_sender, test_sender_on_time);
 	tcase_add_test(tc_sender, test_sender_catches_up);
 	tcase_add_test(tc_sender, test_sender_late_audio);
 	tcase_add_test(tc_sender, test_sender_clock_steps);
