@@ -405,7 +405,8 @@ intake_turn_(struct intake *s, int timeout)
 	answer->fd = query->output;
 	answer->events = POLLIN;
 	relay_watch(&s->relay, relay);
-	if (0 >= intake_libc.poll(s->fds, INTAKE_NUM_FDS(num), timeout))
+	if (0 >= intake_libc.poll(s->fds, (nfds_t)INTAKE_NUM_FDS(num),
+	    timeout))
 		return (INTAKE_OK);
 
 	intake_feed_(s, relay);

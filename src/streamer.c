@@ -497,7 +497,7 @@ streamer_wait_(struct child c[], struct pollfd fds[])
 	ended->fd = streamer_ended[0];
 	ended->events = POLLIN;
 	while (0 < left && 0 == status) {
-		ret = streamer_libc.poll(fds, num + 2,
+		ret = streamer_libc.poll(fds, (nfds_t)(num + 2),
 		    progress_timeout(&streamer_progress));
 		if (0 == ret)
 			progress_check(&streamer_progress);
