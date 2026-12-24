@@ -622,6 +622,46 @@ START_TEST(test_sender_stuck)
 }
 END_TEST
 
+/* The schedule begins with the first piece, and no delay moves it. */
+START_TEST(test_sender_catches_up)
+{
+	const struct script_step	stuck[] = {
+		{ "connected", "play 12288" },
+		{ "ended", "play 12288" },
+		{ "ended", "play 12288" },
+		{ "ended", "play 12288" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	paused[] = {
+		{ "2500", "live 8192" },
+		{ "6700", "more 4096" },
+		{ "6800", "cut" },
+		{ "ended", "play 12288" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	stall_at = 2;
+	expect_(stuck, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
+	    "1000 send 4096 a\n8000 goes on\n8000 send 4096 a\n"
+	    "8000 < ended\n8000 > play 12288\n8000 send 4096 b\n"
+	    "8000 send 4096 b\n8000 send 4096 b\n8000 < ended\n"
+	    "8000 > play 12288\n8000 send 4096 c\n8000 send 4096 c\n"
+	    "8000 send 4096 c\n8000 < ended\n8000 > play 12288\n"
+	    "9000 send 4096 d\n10000 send 4096 d\n11000 send 4096 d\n"
+	    "11000 < ended\n11000 > hang-up\n11000 close\n"
+	    "11000 log 6: exiting\n");
+	stall_at = 0;
+	expect_(paused, 0, CONNECTED "2500 > live 8192\n2500 send 4096 a\n"
+	    "3500 send 4096 a\n6700 > more 4096\n6700 send 4096 a\n"
+	    "6800 > cut\n6800 < ended\n6800 > play 12288\n"
+	    "6800 send 4096 b\n6800 send 4096 b\n7500 send 4096 b\n"
+	    "7500 < ended\n7500 > hang-up\n7500 close\n"
+	    "7500 log 6: exiting\n");
+}
+END_TEST
+
 START_TEST(test_sender_metadata)
 {
 	const struct script_step	script[] = {
@@ -1474,6 +1514,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_live);
 	tcase_add_test(tc_sender, test_sender_skip);
 	tcase_add_test(tc_sender, test_sender_stuck);
+	tcase_add_test(tc_sender, test_sender_catches_up);
 	tcase_add_test(tc_sender, test_sender_metadata);
 	tcase_add_test(tc_sender, test_sender_stdin);
 	tcase_add_test(tc_sender, test_sender_reconnect);

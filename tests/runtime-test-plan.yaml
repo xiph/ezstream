@@ -50,6 +50,9 @@ environment:
       - "option metadata_delay N: wait N seconds before answering a metadata
         request"
       - "option stop_reading: accept the source connection, then read nothing"
+      - "option small_buffers: a small SO_RCVBUF and TCP_MAXSEG on the
+        listening socket, so that a server that stops reading blocks ezstream
+        after some 100 KB instead of megabytes"
     known_libshout_behaviour:
       - "libshout opens a 0-byte source connection before the real one;
         count only connections that received data"
@@ -142,6 +145,11 @@ media:
       first track of a run, they are sent at once: libshout waits only when it
       is ahead. A signal that has to arrive during the first track needs a
       longer one"
+  noise3.mp3:
+    make: "ffmpeg -f lavfi -i anoisesrc=duration=3:sample_rate=44100 -ac 2
+      -c:a libmp3lame -b:a 320k -id3v2_version 0 {out}"
+    note: "without tags, the server receives the file unchanged; every frame
+      of 26 ms shows when its audio arrives"
   noise.mkv:
     make: "ffmpeg -f lavfi -i nullsrc=size=640x480:rate=25:duration=3,geq=random(1)*255:128:128
       -c:v mpeg4 -q:v 2 {out}"
@@ -2013,6 +2021,38 @@ scenarios:
           server: "no second data connection"
           notes: "the interrupted pass was the only one: ezstream reconnects,
             sends nothing more and exits"
+
+  - id: schedule
+    title: Trouble doesn't move the schedule, and a new connection starts one
+    refs: ["multi-output story 5, part 5b"]
+    status: expected
+    config:
+      format: MP3
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: "<metadata><no_updates>Yes</no_updates></metadata>"
+    notes: "Late means later than the connection's first data plus the audio
+      sent since. Keep the wall clock from stepping, e.g. with a preloaded
+      gettimeofday()."
+    variants:
+      - id: server-stalls
+        files: {list.m3u: "{media:noise3.mp3}, four times"}
+        run: {server: "small_buffers; reads nothing from second 1 to 7.5"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": "2 when the server reads again, because
+            ezstream is blocked; 4 at the end"}
+          server: "receives all four tracks; before the stall, and from 0.5 s
+            after it, no frame is more than 0.5 s early or late"
+          notes: "what is missing is sent at once, beyond the end of a track"
+      - id: reconnect
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run: {server: {drop_after_bytes: 40000, answer_delay_after_drop: 2}}
+        expect:
+          exit: 0
+          server: "after an outage of more than 3 s, the second data
+            connection receives two tracks, and no frame is more than 0.5 s
+            early or late"
+          notes: "the outage isn't caught up"
 
   - id: stuck-warning
     title: After 10 s without progress, ezstream says what it waits for, and
