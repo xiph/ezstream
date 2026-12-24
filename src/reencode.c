@@ -20,7 +20,6 @@
 
 #include "compat.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #include "cfg.h"
@@ -184,31 +183,4 @@ reencode_build_encoder(const char *extension, const char *filename,
 	return (reencode_limit_(reencode_expand_(
 	    cfg_encoder_get_program(encoder), filename, md,
 	    reencode_uses_title_(encoder, decoder)), filename));
-}
-
-char *
-reencode_build_cmd(const char *extension, const char *filename,
-    cfg_stream_t cfg_stream, mdata_t md)
-{
-	char	*decoder, *encoder, *cmd = NULL;
-	size_t	 size;
-
-	if (cfg_encoder_reads_files(reencode_encoder_(cfg_stream)))
-		return (reencode_build_encoder(extension, filename,
-		    cfg_stream, md));
-
-	decoder = reencode_build_decoder(extension, filename, cfg_stream, md);
-	if (NULL == decoder)
-		return (NULL);
-	encoder = reencode_build_encoder(extension, filename, cfg_stream, md);
-	if (NULL != encoder) {
-		size = strlen(decoder) + strlen(" | ") + strlen(encoder) + 1;
-		cmd = xmalloc(size);
-		(void)snprintf(cmd, size, "%s | %s", decoder, encoder);
-		cmd = reencode_limit_(cmd, filename);
-	}
-	xfree(decoder);
-	xfree(encoder);
-
-	return (cmd);
 }
