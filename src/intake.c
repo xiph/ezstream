@@ -93,6 +93,7 @@ struct intake_stream {
 	int		 input;		/* for the next encoder, or -1 */
 	int		 fd;		/* of the track to send, or -1 */
 	int		 needs_raw_audio;
+	int		 is_waited_for;
 };
 
 struct intake {
@@ -128,6 +129,7 @@ static int	intake_ms_until_query_(const struct intake *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
+static void	intake_stop_waiting_for_(struct intake *, size_t);
 static int	intake_note_answer_(struct intake *, size_t, struct imsg *);
 static enum intake_result
 		intake_receive_(struct intake *, size_t);
@@ -256,7 +258,7 @@ intake_take_signal_(struct intake *s, int sig)
 			break;
 		log_notice("USR1 signal received: skipping current track");
 		for (i = 0; i < s->num_streams; i++) {
-			if (s->streams[i].has_track)
+			if (s->streams[i].is_waited_for)
 				child_compose(s->streams[i].channel,
 				    SENDER_SKIP, 0, -1, NULL, 0);
 		}
@@ -279,6 +281,16 @@ intake_take_signals_(struct intake *s)
 		intake_take_signal_(s, sig);
 
 	return (INTAKE_OK);
+}
+
+static void
+intake_stop_waiting_for_(struct intake *s, size_t i)
+{
+	s->streams[i].is_waited_for = 0;
+	relay_drop(&s->relay, i);
+	s->has_track = 0;
+	for (i = 0; i < s->num_streams; i++)
+		s->has_track |= s->streams[i].is_waited_for;
 }
 
 static int
@@ -306,10 +318,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	if (0 > imsg_get_data(msg, &stream->due, sizeof(stream->due)))
 		return (-1);
 	stream->has_track = 0;
-	relay_drop(&s->relay, i);
-	s->has_track = 0;
-	for (i = 0; i < s->num_streams; i++)
-		s->has_track |= s->streams[i].has_track;
+	intake_stop_waiting_for_(s, i);
 
 	return (0);
 }
@@ -468,7 +477,7 @@ intake_wait_for_answers_(struct intake *s)
 	size_t			i;
 
 	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++)
-		ret = intake_wait_for_(s, &s->streams[i].has_track, 0);
+		ret = intake_wait_for_(s, &s->streams[i].is_waited_for, 0);
 
 	return (ret);
 }
@@ -543,7 +552,8 @@ intake_check_ended_(struct intake *s, const char *filename)
 
 	for (i = 0; i < s->num_streams; i++) {
 		encoder = &s->programs.kinds[STREAMER_ENCODER + i];
-		if (s->streams[i].has_track || PROGRAM_ENDED != encoder->state)
+		if (s->streams[i].is_waited_for ||
+		    PROGRAM_ENDED != encoder->state)
 			continue;
 		intake_check_encoder_(s, i, filename);
 		program_forget(encoder);
@@ -850,6 +860,7 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start,
 		return (-1);
 	}
 	stream->has_track = 1;
+	stream->is_waited_for = 1;
 
 	return (0);
 }
