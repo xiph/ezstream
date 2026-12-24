@@ -202,11 +202,11 @@ END_TEST
 
 START_TEST(test_program_query_unreadable)
 {
-	int	fds[2];
+	int	write_only = open("/dev/null", O_WRONLY);
 
 	program_ask_playlist(&programs);
-	ck_assert_int_eq(pipe(fds), 0);
-	answer_(STREAMER_STARTED, 0, fds[1], "pick", 5);
+	ck_assert_int_ge(write_only, 0);
+	answer_(STREAMER_STARTED, 0, write_only, "pick", 5);
 	ck_assert_int_eq(program_receive(&programs), 1);
 	program_read(query);
 	ck_assert_int_eq(strncmp(hooks_logged(), "pick: output read error: ",
@@ -215,7 +215,6 @@ START_TEST(test_program_query_unreadable)
 	end_(STREAMER_QUERY, 0);
 	ck_assert_int_eq(program_is_done(query), 1);
 	ck_assert_ptr_eq(program_line(query), NULL);
-	ck_assert_int_eq(close(fds[0]), 0);
 }
 END_TEST
 
