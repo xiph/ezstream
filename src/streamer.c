@@ -40,6 +40,7 @@
 #include "mdata.h"
 #include "playlist.h"
 #include "process.h"
+#include "progress.h"
 #include "reencode.h"
 #include "streamer.h"
 #include "streamer_private.h"
@@ -69,6 +70,7 @@ static pid_t		streamer_programs[STREAMER_NUM_KINDS];
 static pid_t		*streamer_let_go;
 static size_t		streamer_num_let_go;
 static int		streamer_ended[2];
+static struct progress	streamer_progress;
 
 static void	streamer_child_ended_(int);
 static void	streamer_handle_children_(void (*)(int));
@@ -85,6 +87,8 @@ static void	streamer_start_program_(struct imsgbuf *, enum streamer_kind,
 		    const char *);
 static void	streamer_let_go_(enum streamer_kind);
 static int	streamer_answer_(struct imsgbuf *, struct imsg *);
+static int	streamer_obey_(struct imsgbuf *, enum streamer_role,
+		    struct imsg *);
 static int	streamer_read_(struct imsgbuf *, enum streamer_role);
 static int	streamer_end_child_(struct child *, int);
 static void	streamer_collect_(struct imsgbuf *);
@@ -317,6 +321,19 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 	return (1);
 }
 
+/* Returns 1, or -1 for an invalid message. */
+static int
+streamer_obey_(struct imsgbuf *channel, enum streamer_role role,
+    struct imsg *msg)
+{
+	if (STREAMER_WAITS == imsg_get_type(msg))
+		return (progress_receive(&streamer_progress, role, msg));
+	if (STREAMER_INTAKE == role)
+		return (streamer_answer_(channel, msg));
+
+	return (-1);
+}
+
 /* Returns 1, 0 when the other end has gone, or -1 for an invalid message. */
 static int
 streamer_read_(struct imsgbuf *channel, enum streamer_role role)
@@ -328,8 +345,7 @@ streamer_read_(struct imsgbuf *channel, enum streamer_role role)
 	if (0 > ret && ECONNRESET == errno)
 		return (0);
 	while (0 < ret && 1 == imsgbuf_get(channel, &msg)) {
-		ret = STREAMER_INTAKE == role ?
-		    streamer_answer_(channel, &msg) : -1;
+		ret = streamer_obey_(channel, role, &msg);
 		imsg_free(&msg);
 	}
 
@@ -399,7 +415,11 @@ streamer_wait_(struct child c[])
 	ended->fd = streamer_ended[0];
 	ended->events = POLLIN;
 	while (0 < left && 0 == status) {
-		if (0 >= streamer_libc.poll(fds, STREAMER_NONE + 2, -1))
+		ret = streamer_libc.poll(fds, STREAMER_NONE + 2,
+		    progress_timeout(&streamer_progress));
+		if (0 == ret)
+			progress_check(&streamer_progress);
+		if (0 >= ret)
 			continue;
 		if (control->revents & POLLHUP)
 			(void)streamer_libc.kill(0, SIGKILL);
@@ -412,6 +432,8 @@ streamer_wait_(struct child c[])
 			    (enum streamer_role)i);
 			if (0 < ret)
 				continue;
+			progress_note_end(&streamer_progress,
+			    (enum streamer_role)i);
 			status = streamer_end_child_(&c[i], 0 == ret);
 			fds[i].fd = -1;
 			left--;
@@ -499,7 +521,9 @@ streamer_run(const char *path)
 	}
 	(void)fcntl(streamer_ended[0], F_SETFD, FD_CLOEXEC);
 	streamer_handle_children_(streamer_child_ended_);
+	progress_start(&streamer_progress);
 	ret = streamer_supervise_(path);
+	progress_stop(&streamer_progress);
 	streamer_handle_children_(SIG_DFL);
 	streamer_forget_programs_();
 	(void)close(streamer_ended[0]);

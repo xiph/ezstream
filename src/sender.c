@@ -23,9 +23,11 @@
 #include <sys/types.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <imsg.h>
 #include <poll.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -34,6 +36,7 @@
 #include "child.h"
 #include "log.h"
 #include "mdata.h"
+#include "progress.h"
 #include "sender.h"
 #include "sender_private.h"
 #include "status.h"
@@ -55,6 +58,9 @@ struct sender_libc	 sender_libc = {
 struct sender {
 	stream_t	 stream;
 	struct imsgbuf	*channel;
+	struct imsgbuf	*worker;
+	char		*server;
+	int		 is_encoded;
 
 	/* The track, unless input is -1. */
 	int		 input;
@@ -73,6 +79,10 @@ struct sender {
 	struct timespec  next_attempt;
 };
 
+static void	sender_report_(struct sender *, int, const char *,
+		    const char *);
+static void	sender_report_wait_(struct sender *, int);
+static char *	sender_name_server_(stream_t);
 static char *	sender_pack_track_(const char *, mdata_t, size_t *);
 static void	sender_forget_(struct sender *);
 static void	sender_end_track_(struct sender *, enum sender_msg);
@@ -91,6 +101,53 @@ static int	sender_is_reading_(const struct sender *);
 static int	sender_timeout_(struct sender *);
 static int	sender_act_(struct sender *);
 static int	sender_loop_(struct sender *);
+
+/*
+ * The worker may be stopped, and the stream goes on nevertheless. While an
+ * old report hasn't left yet, there is no new one.
+ */
+static void
+sender_report_(struct sender *s, int pause, const char *kind,
+    const char *name)
+{
+	(void)imsgbuf_write(s->worker);
+	if (0 == imsgbuf_queuelen(s->worker))
+		progress_report(s->worker, pause, kind, name);
+}
+
+/* What poll() is going to wait for, for so many ms. */
+static void
+sender_report_wait_(struct sender *s, int timeout)
+{
+	if (0 < timeout)
+		sender_report_(s, timeout, "the stream process", "");
+	else if (0 > timeout && 0 > s->input)
+		sender_report_(s, 0, "", "");
+	else if (0 > timeout && NULL == s->filename)
+		sender_report_(s, 0, "data from ", "standard input");
+	else if (0 > timeout)
+		sender_report_(s, 0, s->is_encoded ?
+		    "decoder or encoder of " : "data from ", s->filename);
+}
+
+static char *
+sender_name_server_(stream_t stream)
+{
+	const cfg_server_t	 server = stream_get_cfg_server(stream);
+	const char		*protocol =
+				     cfg_server_get_protocol_str(server);
+	const char		*host = cfg_server_get_hostname(server);
+	const char		*mountpoint = cfg_stream_get_mountpoint(
+				     stream_get_cfg_stream(stream));
+	const size_t		 size = strlen(protocol) + strlen(host) +
+				     strlen(mountpoint) + sizeof("://:65535");
+	char			*name = xmalloc(size);
+
+	(void)snprintf(name, size, "%s://%s:%u%s", protocol, host,
+	    cfg_server_get_port(server), mountpoint);
+
+	return (name);
+}
 
 static char *
 sender_pack_track_(const char *position, mdata_t md, size_t *len)
@@ -317,17 +374,12 @@ sender_send_piece_(struct sender *s)
 static int
 sender_connect_(struct sender *s)
 {
-	const cfg_server_t	server = stream_get_cfg_server(s->stream);
-	const cfg_stream_t	cfg_stream = stream_get_cfg_stream(s->stream);
-
+	sender_report_(s, 0, "server ", s->server);
 	if (0 > stream_connect(s->stream)) {
 		log_error("initial server connection failed");
 		return (-1);
 	}
-	log_notice("connected: %s://%s:%u%s",
-	    cfg_server_get_protocol_str(server),
-	    cfg_server_get_hostname(server), cfg_server_get_port(server),
-	    cfg_stream_get_mountpoint(cfg_stream));
+	log_notice("connected: %s", s->server);
 	s->connected = 1;
 	child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
 
@@ -404,6 +456,7 @@ sender_timeout_(struct sender *s)
 static int
 sender_act_(struct sender *s)
 {
+	sender_report_(s, 0, "server ", s->server);
 	if (!s->connected)
 		return (sender_reconnect_(s));
 	if (NULL != s->metadata)
@@ -422,14 +475,16 @@ static int
 sender_loop_(struct sender *s)
 {
 	struct pollfd	fds[2];
-	int		num, ret = 1;
+	int		timeout, num, ret = 1;
 
 	fds[0].fd = s->channel->fd;
 	fds[0].events = POLLIN;
 	fds[1].events = POLLIN;
 	while (0 < ret) {
 		fds[1].fd = sender_is_reading_(s) ? s->input : -1;
-		num = sender_libc.poll(fds, 2, sender_timeout_(s));
+		timeout = sender_timeout_(s);
+		sender_report_wait_(s, timeout);
+		num = sender_libc.poll(fds, 2, timeout);
 		if (0 > num)
 			continue;
 		if (0 == num) {
@@ -479,16 +534,22 @@ sender_compose_metadata(struct imsgbuf *channel, mdata_t md)
 }
 
 int
-sender_run(stream_t stream, struct imsgbuf *channel)
+sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 {
 	struct sender	*s = xcalloc(1UL, sizeof(*s));
 	int		 ret = 1;
 
 	s->stream = stream;
 	s->channel = channel;
+	s->worker = worker;
+	(void)fcntl(worker->fd, F_SETFL, O_NONBLOCK);
+	s->server = sender_name_server_(stream);
+	s->is_encoded = NULL !=
+	    cfg_stream_get_encoder(stream_get_cfg_stream(stream));
 	s->input = -1;
 	if (0 == sender_connect_(s)) {
 		ret = sender_loop_(s);
+		sender_report_(s, 0, "server ", s->server);
 		stream_disconnect(stream);
 		log_info("exiting");
 	}
@@ -496,6 +557,7 @@ sender_run(stream_t stream, struct imsgbuf *channel)
 		(void)close(s->input);
 	sender_forget_(s);
 	status_clear(&s->status);
+	xfree(s->server);
 	xfree(s);
 
 	return (ret);

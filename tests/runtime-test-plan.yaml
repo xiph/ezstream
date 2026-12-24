@@ -1853,6 +1853,44 @@ scenarios:
           notes: "the interrupted pass was the only one: ezstream reconnects,
             sends nothing more and exits"
 
+  - id: stuck-warning
+    title: After 10 s without progress, ezstream says what it waits for, and
+      later how long it took
+    refs: ["multi-output story 4, decision 6"]
+    status: expected
+    run: {signals: "TERM after the second warning"}
+    notes: "one warning \"still waiting for ...\" and one \"waited 1x seconds
+      for ...\" about the same thing, see variant; ezstream ends with status 0"
+    variants:
+      - id: server-blocks
+        config: "Matroska, and a server that stops reading for a while"
+        expect: {log_contains: ["still waiting for server http://"]}
+      - id: decoder-waits
+        config: "a decoder that sleeps for 12 s first"
+        expect: {log_contains: ["still waiting for decoder or encoder of "]}
+      - id: stdin-waits
+        config: "standard input that delivers nothing, and ends after 12 s"
+        expect: {log_contains: ["still waiting for data from standard input"]}
+      - id: playlist-program
+        config: "a playlist program that sleeps for 12 s"
+        expect: {log_contains: ["still waiting for playlist program "]}
+      - id: metadata-refresh
+        config: "a metadata program that sleeps for 12 s after USR2"
+        expect:
+          log_contains: ["still waiting for metadata program "]
+          notes: "the stream goes on meanwhile"
+      - id: fifo
+        config: "a FIFO without a writer as the only track, and a metadata
+          program"
+        expect: {log_contains: ["still waiting for file "]}
+      - id: intake-stopped
+        run: {signals: "STOP to the intake process during a track, then CONT"}
+        expect: {log_contains: ["still waiting for the next track"]}
+      - id: stream-stopped
+        run: {signals: "STOP to the stream process during a track, then CONT"}
+        expect:
+          notes: "says what that process was doing: a pause, reading the file,
+            or talking to the server"
   - id: signals-while-stuck
     title: USR1 and USR2 act while ezstream waits for input, a server or a
       program

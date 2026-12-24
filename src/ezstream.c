@@ -117,7 +117,7 @@ run_stream(char *argv[])
 
 	stream = stream_create(CFG_DEFAULT);
 	if (0 == stream_configure(stream))
-		ret = sender_run(stream, &intake);
+		ret = sender_run(stream, &intake, &worker);
 	stream_destroy(&stream);
 	stream_exit();
 

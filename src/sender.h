@@ -40,6 +40,6 @@ enum sender_msg {
 int	sender_compose_track(struct imsgbuf *, int, const char *, mdata_t);
 void	sender_compose_metadata(struct imsgbuf *, mdata_t);
 
-int	sender_run(stream_t, struct imsgbuf *);
+int	sender_run(stream_t, struct imsgbuf *, struct imsgbuf *);
 
 #endif /* EZ_SENDER_H */

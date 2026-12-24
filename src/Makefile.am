@@ -29,6 +29,8 @@ noinst_HEADERS	 = \
 	process.h \
 	process_private.h \
 	program.h \
+	progress.h \
+	progress_private.h \
 	reencode.h \
 	sender.h \
 	sender_private.h \
@@ -74,6 +76,7 @@ libezstream_la_SOURCES = \
 	playlist.c \
 	process.c \
 	program.c \
+	progress.c \
 	reencode.c \
 	sender.c \
 	status.c \

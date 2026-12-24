@@ -44,6 +44,7 @@
 #include "mdata.h"
 #include "playlist.h"
 #include "program.h"
+#include "progress.h"
 #include "sender.h"
 #include "streamer.h"
 #include "track.h"
@@ -111,6 +112,7 @@ static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
 		intake_wait_for_(struct intake *, const int *, int);
+static void	intake_report_(struct intake *, const char *, const char *);
 static int	intake_is_over_(const struct intake *);
 static enum intake_result
 		intake_let_go_(struct intake *, struct program *);
@@ -340,6 +342,16 @@ intake_wait_for_(struct intake *s, const int *state, int value)
 	return (ret);
 }
 
+/*
+ * Tells the worker what this process waits for, until it says that it goes on
+ * with nothing. If the worker is stopped, this waits with the requests.
+ */
+static void
+intake_report_(struct intake *s, const char *kind, const char *name)
+{
+	progress_report(s->programs.worker, 0, kind, name);
+}
+
 /* Whatever a program still finds out about the track is of no use then. */
 static int
 intake_is_over_(const struct intake *s)
@@ -376,12 +388,20 @@ intake_await_(struct intake *s, int is_about_track)
 				    &s->programs.kinds[STREAMER_QUERY];
 	enum intake_result	ret = INTAKE_OK;
 
+	if (is_about_track)
+		intake_report_(s, "metadata program ",
+		    cfg_get_metadata_program());
+	else
+		intake_report_(s, "playlist program ",
+		    cfg_intake_get_filename(s->cfg));
 	while (INTAKE_OK == ret && !program_is_done(query)) {
 		if (is_about_track && intake_is_over_(s) &&
 		    PROGRAM_ASKED != query->state)
-			return (intake_let_go_(s, query));
-		ret = intake_turn_(s, -1);
+			ret = intake_let_go_(s, query);
+		else
+			ret = intake_turn_(s, -1);
 	}
+	intake_report_(s, "", "");
 
 	return (ret);
 }
@@ -421,8 +441,11 @@ intake_describe_(struct intake *s, const char *filename, mdata_t *md)
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_started);
 	if (NULL != cfg_get_metadata_program())
 		ret = intake_ask_(s, filename, md);
-	else
+	else {
+		intake_report_(s, "file ", filename);
 		*md = track_mdata(filename);
+		intake_report_(s, "", "");
+	}
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_ended);
 
 	return (ret);
@@ -473,9 +496,11 @@ intake_open_(struct intake *s, const char *filename, mdata_t md, int *fd)
 	if (s->is_encoded)
 		ret = intake_reencode_(s, md, fd);
 	else {
+		intake_report_(s, "file ", filename);
 		*fd = open(filename, O_RDONLY);
 		if (0 > *fd)
 			log_error("%s: %s", filename, strerror(errno));
+		intake_report_(s, "", "");
 	}
 	s->has_failed = 0 > *fd;
 
@@ -655,7 +680,9 @@ intake_prepare_playlist_(struct intake *s)
 	else if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(s->cfg))
 		s->playlist = playlist_program(filename);
 	else {
+		intake_report_(s, "file ", filename);
 		s->playlist = playlist_read(filename);
+		intake_report_(s, "", "");
 		if (NULL == s->playlist)
 			return (-1);
 		if (0 == playlist_get_num_items(s->playlist))
@@ -670,12 +697,17 @@ intake_prepare_playlist_(struct intake *s)
 static int
 intake_reread_(struct intake *s, const char *previous)
 {
+	int	is_read;
+
 	s->reread = 0;
 	if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(s->cfg))
 		return (0);
 
 	log_notice("rereading playlist");
-	if (!playlist_reread(&s->playlist))
+	intake_report_(s, "file ", cfg_intake_get_filename(s->cfg));
+	is_read = playlist_reread(&s->playlist);
+	intake_report_(s, "", "");
+	if (!is_read)
 		return (-1);
 	if (cfg_intake_get_shuffle(s->cfg))
 		playlist_shuffle(s->playlist);

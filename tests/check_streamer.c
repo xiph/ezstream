@@ -35,6 +35,8 @@
 #include "process.h"
 #include "process_private.h"
 #include "program.h"
+#include "progress.h"
+#include "progress_private.h"
 #include "streamer.h"
 #include "streamer_private.h"
 #include "worker.h"
@@ -111,6 +113,7 @@ static char		**worker_args;
 static int		control[2];
 static struct process_libc	saved_process;
 static struct streamer_libc	saved_streamer;
+static struct progress_libc	saved_progress;
 static int		num_forks;
 static int		num_channels;
 static struct imsgbuf	worker;
@@ -414,6 +417,9 @@ request_(const char *what)
 	if (0 == strcmp(what, "type"))
 		(void)imsg_compose(&channel, STREAMER_ENDED, 0, 0, -1, valid,
 		    len);
+	else if (0 == strcmp(what, "waits"))
+		(void)imsg_compose(&channel, STREAMER_WAITS, 0, 0, -1, "text",
+		    4);
 	else if (0 == strcmp(what, "empty"))
 		(void)imsg_compose(&channel, STREAMER_REENCODE, 0, 0, -1,
 		    NULL, 0);
@@ -500,7 +506,9 @@ obey_(enum streamer_role requested)
 		else if (0 == strcmp(order, "report")) {
 			report_programs_(fds[2]);
 			continue;
-		} else if (0 == strcmp(order, "codec")) {
+		} else if (0 == strncmp(order, "waits ", 6))
+			progress_report(&worker, 0, &order[6], "");
+		else if (0 == strcmp(order, "codec")) {
 			(void)snprintf(path, sizeof(path), CODEC_FIFO, num++);
 			md = metadata_(path, 0);
 			(void)program_ask_reencode(&programs, md);
@@ -829,6 +837,11 @@ START_TEST(test_streamer_invalid)
 	stream_does_("request valid");
 	expect_end_("wait", 1,
 	    "worker: 3: stream process sent an invalid message\n");
+	stream_does_("request waits");
+	expect_end_("wait", 1,
+	    "worker: 3: stream process sent an invalid message\n");
+	stream_does_("");
+	expect_end_("request waits", 1, INVALID);
 }
 END_TEST
 
@@ -1275,6 +1288,8 @@ enum event {
 	EVENT_CODEC_ENDS,
 	EVENT_QUERY_ENDS,
 	EVENT_OLD_ENDS,
+	EVENT_INTAKE_WAITS,
+	EVENT_STREAM_WAITS,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
 	EVENT_INTAKE_FAILS,
@@ -1313,6 +1328,8 @@ static const struct {
 	    "worker: 3: stream process sent an invalid message\n" }
 };
 
+static const char *const	waits[] = { "waits a file", "waits a server" };
+
 static struct {
 	int		 orders[STREAMER_NONE][2];
 	int		 reply[2];
@@ -1324,6 +1341,11 @@ static struct {
 	int		 at_once;	/* the number of the event, or 0 */
 
 	int		 is_alive[STREAMER_NONE];
+	int		 is_waiting[STREAMER_NONE];
+	int		 is_late;
+	long		 now_s;
+	int		 seconds_away;	/* before both events are seen */
+	char		 warnings[256];
 	int		 has_control;
 	int		 all_killed;
 	int		 failures[2];	/* in ends */
@@ -1347,6 +1369,16 @@ model_fork_(void)
 		model.pids[model.num_pids++] = pid;
 
 	return (pid);
+}
+
+static int
+model_clock_gettime_(clockid_t id, struct timespec *ts)
+{
+	ck_assert_int_eq((int)id, (int)CLOCK_MONOTONIC);
+	ts->tv_sec = (time_t)model.now_s;
+	ts->tv_nsec = 0;
+
+	return (0);
 }
 
 static int
@@ -1478,6 +1510,7 @@ static void
 model_do_(enum event event)
 {
 	const enum streamer_kind	kind = (enum streamer_kind)(event % 2);
+	enum streamer_role		who;
 	int				number;
 	pid_t				pid = 0;
 
@@ -1494,6 +1527,16 @@ model_do_(enum event event)
 		break;
 	case EVENT_CONTROL_ENDS:
 		model_end_control_();
+		break;
+	case EVENT_INTAKE_WAITS:
+	case EVENT_STREAM_WAITS:
+		who = EVENT_INTAKE_WAITS == event ? STREAMER_INTAKE :
+		    STREAMER_STREAM;
+		if (!model.is_alive[who])
+			break;
+		model_order_(who, waits[who]);
+		model_wait_for_reply_();
+		model.is_waiting[who] = 1;
 		break;
 	case EVENT_OLD_ENDS:
 		if (NUM_OLD >= model.num_pids - STREAMER_NONE)
@@ -1548,12 +1591,45 @@ model_check_programs_(void)
 	ck_assert_int_eq(text[STREAMER_QUERY], model_state_(STREAMER_QUERY));
 }
 
+static void
+model_expect_warning_(const char *what)
+{
+	const size_t	len = strlen(model.warnings);
+
+	(void)snprintf(&model.warnings[len], sizeof(model.warnings) - len,
+	    "worker: 4: %s\n", what);
+}
+
+/* Whoever has ended doesn't wait. If nobody does, they wait for each other. */
+static void
+model_be_late_(void)
+{
+	const int	intake = model.is_alive[STREAMER_INTAKE] &&
+			    model.is_waiting[STREAMER_INTAKE];
+	const int	stream = model.is_alive[STREAMER_STREAM] &&
+			    model.is_waiting[STREAMER_STREAM];
+
+	model.is_late = 1;
+	model.now_s += 10;
+	if (intake)
+		model_expect_warning_("still waiting for a file");
+	if (stream)
+		model_expect_warning_("still waiting for a server");
+	if (!intake && !stream)
+		model_expect_warning_("still waiting for the next track");
+	if (intake)
+		model_expect_warning_("waited 10 seconds for a file");
+	if (stream)
+		model_expect_warning_("waited 10 seconds for a server");
+	if (!intake && !stream)
+		model_expect_warning_("waited 10 seconds for the next track");
+}
+
 static int
 model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 {
 	int	ret;
 
-	ck_assert_int_eq(timeout, -1);
 	while (0 >= (ret = poll(fds, num, 0))) {
 		if (0 > ret)
 			continue;
@@ -1567,14 +1643,21 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 			}
 			model_check_programs_();
 		}
+		ck_assert_int_eq(timeout, model.is_late ? -1 : 10000);
+		if (model.num_done == model.num_events && !model.is_late) {
+			model_be_late_();
+			return (0);
+		}
 		if (model.num_done == model.num_events) {
 			model_do_(EVENT_INTAKE_ENDS);
 			model_do_(EVENT_STREAM_ENDS);
 			continue;
 		}
 		model_do_(model.events[model.num_done++]);
-		if (0 < model.at_once && model.at_once == model.num_done)
+		if (0 < model.at_once && model.at_once == model.num_done) {
 			model_do_(model.events[model.num_done++]);
+			model.now_s += model.seconds_away;
+		}
 	}
 
 	return (ret);
@@ -1622,7 +1705,8 @@ model_is_right_(int ret, const char *logged)
 			return (1);
 	}
 
-	return (0 == model.num_failures && 0 == ret && '\0' == logged[0] &&
+	return (0 == model.num_failures && 0 == ret &&
+	    0 == strcmp(model.warnings, logged) &&
 	    !model.is_alive[STREAMER_INTAKE] &&
 	    !model.is_alive[STREAMER_STREAM]);
 }
@@ -1635,6 +1719,9 @@ try_events_(const enum event *before, int num_before, int first, int second,
 	char	logged[4096];
 
 	model.is_alive[STREAMER_INTAKE] = model.is_alive[STREAMER_STREAM] = 1;
+	memset(model.is_waiting, 0, sizeof(model.is_waiting));
+	model.is_late = 0;
+	model.warnings[0] = '\0';
 	memset(model.num_asked, 0, sizeof(model.num_asked));
 	memset(model.has_ended, 0, sizeof(model.has_ended));
 	for (i = 0; i < num_before; i++)
@@ -1746,6 +1833,7 @@ START_TEST(test_streamer_event_pairs)
 	ck_assert_int_eq(setenv(ROLE_ENV, "obey", 1), 0);
 	stream_does_("obey");
 	process_libc.fork = model_fork_;
+	progress_libc.clock_gettime = model_clock_gettime_;
 	streamer_libc.kill = model_kill_;
 	streamer_libc.poll = model_poll_;
 	for (first = 0; first < NUM_EVENTS; first++) {
@@ -1761,6 +1849,22 @@ START_TEST(test_streamer_event_pairs)
 	}
 	model_close_();
 	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
+/* The worker was stopped, and reads first what it has missed. */
+START_TEST(test_streamer_was_away)
+{
+	model_open_();
+	ck_assert_int_eq(setenv(ROLE_ENV, "obey", 1), 0);
+	stream_does_("obey");
+	process_libc.fork = model_fork_;
+	progress_libc.clock_gettime = model_clock_gettime_;
+	streamer_libc.poll = model_poll_;
+	model.seconds_away = 60;
+	try_events_(NULL, 0, EVENT_INTAKE_WAITS, EVENT_STREAM_WAITS, 1);
+	model.seconds_away = 0;
+	model_close_();
 }
 END_TEST
 
@@ -1799,6 +1903,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_requests_invalid);
 	tcase_add_test(tc_streamer, test_streamer_control_gone);
 	tcase_add_test(tc_streamer, test_streamer_run_fails);
+	tcase_add_test(tc_streamer, test_streamer_was_away);
 	tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 0, 2);
 	tcase_add_test(tc_streamer, test_streamer_start_fails);
 	tcase_add_test(tc_streamer, test_streamer_init_fails);
@@ -1838,6 +1943,7 @@ setup_checked(void)
 	(void)sigaction(SIGPIPE, &act, &saved_sigpipe);
 	saved_process = process_libc;
 	saved_streamer = streamer_libc;
+	saved_progress = progress_libc;
 	num_forks = 1;
 	stream_does_("");
 }
@@ -1852,6 +1958,7 @@ teardown_checked(void)
 	(void)sigaction(SIGPIPE, &saved_sigpipe, NULL);
 	process_libc = saved_process;
 	streamer_libc = saved_streamer;
+	progress_libc = saved_progress;
 	(void)unlink(TRACK);
 	(void)unlink(NOISE);
 	(void)unlink(METADATA);

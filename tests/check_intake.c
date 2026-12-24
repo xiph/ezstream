@@ -114,6 +114,11 @@ static const char		*spaces;
 static long			 query_ms;
 static int			 refuses;
 static int			 num_messages;
+static char			 report[128];
+static char			 reports[1024];
+static struct pollfd		*polled;
+static nfds_t			 num_polled;
+static int			 polled_ms;
 
 /* Without the directory, which tells where the tree lives. */
 static void
@@ -270,6 +275,23 @@ start_codec_(struct imsg *msg)
 static void
 take_request_(struct imsg *msg)
 {
+	struct ibuf	 data;
+	const char	*name;
+
+	if (STREAMER_WAITS == imsg_get_type(msg)) {
+		ck_assert_uint_eq(imsg_get_id(msg), 0);
+		ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+		name = strrchr(ibuf_data(&data), '/');
+		if (0 == strncmp(ibuf_data(&data), "file ", 5))
+			(void)snprintf(report, sizeof(report), "file %s",
+			    NULL == name ? "?" : &name[1]);
+		else
+			(void)snprintf(report, sizeof(report), "%s",
+			    (char *)ibuf_data(&data));
+		(void)snprintf(&reports[strlen(reports)], sizeof(reports) -
+		    strlen(reports), "%s\n", report);
+		return;
+	}
 	num_requests++;
 	switch (imsg_get_type(msg)) {
 	case STREAMER_METADATA:
@@ -295,21 +317,33 @@ take_request_(struct imsg *msg)
 	}
 }
 
+/* The worker knows if a program is the reason for a wait. */
+static void
+check_report_(void)
+{
+	if (NULL != polled && 0 != polled_ms && '\0' != report[0] &&
+	    0 == poll(polled, num_polled, 0)) {
+		ck_assert_int_ge(output, 0);
+		ck_assert_str_eq(report, MDATA_NUM_REQUESTS == request ?
+		    "playlist program /some/pick" : "metadata program meta");
+	}
+	polled = NULL;
+}
+
 static void
 look_at_worker_(void)
 {
-	struct pollfd	fds;
 	struct imsg	msg;
 
-	fds.fd = worker.fd;
-	fds.events = POLLIN;
-	while (!is_stopped && 0 <= worker.fd && 1 == poll(&fds, 1, 0) &&
-	    0 < imsgbuf_read(&worker)) {
+	if (is_stopped || 0 > worker.fd)
+		return;
+	if (0 < imsgbuf_read(&worker)) {
 		while (1 == imsgbuf_get(&worker, &msg)) {
 			take_request_(&msg);
 			imsg_free(&msg);
 		}
 	}
+	check_report_();
 }
 
 /* Returns 0 if it isn't about the worker. */
@@ -400,6 +434,8 @@ act_(const char *what)
 		deaf = 1;
 	else if (0 == strcmp(what, "listens"))
 		deaf = 0;
+	else if (0 == strcmp(what, "report"))
+		script_note("%s", report);
 	else if (0 != strcmp(what, "nothing"))
 		abort();
 }
@@ -496,6 +532,16 @@ open_fds_(void)
 	return (num);
 }
 
+static int
+poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	polled = fds;
+	num_polled = num;
+	polled_ms = timeout;
+
+	return (script_poll(fds, num, timeout));
+}
+
 static const struct script	 other_end = { act_, look_, hang_up_ };
 
 static int
@@ -512,6 +558,8 @@ run_with_(const struct script *other, const struct script_step *steps)
 	num_queries = 0;
 	num_requests = 0;
 	num_messages = 0;
+	report[0] = reports[0] = '\0';
+	polled = NULL;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
 	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
 	ck_assert_int_eq(imsgbuf_init(&channel, pair[1]), 0);
@@ -519,6 +567,7 @@ run_with_(const struct script *other, const struct script_step *steps)
 	imsgbuf_allow_fdpass(&channel);
 	ck_assert_int_eq(imsgbuf_set_maxsize(&channel, SENDER_MSG_MAX), 0);
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, workers), 0);
+	ck_assert_int_eq(fcntl(workers[0], F_SETFL, O_NONBLOCK), 0);
 	ck_assert_int_eq(imsgbuf_init(&worker, workers[0]), 0);
 	ck_assert_int_eq(imsgbuf_init(&programs, workers[1]), 0);
 	imsgbuf_allow_fdpass(&worker);
@@ -600,6 +649,69 @@ use_encoder_(void)
 	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
 	    NULL), 0);
 }
+
+/* Everything outside ezstream that this process may have to wait for. */
+START_TEST(test_intake_reports)
+{
+	const struct script_step	tracks[] = {
+		{ "0", "connected" },
+		{ "track", "HUP" },
+		{ "0", "ended" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	picked[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	hangs[] = {
+		{ "0", "connected" },
+		{ "2500", "report" },
+		{ "3000", "USR1" },
+		{ "4000", "report" },
+		{ "7500", "report" },
+		{ "7500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	(void)run_(tracks);
+	ck_assert_str_eq(reports, "file " PREFIX "list.m3u\n\n"
+	    "file " PREFIX "a.raw\n\n"
+	    "file " PREFIX "a.raw\n\n"
+	    "file " PREFIX "list.m3u\n\n"
+	    "file " PREFIX "b.raw\n\n"
+	    "file " PREFIX "b.raw\n\n");
+
+	use_("program", "/some/pick", "yes");
+	picks = "a";
+	(void)run_(picked);
+	ck_assert_str_eq(reports, "playlist program /some/pick\n\n"
+	    "file " PREFIX "a.raw\n\n"
+	    "file " PREFIX "a.raw\n\n"
+	    "playlist program /some/pick\n\n");
+
+	use_("file", FILE_A, "yes");
+	use_queries_(NULL, 0);
+	(void)run_(picked);
+	ck_assert_str_eq(reports, "metadata program meta\n\n"
+	    "metadata program meta\n\nmetadata program meta\n\n"
+	    "metadata program meta\n\nfile " PREFIX
+	    "a.raw\n\n");
+
+	/* Until nobody waits for it any more, and then the next one. */
+	use_("file", FILE_A, "no");
+	query_ms = 60000;
+	expect_(hangs, 0, START "0 query\n2500 > report\n"
+	    "2500 metadata program meta\n3000 > USR1\n3000" SKIPPING
+	    "4000 > report\n4000 metadata program meta\n5000" LET_GO("meta")
+	    "5000 query\n7500 > report\n7500 metadata program meta\n"
+	    "7500 > hang-up\n");
+	ck_assert_str_eq(reports, "metadata program meta\n\n"
+	    "metadata program meta\n\n");
+}
+END_TEST
 
 START_TEST(test_intake_playlist)
 {
@@ -975,7 +1087,7 @@ START_TEST(test_intake_usr2)
 	expect_(steps, 0, "0 > USR2\n100 > connected\n100 query\n"
 	    "100 log 5: streaming: S1 (" PREFIX "a.raw)\n"
 	    "100 log 6: running metadata program: meta\n"
-	    "100 < track [   1/1   ] T1 a\n100 query\n100 < update T2\n"
+	    "100 query\n100 < track [   1/1   ] T1 a\n100 < update T2\n"
 	    "100 > nothing\n"
 	    "500 > USR2\n500 log 6: running metadata program: meta\n"
 	    "500 query\n500 < update T3\n500 > nothing\n900 > USR2\n"
@@ -1013,7 +1125,7 @@ START_TEST(test_intake_interval)
 	    "1500 < track [   1/2   ] T1 a\n"
 	    QUERY(3500) "5000 < update T2\n" QUERY(7000) "8200 > USR2\n"
 	    "8500 log 6: running metadata program: meta\n"
-	    "8500 < update T3\n8500 query\n10000 > ended\n10000 query\n"
+	    "8500 query\n8500 < update T3\n10000 > ended\n10000 query\n"
 	    "11500 log 5: streaming: S5 (" PREFIX "b.raw)\n"
 	    "11500 < track [   2/2   ] T5 b\n12000 > ended\n");
 }
@@ -1046,9 +1158,9 @@ START_TEST(test_intake_interval_0)
 	expect_(slow, 0, START "0 query\n"
 	    "1300 log 5: streaming: S1 (" PREFIX "a.raw)\n"
 	    "1300 log 6: running metadata program: meta\n"
-	    "1300 < track [   1/1   ] T1 a\n1300 query\n"
+	    "1300 query\n1300 < track [   1/1   ] T1 a\n"
 	    "2600 log 6: running metadata program: meta\n"
-	    "2600 < update T2\n2600 query\n3000 > USR1\n3000" SKIPPING
+	    "2600 query\n2600 < update T2\n3000 > USR1\n3000" SKIPPING
 	    "3000 < skip\n9000 > ended\n");
 	use_queries_("2147483647", 0);
 	expect_(slow, 0, START "0 query\n"
@@ -1986,6 +2098,7 @@ intake_suite(void)
 	tc_intake = tcase_create("Intake");
 	tcase_add_checked_fixture(tc_intake, setup_checked, teardown_checked);
 	tcase_set_timeout(tc_intake, TEST_TIMEOUT_S);
+	tcase_add_test(tc_intake, test_intake_reports);
 	tcase_add_test(tc_intake, test_intake_playlist);
 	tcase_add_test(tc_intake, test_intake_shuffle);
 	tcase_add_test(tc_intake, test_intake_rel_to_list);
@@ -2046,7 +2159,7 @@ setup_checked(void)
 
 	saved_libc = intake_libc;
 	intake_libc.clock_gettime = clock_fake_;
-	intake_libc.poll = script_poll;
+	intake_libc.poll = poll_fake_;
 
 	for (letter = 'a'; letter <= 'j'; letter++) {
 		path[strlen(path) - 5] = letter;

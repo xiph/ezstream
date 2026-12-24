@@ -45,13 +45,17 @@
 #include "sender_private.h"
 #include "stream.h"
 #include "stream_private.h"
+#include "streamer.h"
 
 #include "hooks.h"
 #include "script.h"
 
 #define OUTPUT		BUILDDIR "/check_sender-output"
 #define NUM_FDS 	64
+#define NUM_TRACKS	400
+#define TEST_TIMEOUT_S	60
 #define BYTES_PER_S	4096
+#define SERVER		"server http://localhost:8000/m"
 #define CONNECTED	"0 open\n0 log 5: connected: http://localhost:8000/m\n" \
 			    "0 < connected\n"
 #define RECONNECT(ms, n) \
@@ -71,6 +75,12 @@ static const char *const	 answers[] = {
 static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
 static struct imsgbuf		 peer;
+static struct imsgbuf		 listener;
+static int			 is_heard;
+static int			 num_reports;
+static char			 report[128];
+static int			 report_pause;
+static int			 is_encoded;
 static int			 deaf;
 static int			 feed;
 static int			 num_tracks;
@@ -88,10 +98,54 @@ static int			 metadata_error;
 static int			 read_errors;
 static int			 poll_errors;
 
+static void
+hear_reports_(void)
+{
+	struct imsg	msg;
+	struct ibuf	data;
+
+	ck_assert_int_eq(imsgbuf_read(&listener), 1);
+	while (1 == imsgbuf_get(&listener, &msg)) {
+		ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_WAITS);
+		ck_assert_int_eq(imsg_get_ibuf(&msg, &data), 0);
+		(void)snprintf(report, sizeof(report), "%s",
+		    (char *)ibuf_data(&data));
+		report_pause = (int)imsg_get_id(&msg);
+		num_reports++;
+		imsg_free(&msg);
+	}
+}
+
+/* The worker gets to know about everything that may last. */
+static void
+expect_report_(int pause, const char *what)
+{
+	if (!is_heard)
+		return;
+	hear_reports_();
+	ck_assert_str_eq(report, what);
+	ck_assert_int_eq(report_pause, pause);
+}
+
+static void
+expect_poll_report_(const struct pollfd *input, int timeout)
+{
+	if (0 < timeout)
+		expect_report_(timeout, "the stream process");
+	else if (0 > timeout && 0 > input->fd)
+		expect_report_(0, "");
+	else if (0 > timeout)
+		expect_report_(0, NULL == tags[0] || NULL == tags[1] ?
+		    "data from standard input" : is_encoded ?
+		    "decoder or encoder of /dir/file.ogg" :
+		    "data from /dir/file.ogg");
+}
+
 static int
 open_fake_(shout_t *shout)
 {
 	(void)shout;
+	expect_report_(0, SERVER);
 	num_opens++;
 	if (first_failure <= num_opens && num_opens <= last_failure) {
 		script_note("open fails");
@@ -107,6 +161,7 @@ static int
 close_fake_(shout_t *shout)
 {
 	(void)shout;
+	expect_report_(0, SERVER);
 	script_note("close");
 
 	return (SHOUTERR_SUCCESS);
@@ -117,6 +172,7 @@ set_metadata_fake_(shout_t *shout, shout_metadata_t *md)
 {
 	(void)shout;
 	(void)md;
+	expect_report_(0, SERVER);
 	script_note("metadata");
 
 	return (metadata_error);
@@ -253,7 +309,11 @@ act_(const char *what)
 		play_file_("/dev/null", O_WRONLY);
 	else if (0 == strcmp(command, "again"))
 		again_();
-	else if (0 == strcmp(command, "update")) {
+	else if (0 == strcmp(command, "heard")) {
+		is_heard = 1;
+		hear_reports_();
+		play_(12288, 0);
+	} else if (0 == strcmp(command, "update")) {
 		md = metadata_(arg);
 		sender_compose_metadata(&peer, md);
 		mdata_destroy(&md);
@@ -296,6 +356,8 @@ read_answers_(void)
 static int
 poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 {
+	ck_assert_uint_eq(num, 2);
+	expect_poll_report_(&fds[1], timeout);
 	if (0 < poll_errors) {
 		poll_errors--;
 		errno = EINTR;
@@ -309,6 +371,7 @@ static int
 send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 {
 	(void)shout;
+	expect_report_(0, SERVER);
 	num_sends++;
 	script_note("send%s %u %c", num_sends == fail_at ? " fails" : "",
 	    (unsigned int)len, data[0]);
@@ -361,11 +424,12 @@ static const struct script	 other_end = { act_, read_answers_, hang_up_ };
 static int
 run_with_(const struct script *s, const struct script_step *steps)
 {
-	struct imsgbuf	channel;
+	struct imsgbuf	channel, worker;
 	stream_t	stream;
-	int		pair[2], ret;
+	int		pair[2], workers[2], ret;
 
 	script_start(s, steps);
+	num_reports = 0;
 	feed = -1;
 	num_tracks = 0;
 	num_sends = 0;
@@ -375,9 +439,13 @@ run_with_(const struct script *s, const struct script_step *steps)
 	ck_assert_int_eq(imsgbuf_init(&channel, pair[1]), 0);
 	imsgbuf_allow_fdpass(&peer);
 	imsgbuf_allow_fdpass(&channel);
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, workers), 0);
+	ck_assert_int_eq(fcntl(workers[0], F_SETFL, O_NONBLOCK), 0);
+	ck_assert_int_eq(imsgbuf_init(&listener, workers[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(&worker, workers[1]), 0);
 	stream = stream_create(CFG_DEFAULT);
 
-	ret = sender_run(stream, &channel);
+	ret = sender_run(stream, &channel, &worker);
 
 	stream_libshout.shout_close = saved_libshout.shout_close;
 	stream_destroy(&stream);
@@ -389,6 +457,11 @@ run_with_(const struct script *s, const struct script_step *steps)
 		ck_assert_int_eq(close(feed), 0);
 	imsgbuf_clear(&channel);
 	ck_assert_int_eq(close(pair[1]), 0);
+	ck_assert_uint_le(imsgbuf_queuelen(&worker), 1);
+	imsgbuf_clear(&worker);
+	imsgbuf_clear(&listener);
+	ck_assert_int_eq(close(workers[0]), 0);
+	ck_assert_int_eq(close(workers[1]), 0);
 
 	return (ret);
 }
@@ -726,6 +799,39 @@ START_TEST(test_sender_never_connects)
 }
 END_TEST
 
+START_TEST(test_sender_long_names)
+{
+	const struct script_step	script[] = {
+		{ "connected", "hang-up" },
+		{ NULL, NULL }
+	};
+	const cfg_server_t		server = cfg_server_list_get(
+					    cfg_get_servers(), CFG_DEFAULT);
+	const cfg_stream_t		s = cfg_stream_list_get(
+					    cfg_get_streams(), CFG_DEFAULT);
+	char				host[201], mountpoint[601];
+	char				expected[1024];
+
+	memset(host, 'h', sizeof(host) - 1);
+	host[sizeof(host) - 1] = '\0';
+	memset(mountpoint, 'm', sizeof(mountpoint) - 1);
+	mountpoint[0] = '/';
+	mountpoint[sizeof(mountpoint) - 1] = '\0';
+	ck_assert_int_eq(cfg_server_set_hostname(server, cfg_get_servers(),
+	    host, NULL), 0);
+	ck_assert_int_eq(cfg_server_set_port(server, cfg_get_servers(),
+	    "65535", NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_mountpoint(s, cfg_get_streams(),
+	    mountpoint, NULL), 0);
+
+	is_heard = 0;
+	ck_assert_int_eq(run_with_(&other_end, script), 0);
+	(void)snprintf(expected, sizeof(expected),
+	    "\n0 log 5: connected: http://%s:65535%s\n", host, mountpoint);
+	ck_assert_ptr_ne(strstr(script_trace(), expected), NULL);
+}
+END_TEST
+
 START_TEST(test_sender_invalid)
 {
 	const char *const	bad[] = {
@@ -860,6 +966,54 @@ START_TEST(test_sender_status)
 }
 END_TEST
 
+/* The worker doesn't read for far longer than its channel has room. */
+START_TEST(test_sender_worker_stopped)
+{
+	struct script_step	steps[NUM_TRACKS + 3];
+	int			i, num_fds = open_fds_();
+
+	is_heard = 0;
+	for (i = 0; i < NUM_TRACKS; i++) {
+		steps[i].when = 0 == i ? "connected" : "ended";
+		steps[i].what = "play 12288";
+	}
+	steps[NUM_TRACKS - 1].what = "heard";
+	steps[NUM_TRACKS].when = "ended";
+	steps[NUM_TRACKS].what = "hang-up";
+	steps[NUM_TRACKS + 1].when = NULL;
+
+	ck_assert_int_eq(run_with_(&other_end, steps), 0);
+	ck_assert_int_eq((int)num_sends, 3 * NUM_TRACKS);
+	ck_assert_int_lt(num_reports, 3 * NUM_TRACKS);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
+/* Standard input is never encoded. */
+START_TEST(test_sender_encoded)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 1000" },
+		{ "500", "more 5000" },
+		{ "3000", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	cfg_stream_t			s = cfg_stream_list_get(
+					    cfg_get_streams(), CFG_DEFAULT);
+
+	ck_assert_int_eq(cfg_stream_set_encoder(s, cfg_get_streams(), "E",
+	    NULL), 0);
+	is_encoded = 1;
+	expect_(script, 0, CONNECTED "0 > live 1000\n500 > more 5000\n"
+	    "500 send 4096 a\n3000 > cut\n3000 send 1904 a\n3000 < ended\n"
+	    "3000 > hang-up\n3000 close\n3000 log 6: exiting\n");
+	tags[0] = NULL;
+	tags[1] = NULL;
+	ck_assert_int_eq(run_with_(&other_end, script), 0);
+}
+END_TEST
+
 START_TEST(test_sender_compose_track_long)
 {
 	struct imsgbuf	 channel;
@@ -957,7 +1111,8 @@ static const struct {
 #define BUSY_MS 	1700
 #define DOWN_MS 	3000
 #define RETRY_MS	5000
-#define SETTLE_MS	15000
+#define SETTLE_MS	4000
+#define RECONNECT_MS	15000
 #define FEED_MS 	250
 #define TRACK_SIZE	(3 * BYTES_PER_S)
 #define MAX_STEPS	8
@@ -1184,6 +1339,7 @@ model_set_metadata_(shout_t *shout, shout_metadata_t *md)
 
 	(void)shout;
 	(void)md;
+	expect_report_(0, SERVER);
 	script_note("metadata");
 	model_expect_(model.must_describe && !model.must_skip,
 	    "metadata of no track");
@@ -1251,16 +1407,20 @@ add_event_(int moment, int event)
 static void
 try_pair_(int first, int second)
 {
-	long	last;
-	int	ret;
+	const char	*lose = "lose";
+	long		 last;
+	int		 ret;
 
 	memset(pair, 0, sizeof(pair));
 	pair_len = 0;
 	add_step_(0, "feed");
 	(void)add_event_(first / NUM_EVENTS, first % NUM_EVENTS);
 	last = add_event_(second / NUM_EVENTS, second % NUM_EVENTS);
-	add_step_(last + SETTLE_MS, "check");
-	add_step_(last + SETTLE_MS, "hang-up");
+	last += 0 == strcmp(lose, events[first % NUM_EVENTS].what) ||
+	    0 == strcmp(lose, events[second % NUM_EVENTS].what) ?
+	    RECONNECT_MS : SETTLE_MS;
+	add_step_(last, "check");
+	add_step_(last, "hang-up");
 
 	memset(&model, 0, sizeof(model));
 	model.next_open = model.hung_up_at = -1;
@@ -1309,6 +1469,7 @@ sender_suite(void)
 
 	tc_sender = tcase_create("Sender");
 	tcase_add_checked_fixture(tc_sender, setup_checked, teardown_checked);
+	tcase_set_timeout(tc_sender, TEST_TIMEOUT_S);
 	tcase_add_test(tc_sender, test_sender_tracks);
 	tcase_add_test(tc_sender, test_sender_live);
 	tcase_add_test(tc_sender, test_sender_skip);
@@ -1318,10 +1479,13 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_reconnect);
 	tcase_add_test(tc_sender, test_sender_gives_up);
 	tcase_add_test(tc_sender, test_sender_never_connects);
+	tcase_add_test(tc_sender, test_sender_long_names);
 	tcase_add_test(tc_sender, test_sender_invalid);
 	tcase_add_test(tc_sender, test_sender_hang_up);
 	tcase_add_test(tc_sender, test_sender_read_fails);
 	tcase_add_test(tc_sender, test_sender_status);
+	tcase_add_test(tc_sender, test_sender_worker_stopped);
+	tcase_add_test(tc_sender, test_sender_encoded);
 	tcase_add_test(tc_sender, test_sender_compose_track_long);
 	tcase_add_loop_test(tc_sender, test_sender_event_pairs, 0, NUM_SETUPS);
 	suite_add_tcase(s, tc_sender);
@@ -1371,6 +1535,8 @@ setup_checked(void)
 	length = 0;
 	script_start(&other_end, NULL);
 	deaf = 0;
+	is_heard = 1;
+	is_encoded = 0;
 	stall_at = fail_at = 0;
 	first_failure = last_failure = 0;
 	metadata_error = SHOUTERR_SUCCESS;
