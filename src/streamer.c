@@ -279,7 +279,7 @@ streamer_start_program_(struct imsgbuf *channel, enum streamer_kind kind,
 	const size_t	len = strlen(command) + 1;
 	int		output;
 
-	output = process_start_shell(command,
+	output = process_start_shell(command, STDIN_FILENO,
 	    STREAMER_CODEC == kind && cfg_get_program_quiet_stderr(),
 	    &streamer_programs[kind]);
 	if (0 > output)

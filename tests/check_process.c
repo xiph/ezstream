@@ -1030,10 +1030,10 @@ START_TEST(test_process_start_shell)
 	saved[1] = dup(STDERR_FILENO);
 	(void)dup2(in[0], STDIN_FILENO);
 	(void)dup2(err[1], STDERR_FILENO);
-	fds[0] = process_start_shell(script, 0, &pid[0]);
+	fds[0] = process_start_shell(script, STDIN_FILENO, 0, &pid[0]);
 	(void)waitpid(pid[0], &status[0], 0);
 	n = write(in[1], "two\n", 4);
-	fds[1] = process_start_shell(script, 1, &pid[1]);
+	fds[1] = process_start_shell(script, STDIN_FILENO, 1, &pid[1]);
 	(void)waitpid(pid[1], &status[1], 0);
 	(void)dup2(saved[0], STDIN_FILENO);
 	(void)dup2(saved[1], STDERR_FILENO);
@@ -1058,6 +1058,26 @@ START_TEST(test_process_start_shell)
 END_TEST
 
 /* The worker ignores these, but a program has to deal with them itself. */
+START_TEST(test_process_start_shell_input)
+{
+	int	in[2], num_fds, fd;
+	pid_t	pid;
+
+	num_fds = open_fds_();
+	ck_assert_int_eq(pipe(in), 0);
+	(void)fcntl(in[0], F_SETFD, FD_CLOEXEC);
+	(void)fcntl(in[1], F_SETFD, FD_CLOEXEC);
+	ck_assert_int_eq(write(in[1], "input\n", 6), 6);
+	(void)fflush(NULL);
+	fd = process_start_shell("cat; echo end", in[0], 0, &pid);
+	ck_assert_int_eq(close(in[1]), 0);
+	expect_output_(fd, "input\nend\n");
+	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
+	ck_assert_int_eq(close(in[0]), 0);
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
 START_TEST(test_process_start_shell_signals)
 {
 	static const struct {
@@ -1076,7 +1096,8 @@ START_TEST(test_process_start_shell_signals)
 	for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
 		previous = signal(tests[i].sig, SIG_IGN);
 		(void)fflush(NULL);
-		fd = process_start_shell(tests[i].script, 0, &pid);
+		fd = process_start_shell(tests[i].script, STDIN_FILENO, 0,
+		    &pid);
 		(void)signal(tests[i].sig, previous);
 		ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
 		expect_output_(fd, "x\n");
@@ -1092,12 +1113,14 @@ START_TEST(test_process_start_shell_fails)
 	num_fds = open_fds_();
 	calls_left = 0;
 	process_libc.pipe = pipe_fail_;
-	ck_assert_int_eq(process_start_shell("exit", 0, &pid), -1);
+	ck_assert_int_eq(process_start_shell("exit", STDIN_FILENO, 0, &pid),
+	    -1);
 	ck_assert_int_eq(errno, EMFILE);
 	process_libc = saved_libc;
 	calls_left = 0;
 	process_libc.fork = fork_fail_;
-	ck_assert_int_eq(process_start_shell("exit", 0, &pid), -1);
+	ck_assert_int_eq(process_start_shell("exit", STDIN_FILENO, 0, &pid),
+	    -1);
 	ck_assert_int_eq(errno, EAGAIN);
 	ck_assert_int_eq(pid, 7);
 	ck_assert_int_eq(open_fds_(), num_fds);
@@ -1417,6 +1440,7 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_rewatch);
 	tcase_add_test(tc_process, test_process_rewatch_fails);
 	tcase_add_test(tc_process, test_process_start_shell);
+	tcase_add_test(tc_process, test_process_start_shell_input);
 	tcase_add_test(tc_process, test_process_start_shell_signals);
 	tcase_add_test(tc_process, test_process_start_shell_fails);
 	tcase_add_test(tc_process, test_process_start_child);

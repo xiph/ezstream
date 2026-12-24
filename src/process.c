@@ -71,7 +71,7 @@ static void	process_exec_program_(const char *, char *const [], int, int,
 		    const sigset_t *);
 static void	process_exec_child_(const char *, char *const [], int, int,
 		    int, const sigset_t *);
-static void	process_exec_shell_(char *const [], int, int);
+static void	process_exec_shell_(char *const [], int, int, int);
 static int	process_started_(pid_t, const int [2], int);
 static int	process_start_watcher_(struct process *, const char *,
 		    const int [2]);
@@ -230,13 +230,14 @@ process_exec_child_(const char *path, char *const argv[], int in,
 }
 
 static void
-process_exec_shell_(char *const argv[], int quiet, int output)
+process_exec_shell_(char *const argv[], int in, int quiet, int output)
 {
 	int	fd;
 
 	(void)signal(SIGHUP, SIG_DFL);
 	(void)signal(SIGUSR1, SIG_DFL);
 	(void)signal(SIGUSR2, SIG_DFL);
+	(void)dup2(in, STDIN_FILENO);
 	(void)dup2(output, STDOUT_FILENO);
 	if (quiet) {
 		fd = open("/dev/null", O_RDWR);
@@ -413,9 +414,12 @@ process_start_child(struct process_child *c, const char *path,
 	return (-1);
 }
 
-/* Does what popen(3) does, and returns the descriptor of the output. */
+/*
+ * Does what popen(3) does, but with any standard input, and returns the
+ * descriptor of the output.
+ */
 int
-process_start_shell(const char *command, int quiet, pid_t *pid)
+process_start_shell(const char *command, int in, int quiet, pid_t *pid)
 {
 	char	*argv[4];
 	int	 output[2], error;
@@ -429,7 +433,7 @@ process_start_shell(const char *command, int quiet, pid_t *pid)
 	argv[3] = NULL;
 	shell = process_libc.fork();
 	if (0 == shell)
-		process_exec_shell_(argv, quiet, output[1]);
+		process_exec_shell_(argv, in, quiet, output[1]);
 	error = errno;
 	xfree(argv[2]);
 	(void)close(output[1]);
