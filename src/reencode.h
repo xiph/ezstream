@@ -20,6 +20,10 @@
 #include "cfg.h"
 #include "mdata.h"
 
+char *	reencode_build_decoder(const char *, const char *, cfg_stream_t,
+	    mdata_t);
+char *	reencode_build_encoder(const char *, const char *, cfg_stream_t,
+	    mdata_t);
 char *	reencode_build_cmd(const char *, const char *, cfg_stream_t, mdata_t);
 
 #endif /* EZ_REENCODE_H */
