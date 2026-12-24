@@ -17,9 +17,8 @@
 #ifndef EZ_PROGRESS_H
 #define EZ_PROGRESS_H
 
+#include <stddef.h>
 #include <time.h>
-
-#include "streamer.h"
 
 struct imsg;
 struct imsgbuf;
@@ -31,20 +30,19 @@ struct progress_wait {
 };
 
 /*
- * What the intake and the stream process wait for, as far as they have told
- * the worker. If neither of them says anything, they wait for each other,
- * which is the last one.
+ * What the processes wait for, as far as they have told the worker. If none
+ * of them says anything, they wait for each other, which is the last one.
  */
 struct progress {
-	struct progress_wait	waits[STREAMER_NONE + 1];
+	struct progress_wait	*waits;
+	size_t			 num;
 };
 
 void	progress_report(struct imsgbuf *, int, const char *, const char *);
 
-void	progress_start(struct progress *);
-int	progress_receive(struct progress *, enum streamer_role,
-	    struct imsg *);
-void	progress_note_end(struct progress *, enum streamer_role);
+void	progress_start(struct progress *, size_t);
+int	progress_receive(struct progress *, size_t, struct imsg *);
+void	progress_note_end(struct progress *, size_t);
 int	progress_timeout(const struct progress *);
 void	progress_check(struct progress *);
 void	progress_stop(struct progress *);

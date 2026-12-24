@@ -85,7 +85,7 @@ expect_logged_(const char *expected)
 }
 
 static int
-receive_(enum streamer_role who)
+receive_(size_t who)
 {
 	struct imsg	msg;
 	int		ret;
@@ -101,7 +101,7 @@ receive_(enum streamer_role who)
 }
 
 static void
-tell_(enum streamer_role who, int pause, const char *what)
+tell_(size_t who, int pause, const char *what)
 {
 	progress_report(&ends[0], pause, what, "");
 	ck_assert_int_eq(receive_(who), 1);
@@ -226,6 +226,7 @@ START_TEST(test_progress_nobody)
 	tell_(STREAMER_INTAKE, 0, "file f");
 	tell_(STREAMER_STREAM, 0, "");
 	tell_(STREAMER_INTAKE, 0, "");
+	tell_(STREAMER_STREAM, 0, "");
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
 	now_ms += 10000;
 	progress_check(&progress);
@@ -239,6 +240,35 @@ START_TEST(test_progress_nobody)
 	progress_note_end(&progress, STREAMER_STREAM);
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
 	expect_logged_("");
+}
+END_TEST
+
+/* With two streams. */
+START_TEST(test_progress_several)
+{
+	progress_stop(&progress);
+	progress_start(&progress, 3);
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	tell_(2, 0, "server z");
+	now_ms += 4000;
+	tell_(1, 0, "server y");
+	tell_(0, 0, "file f");
+	ck_assert_int_eq(progress_timeout(&progress), 6000);
+	now_ms += 10000;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for file f\n"
+	    "4 still waiting for server y\n4 still waiting for server z\n");
+	tell_(0, 0, "");
+	tell_(1, 0, "");
+	expect_logged_("4 waited 10 seconds for file f\n"
+	    "4 waited 10 seconds for server y\n");
+	ck_assert_int_eq(progress_timeout(&progress), -1);
+
+	progress_note_end(&progress, 2);
+	expect_logged_("4 waited 14 seconds for server z\n");
+	now_ms += 10000;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for the next track\n");
 }
 END_TEST
 
@@ -285,6 +315,7 @@ progress_suite(void)
 	tcase_add_test(tc_progress, test_progress_pause);
 	tcase_add_test(tc_progress, test_progress_both);
 	tcase_add_test(tc_progress, test_progress_nobody);
+	tcase_add_test(tc_progress, test_progress_several);
 	tcase_add_test(tc_progress, test_progress_invalid);
 	tcase_add_test(tc_progress, test_progress_stop);
 	suite_add_tcase(s, tc_progress);
@@ -309,7 +340,7 @@ setup_checked(void)
 	for (i = 0; i < 2; i++)
 		ck_assert_int_eq(imsgbuf_init(&ends[i], pair[i]), 0);
 	memset(&progress, 0xff, sizeof(progress));
-	progress_start(&progress);
+	progress_start(&progress, 2);
 }
 
 void

@@ -17,9 +17,10 @@
 #ifndef EZ_STREAMER_H
 #define EZ_STREAMER_H
 
-struct imsgbuf;
+#include <imsg.h>
+#include <stddef.h>
 
-/* In the order of their start. */
+/* In the order of their start, with a process for each stream. */
 enum streamer_role {
 	STREAMER_INTAKE,
 	STREAMER_STREAM,
@@ -51,10 +52,17 @@ enum streamer_msg {
 	STREAMER_ENDED
 };
 
-int	streamer_run(const char *);
+/* The other end of a channel between the intake and a stream process. */
+struct streamer_peer {
+	char		*stream;	/* the name of that stream */
+	struct imsgbuf	 channel;
+};
+
+int	streamer_run(const char *, const char *const *, size_t);
 
 enum streamer_role
 	streamer_requested(int, char *[]);
-int	streamer_init(char *[], struct imsgbuf *, struct imsgbuf *);
+int	streamer_init(char *[], struct imsgbuf *, struct streamer_peer **);
+void	streamer_exit(struct streamer_peer *, int);
 
 #endif /* EZ_STREAMER_H */

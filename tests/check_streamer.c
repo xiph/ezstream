@@ -47,9 +47,11 @@
 #define TEST_TIMEOUT_S	60
 #define STREAM_LIMIT_S	50
 #define NUM_FDS 	64
+#define NUM_PROCESSES	3	/* in the model: two streams */
 #define LOG		BUILDDIR "/check_streamer-messages"
 #define ROLE_ENV	"CHECK_STREAMER_ROLE"
 #define STREAM_ENV	"CHECK_STREAMER_STREAM"
+#define SECOND_ENV	"CHECK_STREAMER_SECOND"
 #define READY_ENV	"CHECK_STREAMER_READY"
 #define ORDERS_ENV	"CHECK_STREAMER_ORDERS"
 #define ORDER_SIZE	16
@@ -74,7 +76,8 @@ void	teardown_checked(void);
 static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static int	signals_(void);
-static int	stream_stand_in_(const char *, struct imsgbuf *);
+static int	stream_stand_in_(const char *);
+static void	report_peers_(void);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
 static void	report_track_(void);
@@ -105,15 +108,20 @@ static void	read_log_(char *, size_t);
 static void	expect_logged_(const char *);
 static void	expect_end_(const char *, int, const char *);
 static void	start_alone_(struct child *, const char *, const char *);
+static void	start_with_peers_(struct child *, int);
 static void	configure_(const char *);
 static pid_t	fork_once_(void);
-static int	socketpair_twice_(int, int, int, int [2]);
+static int	socketpair_some_(int, int, int, int [2]);
 static void	stream_does_(const char *);
 static void	write_program_(const char *, const char *, mode_t);
 static void	configure_queries_(const char *);
 
 static const int	signals[] = { SIGHUP, SIGUSR1, SIGUSR2 };
 static struct sigaction	saved_actions[3], saved_sigpipe;
+static const char *const	stream_names[] = {
+	CFG_DEFAULT, "second", "third"
+};
+static size_t		num_streams;
 static const char	*role = "worker";
 static char		*self;
 static char		**worker_args;
@@ -124,6 +132,8 @@ static struct progress_libc	saved_progress;
 static int		num_forks;
 static int		num_channels;
 static struct imsgbuf	worker;
+static struct streamer_peer	*peers;
+static int		num_peers;
 static struct programs	programs;
 static struct program	*const decoder = &programs.kinds[STREAMER_DECODER];
 static struct program	*const encoder = &programs.kinds[STREAMER_ENCODER];
@@ -170,6 +180,20 @@ report_settings_(void)
 	    "", cfg_get_program_verbosity(), input,
 	    FD_CLOEXEC != fcntl(worker_signals_fd(), F_GETFD) ? "no signals" :
 	    "signals");
+}
+
+/* The intake process tells each stream its name, and waits for the answer. */
+static void
+report_peers_(void)
+{
+	int	i;
+
+	for (i = 0; i < num_peers; i++) {
+		log_error("%s", peers[i].stream);
+		child_send(&peers[i].channel, 1, 0, -1, peers[i].stream,
+		    strlen(peers[i].stream) + 1);
+		(void)imsgbuf_read(&peers[i].channel);
+	}
 }
 
 static mdata_t
@@ -509,10 +533,12 @@ request_(const char *what)
 
 /* Waits for the end of the intake process, unless it has something to do. */
 static int
-stream_stand_in_(const char *what, struct imsgbuf *peer)
+stream_stand_in_(const char *what)
 {
-	struct imsg	msg;
-	int		descriptor = 0;
+	struct imsgbuf	*const peer = &peers[0].channel;
+	struct imsg	 msg;
+	struct ibuf	 name;
+	int		 descriptor = 0;
 
 	if (0 == strncmp(what, "raise ", 6))
 		(void)raise(atoi(&what[6]));
@@ -523,6 +549,12 @@ stream_stand_in_(const char *what, struct imsgbuf *peer)
 	while (1 == imsgbuf_read(peer)) {
 		while (1 == imsgbuf_get(peer, &msg)) {
 			descriptor = 0 <= imsg_get_fd(&msg);
+			if (0 == strcmp(what, "peers") &&
+			    0 == imsg_get_ibuf(&msg, &name)) {
+				log_error("%s, %s, %d", peers[0].stream,
+				    (char *)ibuf_data(&name), num_peers);
+				child_send(peer, 1, 0, -1, NULL, 0);
+			}
 			imsg_free(&msg);
 		}
 	}
@@ -567,14 +599,19 @@ static int
 obey_(enum streamer_role requested)
 {
 	char	order[ORDER_SIZE], path[64];
-	int	fds[STREAMER_NONE + 1], num[2] = { 0, 0 };
+	int	fds[NUM_PROCESSES + 1], num[2] = { 0, 0 }, who, reply;
 	mdata_t md;
 	ssize_t n;
 
-	if (3 != sscanf(getenv(ORDERS_ENV), "%d %d %d", &fds[0], &fds[1],
-	    &fds[2]))
+	if (4 != sscanf(getenv(ORDERS_ENV), "%d %d %d %d", &fds[0], &fds[1],
+	    &fds[2], &fds[3]))
 		return (71);
-	while (sizeof(order) == read(fds[requested], order, sizeof(order))) {
+	who = (int)requested;
+	if (STREAMER_STREAM == requested &&
+	    0 == strcmp(peers[0].stream, stream_names[1]))
+		who++;
+	reply = fds[NUM_PROCESSES];
+	while (sizeof(order) == read(fds[who], order, sizeof(order))) {
 		if (0 == strncmp(order, "exit ", 5))
 			return (atoi(&order[5]));
 		if (0 == strcmp(order, "raise"))
@@ -582,7 +619,7 @@ obey_(enum streamer_role requested)
 		else if (0 == strcmp(order, "noise"))
 			request_(order);
 		else if (0 == strcmp(order, "report")) {
-			report_programs_(fds[2]);
+			report_programs_(reply);
 			continue;
 		} else if (0 == strncmp(order, "waits ", 6))
 			progress_report(&worker, 0, &order[6], "");
@@ -602,7 +639,7 @@ obey_(enum streamer_role requested)
 			program_ask_metadata(&programs,
 			    (enum mdata_request)atoi(&order[6]));
 		(void)imsgbuf_flush(&worker);
-		n = write(fds[2], "", 1);
+		n = write(reply, "", 1);
 		(void)n;
 	}
 
@@ -616,9 +653,7 @@ stand_in_(int argc, char *argv[])
 	const enum streamer_role requested = streamer_requested(argc, argv);
 	const char		*what = getenv(ROLE_ENV);
 	char			 old[] = "0.0";
-	static struct imsgbuf	 peer;
 	ssize_t 		 n;
-	int			 ret;
 
 	role = STREAMER_STREAM == requested ? "stream" : "intake";
 	log_libc.vsyslog = report_log_;
@@ -632,17 +667,30 @@ stand_in_(int argc, char *argv[])
 		(void)raise(SIGKILL);
 	if (0 == strcmp(what, "old"))
 		argv[2] = old;
-	ret = streamer_init(argv, &worker, &peer);
-	if (0 != ret)
-		return (-1 == ret ? 5 : 6);
+	num_peers = streamer_init(argv, &worker, &peers);
+	if (1 > num_peers)
+		return (-1 == num_peers ? 5 : 6);
+	if (STREAMER_STREAM == requested &&
+	    0 == strcmp(peers[0].stream, stream_names[1]))
+		what = getenv(SECOND_ENV);
 	program_init(&programs, &worker);
 	if (0 == strcmp(what, "obey"))
 		return (obey_(requested));
+	if (0 == strcmp(what, "peers")) {
+		if (STREAMER_INTAKE == requested)
+			report_peers_();
+		else
+			(void)stream_stand_in_(what);
+		streamer_exit(peers, num_peers);
+		peers = NULL;
+		return (0);
+	}
 	if (STREAMER_STREAM == requested)
-		return (stream_stand_in_(what, &peer));
+		return (stream_stand_in_(what));
 	if (0 == strcmp(what, "settings")) {
 		report_settings_();
-		child_send(&peer, 1, 0, dup(STDIN_FILENO), NULL, 0);
+		child_send(&peers[0].channel, 1, 0, dup(STDIN_FILENO), NULL,
+		    0);
 		return (0);
 	}
 	if (0 == strcmp(what, "signals"))
@@ -650,7 +698,7 @@ stand_in_(int argc, char *argv[])
 	if (0 == strncmp(what, "exit ", 5))
 		return (atoi(&what[5]));
 	if (0 == strcmp(what, "wait"))
-		return (stream_stand_in_("", &peer));
+		return (stream_stand_in_(""));
 	log_set_verbosity(cfg_get_program_verbosity());
 	if (0 == strcmp(what, "tracks"))
 		return (0 == track_(TRACK, 0) && 0 == track_(TRACK, 0) ? 0 :
@@ -712,6 +760,7 @@ static void
 stream_does_(const char *what)
 {
 	ck_assert_int_eq(setenv(STREAM_ENV, what, 1), 0);
+	ck_assert_int_eq(setenv(SECOND_ENV, what, 1), 0);
 }
 
 static int
@@ -725,7 +774,7 @@ run_(const char *what)
 	(void)unlink(LOG);
 	num_fds = open_fds_();
 	(void)fflush(NULL);
-	ret = streamer_run(self);
+	ret = streamer_run(self, stream_names, num_streams);
 	ck_assert_int_eq(open_fds_(), num_fds);
 	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
 	ck_assert_int_eq(errno, ECHILD);
@@ -818,6 +867,22 @@ START_TEST(test_streamer_settings)
 }
 END_TEST
 
+/* Each stream process has a channel of its own to the intake process. */
+START_TEST(test_streamer_peers)
+{
+	char	expected[256] = "";
+	size_t	i, len = 0;
+
+	num_streams = (size_t)_i;
+	for (i = 0; i < num_streams; i++)
+		len += (size_t)snprintf(&expected[len], sizeof(expected) -
+		    len, "intake: 3: %s\nstream: 3: %s, %s, 1\n",
+		    stream_names[i], stream_names[i], stream_names[i]);
+	stream_does_("peers");
+	expect_end_("peers", 0, expected);
+}
+END_TEST
+
 START_TEST(test_streamer_signals)
 {
 	size_t	i;
@@ -882,7 +947,7 @@ START_TEST(test_streamer_outlives_program)
 	ck_assert_int_eq(setenv(ROLE_ENV, "leaves a program", 1), 0);
 	(void)unlink(LOG);
 	(void)fflush(NULL);
-	ck_assert_int_eq(streamer_run(self), 0);
+	ck_assert_int_eq(streamer_run(self, stream_names, num_streams), 0);
 	ck_assert_int_eq(waitid(P_ALL, 0, &info, WEXITED | WNOWAIT), 0);
 	expect_logged_(RUNNING "cat; exec >&-; sleep 0.1; echo >" MARKER
 	    "\n");
@@ -890,7 +955,7 @@ START_TEST(test_streamer_outlives_program)
 
 	stream_does_("");
 	ck_assert_int_eq(setenv(ROLE_ENV, "tracks", 1), 0);
-	ck_assert_int_eq(streamer_run(self), 0);
+	ck_assert_int_eq(streamer_run(self, stream_names, num_streams), 0);
 	/* The decoder may have ended before the intake process. */
 	ck_assert_int_gt(waitpid(-1, NULL, WNOHANG), 0);
 	while (0 < waitpid(-1, NULL, WNOHANG))
@@ -934,6 +999,11 @@ START_TEST(test_streamer_invalid)
 	    "worker: 3: stream process sent an invalid message\n");
 	stream_does_("");
 	expect_end_("request waits", 1, INVALID);
+
+	num_streams = 2;
+	ck_assert_int_eq(setenv(SECOND_ENV, "request valid", 1), 0);
+	expect_end_("wait", 1,
+	    "worker: 3: stream process sent an invalid message\n");
 }
 END_TEST
 
@@ -979,9 +1049,8 @@ fork_once_(void)
 	return (-1);
 }
 
-/* Fails after one channel for each process. */
 static int
-socketpair_twice_(int domain, int type, int protocol, int pair[2])
+socketpair_some_(int domain, int type, int protocol, int pair[2])
 {
 	if (0 < num_channels--)
 		return (socketpair(domain, type, protocol, pair));
@@ -993,27 +1062,35 @@ socketpair_twice_(int domain, int type, int protocol, int pair[2])
 START_TEST(test_streamer_start_fails)
 {
 	char	expected[256];
+	int	i;
 
 	(void)unlink(LOG);
-	ck_assert_int_eq(streamer_run(BUILDDIR "/check_streamer-missing"), 1);
+	ck_assert_int_eq(streamer_run(BUILDDIR "/check_streamer-missing",
+	    stream_names, num_streams), 1);
 	ck_assert_int_eq(fcntl(worker_signals_fd(), F_GETFD), FD_CLOEXEC);
 	(void)snprintf(expected, sizeof(expected),
 	    "worker: 3: cannot start the intake process: %s\n",
 	    strerror(ENOENT));
 	expect_logged_(expected);
 
+	num_streams = 2;
 	process_libc.fork = fork_once_;
 	(void)snprintf(expected, sizeof(expected),
 	    "worker: 3: cannot start the stream process: %s\n",
 	    strerror(EAGAIN));
-	expect_end_("", 1, expected);
+	for (i = 1; i <= 2; i++) {
+		num_forks = i;
+		expect_end_("", 1, expected);
+	}
 	process_libc.fork = saved_process.fork;
 
-	process_libc.socketpair = socketpair_twice_;
-	num_channels = 2;
+	process_libc.socketpair = socketpair_some_;
 	(void)snprintf(expected, sizeof(expected),
 	    "worker: 3: socketpair: %s\n", strerror(EMFILE));
-	expect_end_("", 1, expected);
+	for (i = 0; i < 2; i++) {
+		num_channels = NUM_PROCESSES + i;
+		expect_end_("", 1, expected);
+	}
 }
 END_TEST
 
@@ -1030,10 +1107,23 @@ start_alone_(struct child *c, const char *what, const char *fd)
 	imsgbuf_allow_fdpass(&c->channel);
 }
 
+/* It gets so many of two peers. */
+static void
+start_with_peers_(struct child *c, int num)
+{
+	start_alone_(c, "", worker_args[5]);
+	cfg_msg_compose(&c->channel);
+	for (; 0 < num; num--)
+		child_send(&c->channel, STREAMER_PEER, 2, dup(STDIN_FILENO),
+		    "s", 2);
+	ck_assert_int_eq(imsgbuf_flush(&c->channel), 0);
+}
+
 START_TEST(test_streamer_init_fails)
 {
 	const char	unread[] = "intake: 3: cannot read the settings\n";
 	struct child	c;
+	int		i;
 
 	expect_end_("old", 5, "intake: 3: this is ezstream " PACKAGE_VERSION
 	    ", but ezstream 0.0 started it; start ezstream again\n");
@@ -1054,25 +1144,23 @@ START_TEST(test_streamer_init_fails)
 	ck_assert_int_eq(child_end(&c), 5);
 	expect_logged_(unread);
 
-	/* Nobody to talk to. */
-	start_alone_(&c, "", worker_args[5]);
-	cfg_msg_compose(&c.channel);
-	ck_assert_int_eq(imsgbuf_flush(&c.channel), 0);
-	ck_assert_int_eq(child_end(&c), 5);
-	expect_logged_(unread);
+	/* Somebody to talk to is missing. */
+	for (i = 0; i < 2; i++) {
+		start_with_peers_(&c, i);
+		ck_assert_int_eq(child_end(&c), 5);
+		expect_logged_(unread);
 
-	start_alone_(&c, "", worker_args[5]);
-	cfg_msg_compose(&c.channel);
-	child_send(&c.channel, STREAMER_PEER, 0, -1, NULL, 0);
-	ck_assert_int_eq(child_end(&c), 5);
-	expect_logged_(unread);
+		start_with_peers_(&c, i);
+		child_send(&c.channel, STREAMER_PEER, 2, -1, "s", 2);
+		ck_assert_int_eq(child_end(&c), 5);
+		expect_logged_(unread);
 
-	start_alone_(&c, "", worker_args[5]);
-	cfg_msg_compose(&c.channel);
-	child_send(&c.channel, STREAMER_STARTED, 0, dup(STDIN_FILENO), NULL,
-	    0);
-	ck_assert_int_eq(child_end(&c), 5);
-	expect_logged_(unread);
+		start_with_peers_(&c, i);
+		child_send(&c.channel, STREAMER_STARTED, 2, dup(STDIN_FILENO),
+		    "s", 2);
+		ck_assert_int_eq(child_end(&c), 5);
+		expect_logged_(unread);
+	}
 }
 END_TEST
 
@@ -1392,7 +1480,7 @@ START_TEST(test_streamer_run_fails)
 	few = saved;
 	few.rlim_cur = (rlim_t)hooks_next_fd() + 1;
 	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &few), 0);
-	ck_assert_int_eq(streamer_run(self), 1);
+	ck_assert_int_eq(streamer_run(self, stream_names, num_streams), 1);
 	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &saved), 0);
 	(void)snprintf(expected, sizeof(expected), "worker: 3: pipe: %s\n",
 	    strerror(EMFILE));
@@ -1414,14 +1502,19 @@ enum event {
 	EVENT_OLD_ENDS,
 	EVENT_INTAKE_WAITS,
 	EVENT_STREAM_WAITS,
+	EVENT_SECOND_WAITS,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
+	EVENT_SECOND_ENDS,
 	EVENT_INTAKE_FAILS,
 	EVENT_INTAKE_DIES,
 	EVENT_INTAKE_ERRS,
 	EVENT_STREAM_FAILS,
 	EVENT_STREAM_DIES,
 	EVENT_STREAM_ERRS,
+	EVENT_SECOND_FAILS,
+	EVENT_SECOND_DIES,
+	EVENT_SECOND_ERRS,
 	EVENT_CONTROL_ENDS,
 	NUM_EVENTS
 };
@@ -1434,29 +1527,35 @@ enum event {
 #define MAX_PROGRAMS	(STREAMER_NUM_KINDS * NUM_FIFOS)
 #define COLLECT_MS	10000
 
+/* The processes are numbered in the order of their start. */
 static const struct {
-	enum streamer_role	 role;
-	const char		*order;
-	int			 status;
-	const char		*logged;
+	int		 who;
+	const char	*order;
+	int		 status;
+	const char	*logged;
 } ends[] = {
-	{ STREAMER_INTAKE, "exit 0", 0, "" },
-	{ STREAMER_STREAM, "exit 0", 0, "" },
-	{ STREAMER_INTAKE, "exit 4", 4, "" },
-	{ STREAMER_INTAKE, "raise", 1,
-	    "worker: 3: intake process ended by signal 9\n" },
-	{ STREAMER_INTAKE, "noise", 1, INVALID },
-	{ STREAMER_STREAM, "exit 5", 5, "" },
-	{ STREAMER_STREAM, "raise", 1,
-	    "worker: 3: stream process ended by signal 9\n" },
-	{ STREAMER_STREAM, "noise", 1,
+	{ 0, "exit 0", 0, "" },
+	{ 1, "exit 0", 0, "" },
+	{ 2, "exit 0", 0, "" },
+	{ 0, "exit 4", 4, "" },
+	{ 0, "raise", 1, "worker: 3: intake process ended by signal 9\n" },
+	{ 0, "noise", 1, INVALID },
+	{ 1, "exit 5", 5, "" },
+	{ 1, "raise", 1, "worker: 3: stream process ended by signal 9\n" },
+	{ 1, "noise", 1,
+	    "worker: 3: stream process sent an invalid message\n" },
+	{ 2, "exit 6", 6, "" },
+	{ 2, "raise", 1, "worker: 3: stream process ended by signal 9\n" },
+	{ 2, "noise", 1,
 	    "worker: 3: stream process sent an invalid message\n" }
 };
 
-static const char *const	waits[] = { "waits a file", "waits a server" };
+static const char *const	waits[NUM_PROCESSES] = {
+	"a file", "a server", "a socket"
+};
 
 static struct {
-	int		 orders[STREAMER_NONE][2];
+	int		 orders[NUM_PROCESSES][2];
 	int		 reply[2];
 	int		 fifos[STREAMER_NUM_KINDS][NUM_FIFOS][2];
 
@@ -1465,8 +1564,9 @@ static struct {
 	int		 num_done;
 	int		 at_once;	/* the number of the event, or 0 */
 
-	int		 is_alive[STREAMER_NONE];
-	int		 is_waiting[STREAMER_NONE];
+	int		 num_processes;
+	int		 is_alive[NUM_PROCESSES];
+	int		 is_waiting[NUM_PROCESSES];
 	int		 is_late;
 	long		 now_s;
 	int		 seconds_away;	/* before both events are seen */
@@ -1476,8 +1576,8 @@ static struct {
 	int		 failures[2];	/* in ends */
 	int		 num_failures;
 
-	/* The first two are the intake and the stream process. */
-	pid_t		 pids[STREAMER_NONE + MAX_PROGRAMS];
+	/* First ezstream's own processes, and then the programs. */
+	pid_t		 pids[NUM_PROCESSES + MAX_PROGRAMS];
 	int		 num_pids;
 	enum streamer_kind
 			 kinds[MAX_PROGRAMS];
@@ -1514,7 +1614,7 @@ model_kill_(pid_t pid, int sig)
 	ck_assert_int_eq((int)pid, 0);
 	ck_assert_int_eq(sig, SIGKILL);
 	ck_assert(!model.has_control);
-	for (i = 0; !model.all_killed && i < STREAMER_NONE; i++) {
+	for (i = 0; !model.all_killed && i < model.num_processes; i++) {
 		if (model.is_alive[i])
 			(void)kill(model.pids[i], SIGKILL);
 	}
@@ -1524,7 +1624,7 @@ model_kill_(pid_t pid, int sig)
 }
 
 static void
-model_order_(enum streamer_role to, const char *what)
+model_order_(int to, const char *what)
 {
 	char	order[ORDER_SIZE] = "";
 
@@ -1539,9 +1639,9 @@ model_find_program_(enum streamer_kind kind, pid_t *pid)
 {
 	int	i, num = 0;
 
-	for (i = 0; i < model.num_pids - STREAMER_NONE; i++) {
+	for (i = 0; i < model.num_pids - model.num_processes; i++) {
 		if (kind == model.kinds[i]) {
-			*pid = model.pids[STREAMER_NONE + i];
+			*pid = model.pids[model.num_processes + i];
 			num++;
 		}
 	}
@@ -1602,7 +1702,7 @@ model_ask_(enum streamer_kind kind)
 static void
 model_end_process_(int end)
 {
-	const enum streamer_role	who = ends[end].role;
+	const int	who = ends[end].who;
 
 	if (!model.is_alive[who])
 		return;
@@ -1636,9 +1736,9 @@ model_do_(enum event event)
 {
 	const enum streamer_kind	kind = (enum streamer_kind)((int)event %
 					    (int)STREAMER_NUM_KINDS);
-	enum streamer_role		who;
-	int				number;
+	int				who, number;
 	pid_t				pid = 0;
+	char				order[ORDER_SIZE];
 
 	switch (event) {
 	case EVENT_DECODER:
@@ -1658,20 +1758,21 @@ model_do_(enum event event)
 		break;
 	case EVENT_INTAKE_WAITS:
 	case EVENT_STREAM_WAITS:
-		who = EVENT_INTAKE_WAITS == event ? STREAMER_INTAKE :
-		    STREAMER_STREAM;
+	case EVENT_SECOND_WAITS:
+		who = (int)event - (int)EVENT_INTAKE_WAITS;
 		if (!model.is_alive[who])
 			break;
-		model_order_(who, waits[who]);
+		(void)snprintf(order, sizeof(order), "waits %s", waits[who]);
+		model_order_(who, order);
 		model_wait_for_reply_();
 		model.is_waiting[who] = 1;
 		break;
 	case EVENT_OLD_ENDS:
-		if (NUM_OLD >= model.num_pids - STREAMER_NONE)
+		if (NUM_OLD >= model.num_pids - model.num_processes)
 			break;
 		for (number = 0; number < NUM_OLD; number++)
 			model_end_program_(model.kinds[number], 0,
-			    model.pids[STREAMER_NONE + number]);
+			    model.pids[model.num_processes + number]);
 		break;
 	default:
 		model_end_process_((int)event - (int)EVENT_INTAKE_ENDS);
@@ -1697,10 +1798,11 @@ model_is_collected_(void)
 	siginfo_t	info;
 	int		i, num[STREAMER_NUM_KINDS] = { 0 };
 
-	for (i = 0; i < model.num_pids - STREAMER_NONE; i++) {
+	for (i = 0; i < model.num_pids - model.num_processes; i++) {
 		if (model.has_ended[model.kinds[i]][num[model.kinds[i]]++] &&
-		    0 == waitid(P_PID, (id_t)model.pids[STREAMER_NONE + i],
-		    &info, WEXITED | WNOWAIT | WNOHANG))
+		    0 == waitid(P_PID,
+		    (id_t)model.pids[model.num_processes + i], &info,
+		    WEXITED | WNOWAIT | WNOHANG))
 			return (0);
 	}
 
@@ -1722,37 +1824,34 @@ model_check_programs_(void)
 }
 
 static void
-model_expect_warning_(const char *what)
+model_expect_warning_(const char *how, const char *what)
 {
 	const size_t	len = strlen(model.warnings);
 
 	(void)snprintf(&model.warnings[len], sizeof(model.warnings) - len,
-	    "worker: 4: %s\n", what);
+	    "worker: 4: %s for %s\n", how, what);
 }
 
 /* Whoever has ended doesn't wait. If nobody does, they wait for each other. */
 static void
 model_be_late_(void)
 {
-	const int	intake = model.is_alive[STREAMER_INTAKE] &&
-			    model.is_waiting[STREAMER_INTAKE];
-	const int	stream = model.is_alive[STREAMER_STREAM] &&
-			    model.is_waiting[STREAMER_STREAM];
+	const char	*how[] = { "still waiting", "waited 10 seconds" };
+	int		 i, who, num;
 
 	model.is_late = 1;
 	model.now_s += 10;
-	if (intake)
-		model_expect_warning_("still waiting for a file");
-	if (stream)
-		model_expect_warning_("still waiting for a server");
-	if (!intake && !stream)
-		model_expect_warning_("still waiting for the next track");
-	if (intake)
-		model_expect_warning_("waited 10 seconds for a file");
-	if (stream)
-		model_expect_warning_("waited 10 seconds for a server");
-	if (!intake && !stream)
-		model_expect_warning_("waited 10 seconds for the next track");
+	for (i = 0; i < 2; i++) {
+		num = 0;
+		for (who = 0; who < model.num_processes; who++) {
+			if (!model.is_alive[who] || !model.is_waiting[who])
+				continue;
+			model_expect_warning_(how[i], waits[who]);
+			num++;
+		}
+		if (0 == num)
+			model_expect_warning_(how[i], "the next track");
+	}
 }
 
 static int
@@ -1781,6 +1880,7 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 		if (model.num_done == model.num_events) {
 			model_do_(EVENT_INTAKE_ENDS);
 			model_do_(EVENT_STREAM_ENDS);
+			model_do_(EVENT_SECOND_ENDS);
 			continue;
 		}
 		model_do_(model.events[model.num_done++]);
@@ -1813,9 +1913,9 @@ model_end_programs_(void)
 {
 	int	i, num[STREAMER_NUM_KINDS] = { 0 };
 
-	for (i = 0; i < model.num_pids - STREAMER_NONE; i++) {
+	for (i = 0; i < model.num_pids - model.num_processes; i++) {
 		model_end_program_(model.kinds[i], num[model.kinds[i]],
-		    model.pids[STREAMER_NONE + i]);
+		    model.pids[model.num_processes + i]);
 		num[model.kinds[i]]++;
 	}
 	while (0 < waitpid(-1, NULL, 0))
@@ -1835,10 +1935,13 @@ model_is_right_(int ret, const char *logged)
 			return (1);
 	}
 
+	for (i = 0; i < model.num_processes; i++) {
+		if (model.is_alive[i])
+			return (0);
+	}
+
 	return (0 == model.num_failures && 0 == ret &&
-	    0 == strcmp(model.warnings, logged) &&
-	    !model.is_alive[STREAMER_INTAKE] &&
-	    !model.is_alive[STREAMER_STREAM]);
+	    0 == strcmp(model.warnings, logged));
 }
 
 static void
@@ -1848,7 +1951,9 @@ try_events_(const enum event *before, int num_before, int first, int second,
 	int	i, ret, num_fds = open_fds_();
 	char	logged[4096];
 
-	model.is_alive[STREAMER_INTAKE] = model.is_alive[STREAMER_STREAM] = 1;
+	model.num_processes = (int)num_streams + 1;
+	for (i = 0; i < NUM_PROCESSES; i++)
+		model.is_alive[i] = i < model.num_processes;
 	memset(model.is_waiting, 0, sizeof(model.is_waiting));
 	model.is_late = 0;
 	model.warnings[0] = '\0';
@@ -1866,7 +1971,7 @@ try_events_(const enum event *before, int num_before, int first, int second,
 
 	(void)unlink(LOG);
 	(void)fflush(NULL);
-	ret = streamer_run(self);
+	ret = streamer_run(self, stream_names, num_streams);
 	model_end_programs_();
 	ck_assert_msg(model.has_control || model.all_killed,
 	    "events %d, %d: control's end was missed", first, second);
@@ -1918,15 +2023,15 @@ model_open_(void)
 		model_name_fifo_(text, sizeof(text), kind, i % NUM_FIFOS);
 		model_open_fifo_(text, model.fifos[kind][i % NUM_FIFOS]);
 	}
-	for (i = 0; i < STREAMER_NONE; i++) {
+	for (i = 0; i < NUM_PROCESSES; i++) {
 		ck_assert_int_eq(pipe(model.orders[i]), 0);
 		ck_assert_int_eq(fcntl(model.orders[i][1], F_SETFD,
 		    FD_CLOEXEC), 0);
 	}
 	ck_assert_int_eq(pipe(model.reply), 0);
 	ck_assert_int_eq(fcntl(model.reply[0], F_SETFD, FD_CLOEXEC), 0);
-	(void)snprintf(text, sizeof(text), "%d %d %d", model.orders[0][0],
-	    model.orders[1][0], model.reply[1]);
+	(void)snprintf(text, sizeof(text), "%d %d %d %d", model.orders[0][0],
+	    model.orders[1][0], model.orders[2][0], model.reply[1]);
 	ck_assert_int_eq(setenv(ORDERS_ENV, text, 1), 0);
 }
 
@@ -1946,19 +2051,27 @@ model_close_(void)
 		    0);
 	}
 	for (i = 0; i < 2; i++) {
-		ck_assert_int_eq(close(model.orders[STREAMER_INTAKE][i]), 0);
-		ck_assert_int_eq(close(model.orders[STREAMER_STREAM][i]), 0);
+		for (kind = 0; kind < NUM_PROCESSES; kind++)
+			ck_assert_int_eq(close(model.orders[kind][i]), 0);
 		ck_assert_int_eq(close(model.reply[i]), 0);
 	}
 }
 
+static int
+is_about_second_(int event)
+{
+	return (EVENT_SECOND_WAITS == event || EVENT_SECOND_ENDS == event ||
+	    (EVENT_SECOND_FAILS <= event && EVENT_SECOND_ERRS >= event));
+}
+
+/* With one stream, at the start and later, and with a second one. */
 START_TEST(test_streamer_event_pairs)
 {
 	const enum event before[] = {
 		EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY,
 		EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY
 	};
-	const int	 num_before = 0 == _i ? 0 : 2 * STREAMER_NUM_KINDS;
+	const int	 num_before = 1 == _i ? 2 * STREAMER_NUM_KINDS : 0;
 	int		 first, second, num_fds = open_fds_();
 
 	configure_queries_("read line <" QUERY_FIFO "$1");
@@ -1976,13 +2089,17 @@ START_TEST(test_streamer_event_pairs)
 	progress_libc.clock_gettime = model_clock_gettime_;
 	streamer_libc.kill = model_kill_;
 	streamer_libc.poll = model_poll_;
+	num_streams = 2 == _i ? 2 : 1;
 	for (first = 0; first < NUM_EVENTS; first++) {
-		for (second = 0; first < NUM_LASTING && second < NUM_EVENTS;
-		    second++)
-			try_events_(before, num_before, first, second, 0);
-		for (second = first + 1; second < NUM_EVENTS; second++) {
+		for (second = 0; second < NUM_EVENTS; second++) {
+			if ((2 == _i) != (is_about_second_(first) ||
+			    is_about_second_(second)))
+				continue;
+			if (first < NUM_LASTING)
+				try_events_(before, num_before, first,
+				    second, 0);
 			/* The intake process waits for each answer. */
-			if (EVENT_QUERY < second)
+			if (first < second && EVENT_QUERY < second)
 				try_events_(before, num_before, first,
 				    second, 1);
 		}
@@ -2022,6 +2139,7 @@ streamer_suite(void)
 	tcase_set_timeout(tc_streamer, TEST_TIMEOUT_S);
 	tcase_add_test(tc_streamer, test_streamer_requested);
 	tcase_add_test(tc_streamer, test_streamer_settings);
+	tcase_add_loop_test(tc_streamer, test_streamer_peers, 1, 4);
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_dies);
 	tcase_add_test(tc_streamer, test_streamer_status);
@@ -2046,7 +2164,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_control_gone);
 	tcase_add_test(tc_streamer, test_streamer_run_fails);
 	tcase_add_test(tc_streamer, test_streamer_was_away);
-	tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 0, 2);
+	tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 0, 3);
 	tcase_add_test(tc_streamer, test_streamer_start_fails);
 	tcase_add_test(tc_streamer, test_streamer_init_fails);
 	suite_add_tcase(s, tc_streamer);
@@ -2087,6 +2205,7 @@ setup_checked(void)
 	saved_streamer = streamer_libc;
 	saved_progress = progress_libc;
 	num_forks = 1;
+	num_streams = 1;
 	stream_does_("");
 }
 

@@ -48,8 +48,9 @@ static long long
 		progress_elapsed_(const struct progress_wait *);
 static void	progress_set_(struct progress_wait *, const char *,
 		    const struct timespec *);
-static void	progress_note_(struct progress *, enum streamer_role,
-		    const char *, uint32_t);
+static int	progress_is_silent_(const struct progress *);
+static void	progress_note_(struct progress *, size_t, const char *,
+		    uint32_t);
 
 /*
  * Tells the worker what comes next: a wait for something outside ezstream, a
@@ -92,8 +93,21 @@ progress_set_(struct progress_wait *w, const char *what,
 	w->is_late = 0;
 }
 
+static int
+progress_is_silent_(const struct progress *p)
+{
+	size_t	i;
+
+	for (i = 0; i < p->num - 1; i++) {
+		if (NULL != p->waits[i].what)
+			return (0);
+	}
+
+	return (1);
+}
+
 static void
-progress_note_(struct progress *p, enum streamer_role who, const char *what,
+progress_note_(struct progress *p, size_t who, const char *what,
     uint32_t pause)
 {
 	struct timespec since, now;
@@ -102,22 +116,21 @@ progress_note_(struct progress *p, enum streamer_role who, const char *what,
 	since.tv_sec = now.tv_sec + (time_t)(pause / 1000);
 	since.tv_nsec = now.tv_nsec + (long)(pause % 1000) * 1000000L;
 	progress_set_(&p->waits[who], what, &since);
-	progress_set_(&p->waits[STREAMER_NONE],
-	    NULL == p->waits[STREAMER_INTAKE].what &&
-	    NULL == p->waits[STREAMER_STREAM].what ? "the next track" : NULL,
-	    &now);
+	progress_set_(&p->waits[p->num - 1],
+	    progress_is_silent_(p) ? "the next track" : NULL, &now);
 }
 
 void
-progress_start(struct progress *p)
+progress_start(struct progress *p, size_t num)
 {
-	memset(p, 0, sizeof(*p));
-	progress_note_(p, STREAMER_INTAKE, NULL, 0);
+	p->num = num + 1;
+	p->waits = xcalloc(p->num, sizeof(*p->waits));
+	progress_note_(p, 0, NULL, 0);
 }
 
 /* Returns 1, or -1 for an invalid message. */
 int
-progress_receive(struct progress *p, enum streamer_role who, struct imsg *msg)
+progress_receive(struct progress *p, size_t who, struct imsg *msg)
 {
 	struct ibuf	 data;
 	const char	*what;
@@ -134,7 +147,7 @@ progress_receive(struct progress *p, enum streamer_role who, struct imsg *msg)
 }
 
 void
-progress_note_end(struct progress *p, enum streamer_role who)
+progress_note_end(struct progress *p, size_t who)
 {
 	progress_note_(p, who, NULL, 0);
 }
@@ -144,9 +157,9 @@ int
 progress_timeout(const struct progress *p)
 {
 	long long	left, least = -1;
-	int		i;
+	size_t		i;
 
-	for (i = 0; i <= STREAMER_NONE; i++) {
+	for (i = 0; i < p->num; i++) {
 		if (NULL == p->waits[i].what || p->waits[i].is_late)
 			continue;
 		left = PROGRESS_PATIENCE_MS - progress_elapsed_(&p->waits[i]);
@@ -163,9 +176,9 @@ progress_timeout(const struct progress *p)
 void
 progress_check(struct progress *p)
 {
-	int	i;
+	size_t	i;
 
-	for (i = 0; i <= STREAMER_NONE; i++) {
+	for (i = 0; i < p->num; i++) {
 		if (NULL == p->waits[i].what || p->waits[i].is_late ||
 		    PROGRESS_PATIENCE_MS > progress_elapsed_(&p->waits[i]))
 			continue;
@@ -177,9 +190,10 @@ progress_check(struct progress *p)
 void
 progress_stop(struct progress *p)
 {
-	int	i;
+	size_t	i;
 
-	for (i = 0; i <= STREAMER_NONE; i++)
+	for (i = 0; i < p->num; i++)
 		xfree(p->waits[i].what);
+	xfree(p->waits);
 	memset(p, 0, sizeof(*p));
 }

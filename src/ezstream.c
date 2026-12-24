@@ -75,6 +75,7 @@ run_control(char *argv[])
 static int
 run_worker(const char *path, int cfg_fd)
 {
+	const char	*const streams[] = { CFG_DEFAULT };
 	const char	*errstr;
 
 	if (0 > parser_load(path, cfg_fd))
@@ -87,39 +88,46 @@ run_worker(const char *path, int cfg_fd)
 		return (ez_shutdown(2));
 	}
 
-	return (ez_shutdown(streamer_run(path)));
+	return (ez_shutdown(streamer_run(path, streams, 1)));
 }
 
 static int
 run_intake(char *argv[])
 {
-	struct imsgbuf	worker, stream;
+	struct imsgbuf		 worker;
+	struct streamer_peer	*streams;
+	int			 num, ret;
 
 	if (0 > playlist_init() ||
-	    0 > streamer_init(argv, &worker, &stream))
+	    0 > (num = streamer_init(argv, &worker, &streams)))
 		return (ez_shutdown(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
-	return (ez_shutdown(intake_run(&stream, &worker)));
+	ret = intake_run(&streams[0].channel, &worker);
+	streamer_exit(streams, num);
+
+	return (ez_shutdown(ret));
 }
 
 static int
 run_stream(char *argv[])
 {
-	struct imsgbuf	worker, intake;
-	stream_t	stream;
-	int		ret = 1;
+	struct imsgbuf		 worker;
+	struct streamer_peer	*intake;
+	stream_t		 stream;
+	int			 num, ret = 1;
 
-	if (0 > streamer_init(argv, &worker, &intake) ||
+	if (0 > (num = streamer_init(argv, &worker, &intake)) ||
 	    0 > stream_init())
 		return (ez_shutdown(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
-	stream = stream_create(CFG_DEFAULT);
+	stream = stream_create(intake->stream);
 	if (0 == stream_configure(stream))
-		ret = sender_run(stream, &intake, &worker);
+		ret = sender_run(stream, &intake->channel, &worker);
 	stream_destroy(&stream);
 	stream_exit();
+	streamer_exit(intake, num);
 
 	return (ez_shutdown(ret));
 }
