@@ -22,6 +22,7 @@ TESTS		 = \
 	check_program \
 	check_progress \
 	check_reencode \
+	check_relay \
 	check_sender \
 	check_status \
 	check_stream \
@@ -131,6 +132,11 @@ check_reencode_SOURCES = check_reencode.c hooks.c hooks.h
 check_reencode_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_reencode_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_reencode_LDADD = $(check_reencode_DEPENDENCIES) @CHECK_LIBS@
+
+check_relay_SOURCES = check_relay.c
+check_relay_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_relay_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_relay_LDADD = $(check_relay_DEPENDENCIES) @CHECK_LIBS@
 
 check_sender_SOURCES = check_sender.c hooks.c hooks.h script.c script.h
 check_sender_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS

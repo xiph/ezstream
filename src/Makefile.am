@@ -32,6 +32,8 @@ noinst_HEADERS	 = \
 	progress.h \
 	progress_private.h \
 	reencode.h \
+	relay.h \
+	relay_private.h \
 	sender.h \
 	sender_private.h \
 	status.h \
@@ -78,6 +80,7 @@ libezstream_la_SOURCES = \
 	program.c \
 	progress.c \
 	reencode.c \
+	relay.c \
 	sender.c \
 	status.c \
 	stream.c \
