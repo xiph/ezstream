@@ -931,7 +931,8 @@ scenarios:
     expect:
       exit: 0
       notes: "both ignore SIGPIPE only, block no signal, and have descriptors
-        0 to 2 only; the decoder's standard input is ezstream's"
+        0 to 2 only; the decoder's standard input and the standard error of
+        both are ezstream's, so that progress is shown as they write it"
     variants:
       - id: quiet
         run: {args: "-q"}
@@ -1113,7 +1114,7 @@ scenarios:
             <encoders><encoder><name>Pass</name><format>Ogg</format><program>cat; : @n@</program></encoder></encoders>
         expect:
           exit: 0
-          log_contains: ["| cat; : @n@"]
+          log_contains: ["cat; : @n@"]
           notes: "@n@ exists only in <format_str>; in programs it stays text"
 
   - id: program-trust
@@ -1210,7 +1211,7 @@ scenarios:
             <encoders><encoder><name>Opus-VBR96</name><format>Ogg</format><program>opusenc --vbr --bitrate 96 --title @t@ --artist @a@ --raw --raw-rate 44100 - -</program></encoder></encoders>
         files: {one.m3u: "{media:tone10-44k.ogg}\n"}
         expect:
-          log_contains: ["oggdec .* \\| opusenc .* --title 'Vorbis Title' --artist 'Vorbis Artist'"]
+          log_contains: ["running command: oggdec -R ", "opusenc .* --title 'Vorbis Title' --artist 'Vorbis Artist'"]
           duration_s: "paced like format-pacing (a 60 s input takes about 57 s)"
       - id: opusdec-decoder
         config:
@@ -1220,6 +1221,123 @@ scenarios:
             <encoders><encoder><name>OggEnc-Q1.5</name><format>Ogg</format><program>oggenc -r -B 16 -C 2 -R 44100 --raw-endianness 0 -q 1.5 -t @M@ -</program></encoder></encoders>
         files: {one.m3u: "{media:tone4.opus}\n"}
         expect: {exit: 0, server: {bytes: "> 0, starts with OggS"}}
+
+  - id: decoder-to-encoder
+    title: The encoder gets all that the decoder writes, the server all that
+      the encoder writes, and then the next track follows
+    refs: ["multi-output story 5"]
+    status: expected
+    config:
+      stream_extra: "<encoder>E</encoder>"
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+      blocks: |
+        <decoders><decoder><name>D</name><program>{dir}/dec.sh @T@</program><file_ext>.ogg</file_ext></decoder></decoders>
+        <encoders><encoder><name>E</name><format>Ogg</format><program>{dir}/enc.sh</program></encoder></encoders>
+    setup: "{dir}/raw holds 5 MB of random data; {dir}/long.ogg is
+      {media:tone60.ogg}, 20 times. Both are more than pipes hold"
+    files:
+      list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"
+      dec.sh: |
+        #!/bin/sh
+        exec cat {dir}/raw
+      enc.sh: |
+        #!/bin/sh
+        sleep 0.5
+        cat >> {dir}/got
+        exec cat {media:C.ogg}
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 2, "program still running": 0}
+      server: "receives exactly {media:C.ogg}, twice"
+      processes_left: none
+      notes: "{dir}/got holds {dir}/raw, twice"
+    variants:
+      - id: encoder-ends-early
+        files:
+          dec.sh: |
+            #!/bin/sh
+            while cat "$1"; do :; done
+          enc.sh: |
+            #!/bin/sh
+            head -c 1000 > /dev/null
+            exec cat {media:C.ogg}
+        expect: {notes: "the decoder ends because it can no longer write"}
+      - id: encoder-ends-before-silent-decoder
+        files:
+          dec.sh: |
+            #!/bin/sh
+            sleep 1
+            echo "decoder ends" >&2
+          enc.sh: |
+            #!/bin/sh
+            exec cat {media:C.ogg}
+        expect: {notes: "the second track starts after the first decoder has
+          ended"}
+      - id: encoder-missing
+        files: {dec.sh: "as pass-through-skipped", enc.sh: "doesn't exist"}
+        expect: {server: "receives nothing"}
+      - id: decoder-missing
+        files: {dec.sh: "doesn't exist", enc.sh: "as pass-through-skipped"}
+        expect: {server: "receives nothing"}
+      - id: exit-statuses
+        files:
+          dec.sh: |
+            #!/bin/sh
+            cat "$1"
+            exit 3
+          enc.sh: |
+            #!/bin/sh
+            cat
+            exit 3
+        expect: {server: "receives exactly {media:A.ogg} and {media:B.ogg}"}
+      - id: encoder-finishes-late
+        files:
+          dec.sh: "as pass-through-skipped"
+          enc.sh: |
+            #!/bin/sh
+            cat
+            sleep 0.5
+            exec cat {media:C.ogg}
+        expect: {server: "receives exactly {media:A.ogg}, {media:C.ogg},
+          {media:B.ogg} and {media:C.ogg}"}
+      - id: decoder-pauses
+        files:
+          list.m3u: "{media:tone4.ogg}\n"
+          dec.sh: |
+            #!/bin/sh
+            head -c 10000 "$1"
+            sleep 1
+            echo "going on" >&2
+            tail -c +10001 "$1"
+          enc.sh: "as pass-through-skipped"
+        expect:
+          log_count: {"streaming: ": 1}
+          server: "receives exactly {media:tone4.ogg}, and its first data
+            before the decoder goes on"
+      - id: pass-through-skipped
+        files:
+          list.m3u: "{dir}/long.ogg\n{dir}/long.ogg\n"
+          dec.sh: |
+            #!/bin/sh
+            exec cat "$1"
+          enc.sh: |
+            #!/bin/sh
+            exec cat
+        run: {signals: "USR1 once the first track plays; TERM once the second does"}
+        expect:
+          server: "any data"
+          notes: "both programs end at once, so the second track starts well
+            before the 2 s that old programs get"
+      - id: pass-through-connection-lost
+        files:
+          list.m3u: "{dir}/long.ogg\n{media:A.ogg}\n"
+          dec.sh: "as pass-through-skipped"
+          enc.sh: "as pass-through-skipped"
+        run: {server: {drop_after_bytes: 4000}}
+        expect:
+          log_contains: ["reconnect: .*success"]
+          server: "the first data connection receives only the start of
+            {dir}/long.ogg, the second exactly {media:A.ogg}"
 
   - id: encoder-reads-files
     title: An encoder with <file_ext> reads the files itself, without a decoder
@@ -1232,7 +1350,7 @@ scenarios:
     expect:
       exit: 0
       log_contains: ["running command: ffmpeg -nostdin .* -i '.*clip4.mp4'"]
-      log_absent: [" \\| "]
+      log_count: {"running command: ": 2}
       server: {bytes: "> 0, starts with OggS, Theora and Vorbis headers in
         each chain"}
       duration_s: "about the playing time of both clips"
@@ -1617,7 +1735,7 @@ scenarios:
             can't fork"
         expect:
           exit: 0
-          log_contains: ["execution error: cat .* \\| cat: Resource temporarily unavailable"]
+          log_contains: ["execution error: cat .*: Resource temporarily unavailable"]
           server: {bytes: 0}
 
   - id: unparsable-media-file
