@@ -193,6 +193,20 @@ expect_all_get_(const char *expected)
 		expect_encoder_gets_(i, expected);
 }
 
+/* A digit for each encoder that got everything. */
+static void
+expect_fed_(const char *expected)
+{
+	char	fed[ENCODERS + 1] = "";
+	int	i, len = 0;
+
+	for (i = 0; i < ENCODERS; i++) {
+		if (relay_has_all(&relay, (size_t)i))
+			fed[len++] = (char)('0' + i);
+	}
+	ck_assert_str_eq(fed, expected);
+}
+
 static void
 expect_closed_(int fd)
 {
@@ -261,6 +275,7 @@ START_TEST(test_relay_init)
 	for (i = 0; i < ENCODERS; i++)
 		relay_drop(&relay, (size_t)i);
 	expect_watched_("");
+	expect_fed_("");
 }
 END_TEST
 
@@ -281,11 +296,19 @@ START_TEST(test_relay_pass)
 	ck_assert_int_eq(close(decoder), 0);
 	ck_assert_int_eq(pass_(), 1);
 	ck_assert_int_eq(pass_(), 1);
+	expect_fed_("");
 	ck_assert_int_eq(pass_(), 0);
+	expect_fed_("012");
 	expect_all_get_("de");
 	expect_all_get_("");
 	expect_all_closed_();
 	close_encoders_();
+
+	start_();
+	expect_fed_("");
+	relay_stop(&relay);
+	expect_fed_("");
+	close_programs_();
 }
 END_TEST
 
@@ -336,6 +359,7 @@ START_TEST(test_relay_unchanged)
 		}
 	}
 	ck_assert_int_eq(ret, 0);
+	expect_fed_(0 <= encoders[1] ? "012" : "02");
 	for (i = 0; i < ENCODERS; i++) {
 		while (0 <= encoders[i] && 0 < (n = read(encoders[i],
 		    &got[i][len[i]], RAW_SIZE + 1 - len[i])))
@@ -483,6 +507,7 @@ START_TEST(test_relay_read_fails)
 	error = EIO;
 	ck_assert_int_eq(pass_(), -1);
 	ck_assert_int_eq(errno, EIO);
+	expect_fed_("012");
 	expect_all_closed_();
 	expect_all_get_("");
 	close_programs_();

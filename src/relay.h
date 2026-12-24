@@ -23,6 +23,7 @@
 struct relay_encoder {
 	int	input;
 	size_t	left;	/* the end of the data it still needs */
+	int	has_all;
 };
 
 /*
@@ -43,6 +44,7 @@ void	relay_start(struct relay *, int, const int *);
 void	relay_watch(const struct relay *, struct pollfd *);
 int	relay_pass(struct relay *, const struct pollfd *);
 void	relay_drop(struct relay *, size_t);
+int	relay_has_all(const struct relay *, size_t);
 void	relay_stop(struct relay *);
 
 #endif /* EZ_RELAY_H */

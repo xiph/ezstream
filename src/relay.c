@@ -95,6 +95,7 @@ relay_start(struct relay *r, int from, const int *inputs)
 	r->from = from;
 	for (i = 0; i < r->num; i++) {
 		r->encoders[i].input = inputs[i];
+		r->encoders[i].has_all = 0;
 		(void)fcntl(inputs[i], F_SETFL, O_NONBLOCK);
 	}
 	relay_stop_unused_(r);
@@ -129,6 +130,8 @@ relay_read_(struct relay *r)
 	if (0 > n && (EINTR == error || EAGAIN == error))
 		return (1);
 	if (0 >= n) {
+		for (i = 0; i < r->num; i++)
+			r->encoders[i].has_all = 0 <= r->encoders[i].input;
 		relay_stop(r);
 		errno = error;
 		return ((int)n);
@@ -179,6 +182,13 @@ relay_drop(struct relay *r, size_t i)
 	relay_close_(&r->encoders[i].input);
 	r->encoders[i].left = 0;
 	relay_stop_unused_(r);
+}
+
+/* Whether an encoder was still there when the decoder's output ended. */
+int
+relay_has_all(const struct relay *r, size_t i)
+{
+	return (r->encoders[i].has_all);
 }
 
 void
