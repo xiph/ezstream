@@ -103,12 +103,17 @@ process, e.g. with the
 .Xr kill 1
 utility, a certain action will be triggered.
 .Pp
+While streaming,
 .Xr ps 1
-shows two more processes:
+shows four more processes:
+.Dq ezstream: intake
+chooses the tracks,
+.Dq ezstream: stream
+sends them to the server,
 .Dq ezstream: worker
-does the streaming, and
+starts these two and all programs, and
 .Dq ezstream: watcher
-ends the worker and all programs if the main process dies unexpectedly.
+ends everything if the main process dies unexpectedly.
 .Pp
 .Bl -tag -width -Ds
 .It Cd SIGHUP
@@ -578,7 +583,8 @@ Configure a time interval for additional metadata updates via a
 .It Ar -1
 Do not trigger any additional metadata updates (the default).
 .It Ar 0
-Trigger metadata updates at the highest reasonable frequency.
+Trigger metadata updates at the highest reasonable frequency, at most once a
+second.
 .It Ar \&>0
 Configure the time
 .Pq in seconds
@@ -738,6 +744,9 @@ and must not be writable by others
 .Pq except directories with the sticky bit set .
 .It
 The program must write one line to standard output and exit with status 0.
+.It
+A decoder, encoder or metadata program that is still running two seconds after
+its track has ended may overlap with the next one.
 .It
 Programs that are still running when
 .Nm
