@@ -494,6 +494,9 @@ intake_poll_(struct intake *s, int timeout)
 		intake_watch_(&s->fds[i], s->streams[i].channel);
 		if (s->streams[i].has_gone)
 			s->fds[i].fd = -1;
+		/* If it is shut down, it can always be written to, in vain. */
+		if (s->is_ending)
+			s->fds[i].events = POLLIN;
 	}
 	intake_watch_(worker, s->programs.worker);
 	signals->fd = worker_signals_fd();

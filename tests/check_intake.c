@@ -888,6 +888,24 @@ stop_encoders_(struct pollfd *fds, nfds_t num)
 	}
 }
 
+/*
+ * poll() has to say at once that a channel can be written to if it is shut
+ * down, because a write would fail and not block. Linux doesn't as long as the
+ * other end hasn't read everything.
+ */
+static void
+check_for_busy_loop_(size_t i, const struct pollfd *fds, nfds_t num)
+{
+	const int	fd = streams[i].channel->fd;
+
+	for (; 0 < num; num--, fds++) {
+		if (fd == fds->fd && 0 != (POLLOUT & fds->events) &&
+		    0 <= streams[i].peer.fd && 0 > send(fd, "", 0, 0) &&
+		    EPIPE == errno)
+			ck_abort_msg("a busy loop:\n%s", script_trace());
+	}
+}
+
 static int
 poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 {
@@ -898,6 +916,7 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 		waiting = imsgbuf_queuelen(streams[i].channel);
 		if (most_waiting < waiting)
 			most_waiting = waiting;
+		check_for_busy_loop_(i, fds, num);
 	}
 	stop_encoders_(fds, num);
 	polled = fds;
@@ -3965,6 +3984,47 @@ START_TEST(test_intake_streams_give_up)
 }
 END_TEST
 
+/* At the end, the question and the skip for the second one are still there. */
+START_TEST(test_intake_streams_end_unread)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "1050", "2 deaf" },
+		{ "11950", "3 stuck" },
+		{ "12000", "ended at 12000" },
+		{ "15000", "3 ended at 15000" },
+		{ NULL, NULL }
+	};
+	const struct script_step	gives_up[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1050", "2 deaf" },
+		{ "11000", "no list" },
+		{ "11000", "HUP" },
+		{ "12000", "ended at 12000" },
+		{ "end", "hang-up" },
+		{ "15000", "2 hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(3);
+	write_list_("a");
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_uint_eq(most_waiting, 2);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n12000 3 < ask\n"
+	    "12500" LATE("third") "12500 < end\n"
+	    "15000 > 3 ended at 15000\n"), NULL);
+
+	use_streams_(2);
+	ck_assert_int_eq(run_(gives_up), 1);
+	ck_assert_uint_eq(most_waiting, 2);
+	ck_assert_ptr_ne(strstr(script_trace(), "No such file or directory\n"
+	    "12000 < end\n12000 > hang-up\n15000 > 2 hang-up\n"), NULL);
+}
+END_TEST
+
 /*
  * A model of the stream processes, which notes what must not happen in any
  * order of events.
@@ -4717,6 +4777,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_cut_off);
 	tcase_add_test(tc_intake, test_intake_streams_usr2);
 	tcase_add_test(tc_intake, test_intake_streams_give_up);
+	tcase_add_test(tc_intake, test_intake_streams_end_unread);
 	tcase_add_loop_test(tc_intake, test_intake_event_pairs, 0, NUM_SETUPS);
 	suite_add_tcase(s, tc_intake);
 
