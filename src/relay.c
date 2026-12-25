@@ -58,6 +58,7 @@ relay_init(struct relay *r, size_t num)
 	r->from = -1;
 	r->encoders = xcalloc(num, sizeof(*r->encoders));
 	r->num = num;
+	r->data = xmalloc(RELAY_AHEAD_MAX);
 	for (i = 0; i < num; i++)
 		r->encoders[i].input = -1;
 }
@@ -67,6 +68,7 @@ relay_destroy(struct relay *r)
 {
 	relay_stop(r);
 	xfree(r->encoders);
+	xfree(r->data);
 }
 
 static void
@@ -120,7 +122,7 @@ relay_room_(const struct relay *r)
 			most = r->encoders[i].left;
 	}
 
-	return (sizeof(r->data) - most);
+	return (RELAY_AHEAD_MAX - most);
 }
 
 /* Takes over all descriptors. An encoder without one is left out. */
@@ -177,7 +179,7 @@ relay_end_(struct relay *r)
 static int
 relay_read_(struct relay *r)
 {
-	const size_t	room = relay_room_(r), size = sizeof(r->data) - r->end;
+	const size_t	room = relay_room_(r), size = RELAY_AHEAD_MAX - r->end;
 	const ssize_t	n = relay_libc.read(r->from, &r->data[r->end],
 			    room < size ? room : size);
 	const int	error = errno;
@@ -190,7 +192,7 @@ relay_read_(struct relay *r)
 		errno = error;
 		return ((int)n);
 	}
-	r->end = (r->end + (size_t)n) % sizeof(r->data);
+	r->end = (r->end + (size_t)n) % RELAY_AHEAD_MAX;
 	for (i = 0; i < r->num; i++) {
 		if (0 <= r->encoders[i].input)
 			r->encoders[i].left += (size_t)n;
@@ -203,9 +205,9 @@ static void
 relay_write_(struct relay *r, size_t i)
 {
 	struct relay_encoder	*const e = &r->encoders[i];
-	const size_t		 start = (r->end + sizeof(r->data) -
-				     e->left) % sizeof(r->data);
-	const size_t		 size = sizeof(r->data) - start;
+	const size_t		 start = (r->end + RELAY_AHEAD_MAX -
+				     e->left) % RELAY_AHEAD_MAX;
+	const size_t		 size = RELAY_AHEAD_MAX - start;
 	const ssize_t		 n = relay_libc.write(e->input,
 				     &r->data[start],
 				     e->left < size ? e->left : size);

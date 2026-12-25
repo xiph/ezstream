@@ -35,7 +35,7 @@ struct relay {
 	struct relay_encoder	*encoders;
 	size_t			 num;
 	size_t			 end;
-	char			 data[RELAY_AHEAD_MAX];
+	char			*data;
 };
 
 void	relay_init(struct relay *, size_t);
