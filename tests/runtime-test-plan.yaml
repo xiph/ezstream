@@ -1712,8 +1712,6 @@ scenarios:
             server-stops-reading; the second receives no data"
           duration_s: "as in connection-lost-for-good"
           processes_left: none
-          notes: "with a longer track, the others would run dry within it, see
-            multi-output story 7, part 7b"
       - id: distant-server
         config: "as high-resolution; opusenc's stream has the first server, and
           lame's the second"
@@ -1728,6 +1726,22 @@ scenarios:
           notes: "a server with a round trip of 0.5 s needs 3 s for a title, and
             nobody reads from lame's output meanwhile. opusenc goes on with the
             raw audio that it may be ahead"
+      - id: stuck-servers-high-resolution
+        config: "as distant-server, with a third stream on the second server
+          that uses lame with -b 256"
+        files: {list.m3u: "{media:noise10-192k.flac}"}
+        run: {second_server: {metadata_delay: "3.75, twice an update"}}
+        expect:
+          exit: 0
+          log_count: {"stream: mp3: late; going on without it": 1,
+            "stream: low: late; going on without it": 1,
+            "ending without it": 0}
+          server: "the first receives exactly the track, and its data compares
+            with a control run as in distant-server; the second receives no
+            data"
+          notes: "nobody has been late for 8 s yet, but opusenc has got all the
+            raw audio that it may be ahead, and its stream has nothing left to
+            send"
       - id: encoder-ends-early
         files:
           dec.sh: |

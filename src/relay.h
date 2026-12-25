@@ -47,6 +47,7 @@ void	relay_start(struct relay *, int, const int *);
 void	relay_watch(const struct relay *, struct pollfd *);
 int	relay_pass(struct relay *, const struct pollfd *);
 void	relay_drop(struct relay *, size_t);
+int	relay_is_held_up(const struct relay *, size_t, size_t);
 int	relay_has_all(const struct relay *, size_t);
 void	relay_stop(struct relay *);
 

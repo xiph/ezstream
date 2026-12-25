@@ -631,8 +631,8 @@ sender_loop_(struct sender *s)
 		timeout = sender_timeout_(s);
 		if (s->is_asked && sender_is_on_time_(fds, timeout)) {
 			s->is_asked = 0;
-			child_send(s->channel, SENDER_ON_TIME, 0, -1, NULL,
-			    0);
+			child_send(s->channel, 0 > timeout ? SENDER_SHORT :
+			    SENDER_ON_TIME, 0, -1, NULL, 0);
 		}
 		sender_report_wait_(s, timeout);
 		num = sender_libc.poll(fds, 2, timeout);

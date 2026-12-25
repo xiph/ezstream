@@ -249,6 +249,13 @@ relay_drop(struct relay *r, size_t i)
 }
 
 int
+relay_is_held_up(const struct relay *r, size_t i, size_t by)
+{
+	return (0 <= r->encoders[i].input && 0 == r->encoders[i].left &&
+	    RELAY_AHEAD_MAX == r->encoders[by].left);
+}
+
+int
 relay_has_all(const struct relay *r, size_t i)
 {
 	return (r->encoders[i].has_all);

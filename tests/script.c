@@ -208,7 +208,8 @@ script_poll(struct pollfd *fds, nfds_t num, int timeout)
 int
 script_clock_gettime(clockid_t id, struct timespec *ts)
 {
-	ck_assert_int_eq((int)id, (int)CLOCK_MONOTONIC);
+	if (CLOCK_MONOTONIC != id)
+		abort();
 	ts->tv_sec = 100 + script_ms / 1000;
 	ts->tv_nsec = script_ms % 1000 * 1000000L;
 

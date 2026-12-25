@@ -497,6 +497,45 @@ START_TEST(test_relay_ahead)
 }
 END_TEST
 
+/* One that has got everything gets nothing more once another is full. */
+START_TEST(test_relay_is_held_up)
+{
+	const char	raw[4096] = { 0 };
+	size_t		left = RELAY_AHEAD_MAX - 1, len, n;
+
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1), 0);
+	start_();
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1), 0);
+	fill_(1, &len);
+	for (; 0 < left; left -= n) {
+		n = sizeof(raw) < left ? sizeof(raw) : left;
+		ck_assert_int_eq(write(decoder, raw, n), (ssize_t)n);
+		pass_all_();
+		drain_(0, n);
+		drain_(2, n);
+	}
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1), 0);
+	decode_("a");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1), 0);
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("1");
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1), 1);
+	ck_assert_int_eq(relay_is_held_up(&relay, 2, 1), 1);
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 2), 0);
+	ck_assert_int_eq(relay_is_held_up(&relay, 1, 0), 0);
+	ck_assert_int_eq(relay_is_held_up(&relay, 1, 1), 0);
+
+	relay_drop(&relay, 0);
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1), 0);
+	ck_assert_int_eq(relay_is_held_up(&relay, 2, 1), 1);
+	drain_(1, len);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(relay_is_held_up(&relay, 2, 1), 0);
+	close_programs_();
+}
+END_TEST
+
 START_TEST(test_relay_decoder_ends)
 {
 	enum { GOES_ON, ENDS, IS_DROPPED };
@@ -731,6 +770,7 @@ relay_suite(void)
 	tcase_add_test(tc_relay, test_relay_encoder_does_not_read);
 	tcase_add_loop_test(tc_relay, test_relay_one_encoder, 0, ENCODERS);
 	tcase_add_loop_test(tc_relay, test_relay_ahead, 0, ENCODERS);
+	tcase_add_test(tc_relay, test_relay_is_held_up);
 	tcase_add_loop_test(tc_relay, test_relay_decoder_ends, 0, 6);
 	tcase_add_test(tc_relay, test_relay_encoder_ends);
 	tcase_add_test(tc_relay, test_relay_drop);

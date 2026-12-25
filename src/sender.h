@@ -28,8 +28,8 @@ struct imsgbuf;
  * without one goes on with the same data. The answer says when the next track
  * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0.
  *
- * Asked during a track, a stream process says once that it is on time: as soon
- * as no audio is waiting that is due.
+ * Asked during a track, a stream process says once that it is on time, as soon
+ * as no audio is waiting that is due, or that it is short, if none is waiting.
  */
 enum sender_msg {
 	SENDER_TRACK,
@@ -40,7 +40,8 @@ enum sender_msg {
 	SENDER_ENDED,
 	SENDER_REFUSED,
 	SENDER_LOST,
-	SENDER_ON_TIME
+	SENDER_ON_TIME,
+	SENDER_SHORT
 };
 
 int	sender_compose_track(struct imsgbuf *, int, long long, const char *,

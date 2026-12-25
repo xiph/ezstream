@@ -56,6 +56,7 @@
 
 #define INTAKE_MAX_ERRORS	100
 #define INTAKE_PATIENCE_S	2
+#define INTAKE_ASK_MS		100
 #define INTAKE_SYNC_MS		500
 
 #define INTAKE_NUM_FDS(num)	((num) + 4 + (num))
@@ -140,6 +141,7 @@ static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
 static void	intake_stop_waiting_for_(struct intake *, size_t);
+static void	intake_end_hold_up_(struct intake *, size_t);
 static int	intake_note_answer_(struct intake *, size_t, struct imsg *);
 static enum intake_result
 		intake_receive_(struct intake *, size_t);
@@ -346,6 +348,23 @@ intake_stop_waiting_for_(struct intake *s, size_t i)
 		s->has_track |= s->streams[i].is_waited_for;
 }
 
+static void
+intake_end_hold_up_(struct intake *s, size_t i)
+{
+	const long long 	 since = intake_now_() - INTAKE_SYNC_MS;
+	struct intake_stream	*stream;
+	size_t			 by;
+
+	for (by = 0; by < s->num_streams; by++) {
+		stream = &s->streams[by];
+		if (0 == stream->asked_at || since < stream->asked_at ||
+		    !relay_is_held_up(&s->relay, i, by))
+			continue;
+		intake_go_on_without_(s, by);
+		intake_skip_(stream);
+	}
+}
+
 static int
 intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 {
@@ -358,6 +377,10 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		return (0);
 	case SENDER_ON_TIME:
 		stream->asked_at = 0;
+		return (0);
+	case SENDER_SHORT:
+		stream->asked_at = 0;
+		intake_end_hold_up_(s, i);
 		return (0);
 	case SENDER_ENDED:
 		s->stdin_ended = s->is_stdin;
@@ -521,16 +544,13 @@ intake_waits_since_(const struct intake *s)
 static int
 intake_ms_until_question_(const struct intake *s)
 {
-	const long long since = intake_waits_since_(s);
-	long long	due = s->asked_at + INTAKE_SYNC_MS;
+	long long	left;
 
-	if (1 == s->num_streams)
+	if (1 == s->num_streams || !s->has_track)
 		return (-1);
-	if (s->asked_at < since && since < due)
-		due = since;
-	due -= intake_now_();
+	left = s->asked_at + INTAKE_ASK_MS - intake_now_();
 
-	return (0 < due ? (int)due : 0);
+	return (0 < left ? (int)left : 0);
 }
 
 static void

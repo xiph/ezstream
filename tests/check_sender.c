@@ -71,7 +71,8 @@ static void	model_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
-	"?", "?", "?", "?", "connected", "ended", "refused", "lost", "on time"
+	"?", "?", "?", "?", "connected", "ended", "refused", "lost",
+	"on time", "short"
 };
 static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
@@ -371,7 +372,7 @@ read_due_(struct imsg *msg)
 	long long	ms;
 
 	if (SENDER_CONNECTED == imsg_get_type(msg) ||
-	    SENDER_ON_TIME == imsg_get_type(msg)) {
+	    SENDER_ON_TIME <= imsg_get_type(msg)) {
 		ck_assert_uint_eq(imsg_get_len(msg), 0);
 		return;
 	}
@@ -396,7 +397,7 @@ read_answers_(void)
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			ck_assert_uint_ge(imsg_get_type(&msg),
 			    SENDER_CONNECTED);
-			ck_assert_uint_le(imsg_get_type(&msg), SENDER_ON_TIME);
+			ck_assert_uint_le(imsg_get_type(&msg), SENDER_SHORT);
 			script_event(answers[imsg_get_type(&msg)]);
 			script_note("< %s", answers[imsg_get_type(&msg)]);
 			read_due_(&msg);
@@ -740,7 +741,7 @@ START_TEST(test_sender_stuck)
 }
 END_TEST
 
-/* It is on time if no audio waits that is due. */
+/* It is on time if no audio waits that is due, and short if none waits. */
 START_TEST(test_sender_on_time)
 {
 	const struct script_step	early[] = {
@@ -754,7 +755,10 @@ START_TEST(test_sender_on_time)
 	const struct script_step	without_audio[] = {
 		{ "connected", "live 4096" },
 		{ "1500", "ask" },
-		{ "on time", "cut" },
+		{ "short", "more 100" },
+		{ "1500", "ask" },
+		{ "short", "more 3996" },
+		{ "1500", "cut" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -762,7 +766,7 @@ START_TEST(test_sender_on_time)
 		{ "connected", "live 4096" },
 		{ "2500", "more 8192" },
 		{ "2500", "ask" },
-		{ "on time", "cut" },
+		{ "short", "cut" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -798,12 +802,14 @@ START_TEST(test_sender_on_time)
 	    "1000 send 4096 a\n1500 > skip\n1500 < ended\n"
 	    "1500 > hang-up\n1500 close\n1500 log 6: exiting\n");
 	expect_(without_audio, 0, CONNECTED "0 > live 4096\n"
-	    "0 send 4096 a\n1500 > ask\n1500 < on time\n1500 > cut\n"
+	    "0 send 4096 a\n1500 > ask\n1500 < short\n1500 > more 100\n"
+	    "1500 > ask\n1500 < short\n1500 > more 3996\n1500 > cut\n"
+	    "1500 send 4096 a\n"
 	    "1500 < ended\n1500 > hang-up\n1500 close\n"
 	    "1500 log 6: exiting\n");
 	expect_(unread, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
 	    "2500 > more 8192\n2500 > ask\n2500 send 4096 a\n"
-	    "2500 send 4096 a\n2500 < on time\n2500 > cut\n"
+	    "2500 send 4096 a\n2500 < short\n2500 > cut\n"
 	    "2500 < ended\n2500 > hang-up\n2500 close\n"
 	    "2500 log 6: exiting\n");
 	expect_(without_track, 0, CONNECTED "0 > ask\n10 > live 0\n"
@@ -1741,12 +1747,18 @@ model_play_(void)
 }
 
 static int
-model_is_late_(void)
+model_has_piece_(void)
 {
 	const size_t	left = model.given - model.taken;
 
-	return (0 < model.taken && (4096 <= left || (0 < left &&
-	    model.has_ended)) && (long)(model.sent * 1000 / BYTES_PER_S) <
+	return (4096 <= left || (0 < left && model.has_ended));
+}
+
+static int
+model_is_late_(void)
+{
+	return (0 < model.taken && model_has_piece_() &&
+	    (long)(model.sent * 1000 / BYTES_PER_S) <
 	    script_now() - model.begun);
 }
 
@@ -1759,10 +1771,13 @@ model_answer_(uint32_t answer)
 		return;
 	}
 	model_expect_(model.has_input, "an answer about no track");
-	if (SENDER_ON_TIME == answer) {
+	if (SENDER_ON_TIME <= answer) {
 		model_expect_(0 < model.num_asked--, "nobody has asked");
 		model_expect_(model.is_old_news || !model_is_late_(),
 		    "it isn't on time");
+		model_expect_(model.is_old_news ||
+		    model_has_piece_() == (SENDER_ON_TIME == answer),
+		    "it doesn't know whether it is short");
 		model.must_answer = 0;
 		return;
 	}
