@@ -20,8 +20,11 @@
 #include <poll.h>
 #include <stddef.h>
 
-/* About 6 s of CD audio: some encoders need seconds of it for an Ogg page. */
-#define RELAY_AHEAD_MAX	(1024UL * 1024UL)
+/*
+ * A healthy server far away may block its stream for 3 s, and nobody reads from
+ * its encoder then. This lasts for 7 s in stereo with 192 kHz and 24 bit.
+ */
+#define RELAY_AHEAD_MAX	(8UL * 1024UL * 1024UL)
 
 struct relay_encoder {
 	int	input;

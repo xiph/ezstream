@@ -1674,6 +1674,20 @@ scenarios:
           processes_left: none
           notes: "with a longer track, the others would run dry within it, see
             multi-output story 7, part 7b"
+      - id: distant-server
+        config: "as high-resolution; opusenc's stream has the first server, and
+          lame's the second"
+        files: {list.m3u: "{media:noise8-192k.flac}"}
+        run: {second_server: {metadata_delay: "1.5, twice an update"}}
+        expect:
+          exit: 0
+          log_count: {"late; going on without it": 0}
+          server: "both receive exactly the track. By how much the first
+            one's data arrives earlier or later than in a control run at the
+            same time changes by less than 0.5 s during the run"
+          notes: "a server with a round trip of 0.5 s needs 3 s for a title, and
+            nobody reads from lame's output meanwhile. opusenc goes on with the
+            raw audio that it may be ahead"
       - id: encoder-ends-early
         files:
           dec.sh: |
