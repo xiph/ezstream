@@ -1455,7 +1455,7 @@ scenarios:
     title: Streams that reencode the same intake play the same tracks at the
       same time
     refs: ["multi-output story 5, part 5c", "multi-output story 6",
-      "multi-output story 7"]
+      "multi-output story 7", "multi-output story 8"]
     status: expected
     config:
       server_extra: "<name>default</name>"
@@ -1599,6 +1599,41 @@ scenarios:
             earlier or later changes by less than 0.5 s during the run"
           duration_s: "8 to 9.5 after the first server's connections are closed"
           processes_left: none
+      - id: all-connections-lost
+        files: {list.m3u: "{media:tone10.ogg}\n{media:tone8.ogg}\n{media:A.ogg}\n"}
+        run: {both_servers: {drop_after_bytes: 4000, answer_delay_after_drop:
+          "0.3 for the first, 1.25 for the second"}}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3, "reconnect: .*success": 2}
+          server: "each one's first connection receives only the start of
+            {media:tone10.ogg}. The second connection receives exactly the other
+            two tracks at the first server, and only the last one, in sync with
+            it, at the second"
+          notes: "nothing plays until the first server is back, and then the
+            next track does. The second server is back during that track.
+            libshout connects three times, so that takes 1 and 4 s"
+      - id: all-connections-lost-single-file
+        config: {intake: "<filename>{media:tone10.ogg}</filename>"}
+        run:
+          both_servers: {drop_after_bytes: 4000, answer_delay_after_drop: 0.3}
+          signals: "TERM once a server has data on its second connection"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2}
+          server: "that connection starts with the start of {media:tone10.ogg}"
+          notes: "the file starts over"
+      - id: all-connections-lost-stream-once
+        config: {intake: "<filename>{media:tone10.ogg}</filename><stream_once>Yes</stream_once>"}
+        run: "both servers go away once they have data, and are back 1 s after
+          both streams have tried to reconnect"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 1}
+          log_contains: ["reconnect: .*success"]
+          server: "no second data connection"
+          notes: "ezstream still runs when the servers are back. The interrupted
+            pass was the only one, so it ends then"
       - id: server-stalls
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, three times"}
