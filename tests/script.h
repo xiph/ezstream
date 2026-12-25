@@ -17,8 +17,11 @@
 #ifndef EZ_SCRIPT_H
 #define EZ_SCRIPT_H
 
+#include <check.h>
 #include <poll.h>
 #include <stdarg.h>
+#include <stdint.h>
+#include <string.h>
 #include <time.h>
 
 #include "attributes.h"
@@ -52,5 +55,24 @@ int	script_poll(struct pollfd *, nfds_t, int);
 int	script_clock_gettime(clockid_t, struct timespec *);
 void	script_vsyslog(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
+
+/*
+ * Like ck_assert_int_eq() and ck_assert_str_eq(), which write a message each
+ * time they pass: too slow for what happens at every turn of a loop.
+ */
+#define script_int_eq(X, Y) \
+	do { \
+		const intmax_t	 script_x = (X), script_y = (Y); \
+		if (script_x != script_y) \
+			ck_abort_msg("Assertion '%s == %s' failed: " \
+			    "%jd, not %jd", #X, #Y, script_x, script_y); \
+	} while (0)
+#define script_str_eq(X, Y) \
+	do { \
+		const char	*const script_x = (X), *const script_y = (Y); \
+		if (0 != strcmp(script_x, script_y)) \
+			ck_abort_msg("Assertion '%s == %s' failed: " \
+			    "\"%s\", not \"%s\"", #X, #Y, script_x, script_y); \
+	} while (0)
 
 #endif /* EZ_SCRIPT_H */

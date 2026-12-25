@@ -227,9 +227,8 @@ output_(const char *text)
 static void
 tell_(uint32_t type, uint32_t id, int fd, const void *data, size_t len)
 {
-	ck_assert_int_eq(imsg_compose(&worker, type, id, 0, fd, data, len),
-	    1);
-	ck_assert_int_eq(imsgbuf_flush(&worker), 0);
+	script_int_eq(imsg_compose(&worker, type, id, 0, fd, data, len), 1);
+	script_int_eq(imsgbuf_flush(&worker), 0);
 }
 
 static void
@@ -248,8 +247,8 @@ start_query_(const char *command, long ms, int is_refused)
 		return;
 	}
 	if (0 <= output)
-		ck_assert_int_eq(close(output), 0);
-	ck_assert_int_eq(pipe(fds), 0);
+		script_int_eq(close(output), 0);
+	script_int_eq(pipe(fds), 0);
 	output = fds[1];
 	tell_(STREAMER_STARTED, 0, fds[0], command, strlen(command) + 1);
 	answer_at = script_now() + ms;
@@ -287,7 +286,7 @@ answer_query_(void)
 		ck_assert_int_eq(errno, EPIPE);
 	if (leaves_job)
 		return;
-	ck_assert_int_eq(close(output), 0);
+	script_int_eq(close(output), 0);
 	output = -1;
 }
 
@@ -317,8 +316,7 @@ look_at_encoder_(size_t i)
 	while (0 <= *input) {
 		n = read(*input, raw, sizeof(raw) - 1);
 		if (0 > n) {
-			if (EAGAIN != errno)
-				abort();
+			script_int_eq(errno, EAGAIN);
 			return;
 		}
 		if (0 == n) {
@@ -330,7 +328,7 @@ look_at_encoder_(size_t i)
 		raw[n] = '\0';
 		script_note("%sencoder gets %s", marks[i], raw);
 		for (k = 0; is_lasting && k < (int)n; k++)
-			ck_assert_int_eq(raw[k], raw_letter);
+			script_int_eq(raw[k], raw_letter);
 		streams[i].num_read += (int)n;
 	}
 }
@@ -429,7 +427,7 @@ start_codec_(struct imsg *msg)
 	mdata_t 	md;
 
 	ck_assert_uint_lt(i, num_streams);
-	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+	script_int_eq(imsg_get_ibuf(msg, &data), 0);
 	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 	ck_assert_ptr_ne(md, NULL);
 	script_note("%s%s %s", marks[i], is_decoder ? "decode" : "encode",
@@ -458,8 +456,8 @@ take_request_(struct imsg *msg)
 	const char	*name;
 
 	if (STREAMER_WAITS == imsg_get_type(msg)) {
-		ck_assert_uint_eq(imsg_get_id(msg), 0);
-		ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+		script_int_eq(imsg_get_id(msg), 0);
+		script_int_eq(imsg_get_ibuf(msg, &data), 0);
 		name = strrchr(ibuf_data(&data), '/');
 		if (0 == strncmp(ibuf_data(&data), "file ", 5))
 			(void)snprintf(report, sizeof(report), "file %s",
@@ -507,8 +505,8 @@ check_report_(void)
 {
 	if (NULL != polled && 0 != polled_ms && '\0' != report[0] &&
 	    0 == poll(polled, num_polled, 0)) {
-		ck_assert_int_ge(output, 0);
-		ck_assert_str_eq(report, MDATA_NUM_REQUESTS == request ?
+		script_int_eq(0 <= output, 1);
+		script_str_eq(report, MDATA_NUM_REQUESTS == request ?
 		    "playlist program /some/pick" : "metadata program meta");
 	}
 	polled = NULL;
@@ -578,9 +576,9 @@ static void
 answer_(size_t i, uint32_t type, size_t len)
 {
 	streams[i].is_stuck = 0;
-	if (1 != imsg_compose(&streams[i].peer, type, 0, 0, -1,
-	    &streams[i].due, len) || 0 != imsgbuf_flush(&streams[i].peer))
-		abort();
+	script_int_eq(imsg_compose(&streams[i].peer, type, 0, 0, -1,
+	    &streams[i].due, len), 1);
+	script_int_eq(imsgbuf_flush(&streams[i].peer), 0);
 }
 
 static void
@@ -713,7 +711,7 @@ take_start_(size_t i, struct ibuf *data)
 {
 	long long	start;
 
-	ck_assert_int_eq(ibuf_get(data, &start, sizeof(start)), 0);
+	script_int_eq(ibuf_get(data, &start, sizeof(start)), 0);
 	if (1 == num_streams)
 		ck_assert_int_eq(start, streams[i].due);
 

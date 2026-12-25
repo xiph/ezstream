@@ -122,10 +122,10 @@ hear_reports_(void)
 	struct imsg	msg;
 	struct ibuf	data;
 
-	ck_assert_int_eq(imsgbuf_read(&listener), 1);
+	script_int_eq(imsgbuf_read(&listener), 1);
 	while (1 == imsgbuf_get(&listener, &msg)) {
-		ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_WAITS);
-		ck_assert_int_eq(imsg_get_ibuf(&msg, &data), 0);
+		script_int_eq(imsg_get_type(&msg), STREAMER_WAITS);
+		script_int_eq(imsg_get_ibuf(&msg, &data), 0);
 		(void)snprintf(report, sizeof(report), "%s",
 		    (char *)ibuf_data(&data));
 		report_pause = (int)imsg_get_id(&msg);
@@ -140,8 +140,8 @@ expect_report_(int pause, const char *what)
 	if (!is_heard)
 		return;
 	hear_reports_();
-	ck_assert_str_eq(report, what);
-	ck_assert_int_eq(report_pause, pause);
+	script_str_eq(report, what);
+	script_int_eq(report_pause, pause);
 }
 
 static void
@@ -229,15 +229,15 @@ play_(size_t bytes, int live)
 	mdata_t  md = NULL != tags[1] ? metadata_(NULL) : NULL;
 
 	memset(data, 'a' + num_tracks++, sizeof(data));
-	ck_assert_int_eq(pipe(fds), 0);
-	ck_assert_int_eq((int)write(fds[1], data, bytes), (int)bytes);
-	ck_assert_int_eq(sender_compose_track(&peer, fds[0], start_(),
+	script_int_eq(pipe(fds), 0);
+	script_int_eq(write(fds[1], data, bytes), (ssize_t)bytes);
+	script_int_eq(sender_compose_track(&peer, fds[0], start_(),
 	    position, md), 0);
 	mdata_destroy(&md);
 	if (live)
 		feed = fds[1];
 	else
-		ck_assert_int_eq(close(fds[1]), 0);
+		script_int_eq(close(fds[1]), 0);
 }
 
 static void
@@ -409,7 +409,7 @@ read_answers_(void)
 static int
 poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 {
-	ck_assert_uint_eq(num, 2);
+	script_int_eq((int)num, 2);
 	expect_poll_report_(&fds[1], timeout);
 	if (0 < poll_errors) {
 		poll_errors--;
@@ -429,7 +429,7 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 		num_read_first = num_read;
 	script_note("send%s %u %c", num_sends == fail_at ? " fails" : "",
 	    (unsigned int)len, data[0]);
-	ck_assert_int_eq(memcmp(data, &data[1], len - 1), 0);
+	script_int_eq(memcmp(data, &data[1], len - 1), 0);
 	if (0 == begun)
 		begun = script_now() + wall;
 	if (starts_over && last_heard != data[0])
@@ -1732,7 +1732,7 @@ model_play_(void)
 		return;
 	start = due;
 	play_(is_live ? 0 : TRACK_SIZE, is_live);
-	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+	script_int_eq(imsgbuf_flush(&peer), 0);
 	model.has_input = 1;
 	model.has_ended = !is_live;
 	model.must_skip = 0;
@@ -1809,7 +1809,7 @@ model_look_(void)
 	fds.fd = peer.fd;
 	fds.events = POLLIN;
 	while (1 == poll(&fds, 1, 0)) {
-		ck_assert_int_eq(imsgbuf_read(&peer), 1);
+		script_int_eq(imsgbuf_read(&peer), 1);
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			script_note("< %s", answers[imsg_get_type(&msg)]);
 			read_due_(&msg);
