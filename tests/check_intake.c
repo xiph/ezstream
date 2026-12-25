@@ -101,7 +101,9 @@ static int	model_plays_(void);
 
 static struct {
 	struct imsgbuf	 peer;
+	struct imsgbuf	*channel;	/* the intake's end */
 	int		 deaf;
+	size_t		 num_filled;	/* what keeps messages waiting */
 	int		 is_stuck;	/* until it answers */
 	int		 encoder_stops;
 	long long	 due;
@@ -155,6 +157,7 @@ static long			 query_ms;
 static int			 refuses;
 static int			 num_pipes;
 static int			 num_messages;
+static uint32_t 		 most_waiting;	/* for one stream */
 static char			 report[128];
 static char			 reports[1024];
 static struct pollfd		*polled;
@@ -607,6 +610,41 @@ hang_up_(void)
 	}
 }
 
+/* How much a channel holds depends on the system, so nothing more fits. */
+static void
+stop_reading_(size_t i)
+{
+	static const char	filler[65536];
+	size_t			len = sizeof(filler);
+	ssize_t 		n;
+
+	streams[i].deaf = 1;
+	while (0 < len) {
+		n = send(streams[i].channel->fd, filler, len, MSG_DONTWAIT);
+		if (0 < n)
+			streams[i].num_filled += (size_t)n;
+		else
+			len /= 2;
+	}
+}
+
+static void
+read_again_(size_t i)
+{
+	char		filler[65536];
+	size_t		len;
+	ssize_t 	n;
+
+	streams[i].deaf = 0;
+	while (0 < streams[i].num_filled) {
+		len = sizeof(filler) < streams[i].num_filled ?
+		    sizeof(filler) : streams[i].num_filled;
+		n = read(streams[i].peer.fd, filler, len);
+		script_int_eq(0 < n, 1);
+		streams[i].num_filled -= (size_t)n;
+	}
+}
+
 static int
 act_as_stream_(size_t i, const char *what)
 {
@@ -640,9 +678,9 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strcmp(what, "stuck"))
 		streams[i].is_stuck = 1;
 	else if (0 == strcmp(what, "deaf"))
-		streams[i].deaf = 1;
+		stop_reading_(i);
 	else if (0 == strcmp(what, "listens"))
-		streams[i].deaf = 0;
+		read_again_(i);
 	else if (0 == strcmp(what, "encoder closes")) {
 		ck_assert_int_eq(close(streams[i].raw_input), 0);
 		streams[i].raw_input = -1;
@@ -853,6 +891,14 @@ stop_encoders_(struct pollfd *fds, nfds_t num)
 static int
 poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 {
+	uint32_t	waiting;
+	size_t		i;
+
+	for (i = 0; i < num_streams; i++) {
+		waiting = imsgbuf_queuelen(streams[i].channel);
+		if (most_waiting < waiting)
+			most_waiting = waiting;
+	}
 	stop_encoders_(fds, num);
 	polled = fds;
 	num_polled = num;
@@ -869,7 +915,9 @@ open_stream_(size_t i, struct streamer_peer *peer)
 	struct imsgbuf	*const channel = &peer->channel;
 	int		 pair[2];
 
+	streams[i].channel = channel;
 	streams[i].deaf = 0;
+	streams[i].num_filled = 0;
 	streams[i].is_stuck = streams[i].encoder_stops = 0;
 	streams[i].due = 0;
 	streams[i].raw_input = -1;
@@ -910,6 +958,7 @@ run_with_(const struct script *other, const struct script_step *steps)
 	num_requests = 0;
 	finished = -1;
 	num_messages = 0;
+	most_waiting = 0;
 	report[0] = reports[0] = '\0';
 	polled = NULL;
 	for (i = 0; i < num_streams; i++)
@@ -1813,9 +1862,84 @@ START_TEST(test_intake_never_blocks)
 	use_queries_("0", 0);
 	log_set_verbosity(1);
 	ck_assert_int_eq(run_(steps), 0);
-	/* One for each full second before USR1, a track and a skip. */
-	ck_assert_int_eq(num_messages, 2999 + 2);
+	/* One for the track, and one for each full second before USR1. */
+	ck_assert_int_eq(num_queries, 1 + 2999);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n3000000" SKIPPING), NULL);
+	/* A title, and then a skip. */
+	ck_assert_uint_eq(most_waiting, 2);
+	ck_assert_int_eq(num_messages, 1 + 2);
+}
+END_TEST
+
+/* Of the titles that a stream has missed, it gets the last one. */
+START_TEST(test_intake_newest_title)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "deaf" },
+		{ "1000", "USR2" },
+		{ "2000", "USR2" },
+		{ "3000", "USR2" },
+		{ "4000", "listens" },
+		{ "5000", "USR2" },
+		{ "6000", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	skip[] = {
+		{ "0", "connected" },
+		{ "track", "deaf" },
+		{ "1000", "USR2" },
+		{ "2000", "USR2" },
+		{ "3000", "USR1" },
+		{ "4000", "listens" },
+		{ "5000", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	next[] = {
+		{ "0", "connected" },
+		{ "track", "deaf" },
+		{ "1000", "USR2" },
+		{ "2000", "USR2" },
+		{ "3000", "ended" },
+		{ "4000", "listens" },
+		{ "5000", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("a");
+	use_queries_(NULL, 0);
+	expect_(steps, 0, START "0 query\n"
+	    "0 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "0 < track [   1/1   ] T1 a\n0 > deaf\n"
+	    "1000 > USR2\n" QUERY(1000) "2000 > USR2\n" QUERY(2000)
+	    "3000 > USR2\n" QUERY(3000)
+	    "4000 > listens\n4000 < update T2\n4000 < update T4\n"
+	    "5000 > USR2\n" QUERY(5000) "5000 < update T5\n"
+	    "6000 > ended\n");
+	expect_(skip, 0, START "0 query\n"
+	    "0 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "0 < track [   1/1   ] T1 a\n0 > deaf\n"
+	    "1000 > USR2\n" QUERY(1000) "2000 > USR2\n" QUERY(2000)
+	    "3000 > USR1\n3000" SKIPPING
+	    "4000 > listens\n4000 < update T2\n4000 < skip\n"
+	    "5000 > ended\n");
+	write_list_("ab");
+	expect_(next, 0, START "0 query\n"
+	    "0 log 5: streaming: S1 (" PREFIX "a.raw)\n"
+	    "0 < track [   1/2   ] T1 a\n0 > deaf\n"
+	    "1000 > USR2\n" QUERY(1000) "2000 > USR2\n" QUERY(2000)
+	    "3000 > ended\n3000 query\n"
+	    "3000 log 5: streaming: S4 (" PREFIX "b.raw)\n"
+	    "4000 > listens\n4000 < update T2\n"
+	    "4000 < track [   2/2   ] T4 b\n5000 > ended\n");
+
+	/* With standard input, USR1 brings a new title for the same track. */
+	use_("stdin", "ignored", "no");
+	ck_assert_int_eq(run_(skip), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n3000 > USR1\n"
+	    "3000 query\n3000 log 5: streaming: S4 (stdin)\n"
+	    "4000 > listens\n4000 < update T2\n"
+	    "4000 < track [] T4 same input \n5000 > ended\n"), NULL);
 }
 END_TEST
 
@@ -3255,6 +3379,43 @@ START_TEST(test_intake_streams_refresh)
 }
 END_TEST
 
+START_TEST(test_intake_streams_newest_title)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1050", "2 deaf" },
+		{ "2000", "USR2" },
+		{ "3000", "USR2" },
+		{ "4000", "USR2" },
+		{ "5000", "2 listens" },
+		{ "6000", "2 deaf" },
+		{ "7000", "USR2" },
+		{ "8000", "USR2" },
+		{ "20000", "2 listens" },
+		{ "skip 2", "2 ended at 6000" },
+		{ "24000", "ended at 24000" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_queries_(NULL, 0);
+	write_list_("a");
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n1050 > 2 deaf\n"
+	    "2000 > USR2\n" QUERY(2000) "2000 < update T2\n"
+	    "3000 > USR2\n" QUERY(3000) "3000 < update T3\n"
+	    "4000 > USR2\n" QUERY(4000) "4000 < update T4\n"
+	    "5000 > 2 listens\n"
+	    "5000 2 < update T4\n6000 > 2 deaf\n"
+	    "7000 > USR2\n" QUERY(7000) "7000 < update T5\n"
+	    "8000 > USR2\n" QUERY(8000) "8000 < update T6\n"
+	    "14000" LATE("second") "20000 > 2 listens\n"
+	    "20000 2 < skip\n20000 > 2 ended at 6000\n"
+	    "24000 > ended at 24000\n"), NULL);
+}
+END_TEST
+
 START_TEST(test_intake_streams_late_usr1)
 {
 	const struct script_step	steps[] = {
@@ -3816,6 +3977,8 @@ static struct {
 		int	 has_answered;
 		int	 is_busy;
 		long	 busy_since;
+		long	 free_since;
+		long	 through_at;	/* when it said so */
 		int	 is_left_out;	/* until it has answered */
 		long	 blocks_since;	/* it keeps raw audio away, or -1 */
 		int	 must_skip;
@@ -3823,6 +3986,7 @@ static struct {
 		int	 has_crashed;
 		int	 num_before;	/* what the encoder got before that */
 		int	 is_early;	/* its end is worth a warning */
+		int	 title;		/* the last one it got */
 	}		 streams[NUM_STREAMS];
 	char		 letter;	/* of the last decoder */
 	int		 is_complete;	/* all have been connected */
@@ -3837,6 +4001,8 @@ static struct {
 	int		 num_queries;	/* before USR2, or -1 */
 	int		 num_tracks;	/* until HUP has to act, or -1 */
 	int		 num_early;	/* encoders to warn about */
+	int		 title;		/* the last one asked for */
+	long		 titled_at;
 	const char	*mistake;
 } model;
 
@@ -4087,6 +4253,7 @@ model_end_track_(size_t i, uint32_t answer)
 	const int	is_old = model.streams[i].is_left_out;
 
 	model.streams[i].has_input = 0;
+	model.streams[i].through_at = script_now();
 	model.streams[i].must_skip = 0;
 	model.streams[i].has_crashed = 0;
 	model.streams[i].is_left_out = 0;
@@ -4114,6 +4281,9 @@ model_check_stream_(size_t i)
 	    !model.streams[i].has_crashed &&
 	    streams[i].num_read != num_written)
 		model.mistake = "raw audio was lost";
+	else if (script_now() != model.titled_at &&
+	    model.streams[i].title != model.title)
+		model.mistake = "a stream has an old title";
 }
 
 static void
@@ -4172,13 +4342,17 @@ model_act_as_stream_(size_t i, const char *what)
 		model_end_track_(i, 'l' == what[0] ? SENDER_LOST :
 		    SENDER_ENDED);
 	} else if (0 == strcmp(what, "busy")) {
-		if (!model.streams[i].is_busy)
+		if (!model.streams[i].is_busy &&
+		    script_now() != model.streams[i].free_since)
 			model.streams[i].busy_since = script_now();
 		model.streams[i].is_busy = 1;
+		stop_reading_(i);
 		streams[i].encoder_stops = setups[pair_setup].is_much;
 	} else if (0 == strcmp(what, "free")) {
 		model_check_late_(i);
 		model.streams[i].is_busy = 0;
+		model.streams[i].free_since = script_now();
+		read_again_(i);
 		streams[i].encoder_stops = 0;
 		model.streams[i].skip_at = script_now();
 		model_look_();
@@ -4220,6 +4394,10 @@ model_act_(const char *what)
 	if (0 == strcmp(what, "USR2") && NULL != cfg_get_metadata_program())
 		model.num_queries = num_queries;
 	act_(what);
+	if (0 == strcmp(what, "answer") && MDATA_SONGINFO == request) {
+		model.title = num_queries;
+		model.titled_at = script_now();
+	}
 }
 
 static void
@@ -4237,14 +4415,32 @@ model_start_track_(long long start)
 }
 
 static void
+model_take_title_(size_t i, const char *data, size_t len)
+{
+	mdata_t 	md;
+
+	if (0 == len)
+		return;
+	md = mdata_unpack(data, len);
+	model.streams[i].title = atoi(&mdata_get_title(md)[1]);
+	mdata_destroy(&md);
+}
+
+static void
 model_take_track_(size_t i, struct imsg *msg)
 {
 	const int	fd = imsg_get_fd(msg);
 	long long	start;
 	struct ibuf	data;
+	const char	*position;
+	size_t		len;
 
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 	start = take_start_(i, &data);
+	position = ibuf_data(&data);
+	len = strlen(position) + 1;
+	if (setups[pair_setup].is_queried)
+		model_take_title_(i, &position[len], ibuf_size(&data) - len);
 	if (!model.streams[i].is_connected)
 		model.mistake = "a track before the connection";
 	if (0 > fd)
@@ -4268,6 +4464,7 @@ model_look_at_stream_(size_t i)
 	struct imsgbuf	*const peer = &streams[i].peer;
 	struct pollfd	 fds;
 	struct imsg	 msg;
+	struct ibuf	 data;
 
 	fds.fd = peer->fd;
 	fds.events = POLLIN;
@@ -4277,9 +4474,16 @@ model_look_at_stream_(size_t i)
 			if (SENDER_TRACK == imsg_get_type(&msg))
 				model_take_track_(i, &msg);
 			else if (!model.streams[i].has_input) {
-				if (SENDER_METADATA == imsg_get_type(&msg))
+				if (SENDER_METADATA == imsg_get_type(&msg) &&
+				    script_now() !=
+				    model.streams[i].through_at)
 					model.mistake =
 					    "a title without its track";
+			} else if (SENDER_METADATA == imsg_get_type(&msg)) {
+				ck_assert_int_eq(imsg_get_ibuf(&msg, &data),
+				    0);
+				model_take_title_(i, ibuf_data(&data),
+				    ibuf_size(&data));
 			} else if (SENDER_ASK == imsg_get_type(&msg))
 				answer_(i, setups[pair_setup].is_much &&
 				    !model.streams[i].has_crashed ?
@@ -4464,6 +4668,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_interval);
 	tcase_add_test(tc_intake, test_intake_interval_0);
 	tcase_add_test(tc_intake, test_intake_never_blocks);
+	tcase_add_test(tc_intake, test_intake_newest_title);
 	tcase_add_test(tc_intake, test_intake_stdin);
 	tcase_add_test(tc_intake, test_intake_stdin_metadata);
 	tcase_add_test(tc_intake, test_intake_stdin_closed);
@@ -4501,6 +4706,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_late_slow_files);
 	tcase_add_test(tc_intake, test_intake_streams_late_refresh);
 	tcase_add_test(tc_intake, test_intake_streams_refresh);
+	tcase_add_test(tc_intake, test_intake_streams_newest_title);
 	tcase_add_test(tc_intake, test_intake_streams_late_usr1);
 	tcase_add_test(tc_intake, test_intake_streams_none_left);
 	tcase_add_test(tc_intake, test_intake_streams_late_three);

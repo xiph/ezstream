@@ -97,6 +97,7 @@ struct intake_stream {
 	int		 fd;		/* of the track to send, or -1 */
 	int		 needs_raw_audio;
 	int		 is_waited_for;
+	int		 needs_title;
 	long long	 asked_at;	/* in ms, or 0 if it has answered */
 	int		 is_skipped;
 };
@@ -125,6 +126,7 @@ struct intake {
 	long long	 asked_at;	/* all of them, in ms */
 
 	int		 reread;
+	mdata_t 	 title; 	/* the last refresh brought */
 	int		 query;
 	struct timespec  query_started;
 	struct timespec  query_ended;
@@ -156,6 +158,7 @@ static long long
 static int	intake_ms_until_question_(const struct intake *);
 static void	intake_go_on_without_(struct intake *, size_t);
 static void	intake_question_(struct intake *);
+static void	intake_send_titles_(struct intake *);
 static enum intake_result
 		intake_turn_(struct intake *, int);
 static enum intake_result
@@ -290,6 +293,7 @@ intake_skip_(struct intake_stream *stream)
 	if (stream->is_skipped)
 		return;
 	stream->is_skipped = 1;
+	stream->needs_title = 0;
 	child_compose(stream->channel, SENDER_SKIP, 0, -1, NULL, 0);
 }
 
@@ -592,6 +596,26 @@ intake_question_(struct intake *s)
 	}
 }
 
+/*
+ * What a stream process doesn't read waits in this one's memory, for as long as
+ * a server blocks it. So a title that has to wait is replaced by the next one.
+ */
+static void
+intake_send_titles_(struct intake *s)
+{
+	struct intake_stream	*stream;
+	size_t			 i;
+
+	for (i = 0; i < s->num_streams; i++) {
+		stream = &s->streams[i];
+		if (!stream->needs_title ||
+		    0 < imsgbuf_queuelen(stream->channel))
+			continue;
+		stream->needs_title = 0;
+		sender_compose_metadata(stream->channel, s->title);
+	}
+}
+
 static enum intake_result
 intake_turn_(struct intake *s, int timeout)
 {
@@ -601,6 +625,8 @@ intake_turn_(struct intake *s, int timeout)
 	if (0 <= left && (0 > timeout || left < timeout))
 		timeout = left;
 	ret = intake_poll_(s, timeout);
+	if (INTAKE_OK == ret)
+		intake_send_titles_(s);
 	if (INTAKE_OK == ret && 0 == intake_ms_until_question_(s))
 		intake_question_(s);
 
@@ -856,11 +882,13 @@ intake_query_(struct intake *s, const char *filename)
 	ret = intake_describe_(s, filename, &md);
 	if (NULL == md && INTAKE_OK == ret && !intake_is_over_(s))
 		log_warning("metadata update failed; keeping the current metadata");
-	for (i = 0; NULL != md && i < s->num_streams; i++) {
-		if (s->streams[i].is_waited_for)
-			sender_compose_metadata(s->streams[i].channel, md);
-	}
-	mdata_destroy(&md);
+	if (NULL == md)
+		return (ret);
+	mdata_destroy(&s->title);
+	s->title = md;
+	for (i = 0; i < s->num_streams; i++)
+		s->streams[i].needs_title = s->streams[i].is_waited_for;
+	intake_send_titles_(s);
 
 	return (ret);
 }
@@ -1073,6 +1101,7 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start,
 	}
 	stream->has_track = 1;
 	stream->is_waited_for = 1;
+	stream->needs_title = 0;
 	stream->asked_at = 0;
 	stream->is_skipped = 0;
 
@@ -1439,6 +1468,7 @@ intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 	    (!s->is_stdin || !s->streams[0].has_track))
 		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
+	mdata_destroy(&s->title);
 	program_exit(&s->programs);
 	relay_destroy(&s->relay);
 	xfree(s->relay_inputs);

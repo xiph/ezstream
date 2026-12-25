@@ -365,6 +365,32 @@ scenarios:
       exit: 0
       server: {metadata_updates: "song of exactly 10003 characters"}
 
+  - id: metadata-while-stuck
+    title: Titles don't pile up while the server is stuck, and it gets the last
+      one afterwards
+    refs: ["multi-output story 7, R12.1"]
+    status: expected
+    config:
+      format: MP3
+      intake: "<filename>{media:noise30.mp3}</filename>"
+      blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"
+    files:
+      song: "a line of 900 characters"
+      meta.sh: "prints the content of {dir}/song"
+    run:
+      server: "small_buffers; stops reading, and reads again after the last
+        USR2"
+      signals: "once the kernel takes no more data, USR2 300 times, each when
+        the metadata program runs for the one before. Then {dir}/song changes to
+        Last, and USR2 again; TERM once the server has that title"
+    expect:
+      exit: 0
+      log_count: {"running metadata program: ": 301}
+      server: "the last metadata update is Last"
+      notes: "from the first USR2 to the last, the intake process's own memory
+        grows by less than 256 KiB, a third of what the titles take, and no
+        process has more descriptors"
+
   - id: mp3-metadata-at-track-start
     title: MP3 playlists send metadata at each track start; ID3v2 is stripped
     refs: ["GH#44 analysis"]
@@ -1719,10 +1745,10 @@ scenarios:
             <metadata><program>{dir}/meta.sh</program></metadata>"
         files:
           list.m3u: "{media:noise30.mp3}"
-          meta.sh: "prints a line of 4000 characters"
+          meta.sh: "counts its runs, and prints the number in 900 digits"
         run:
           second_server: {metadata_delay: "longer than the run"}
-          signals: "USR2 100 times, once the log says that the second stream is
+          signals: "USR2 300 times, once the log says that the second stream is
             late, each when the first server has the update before; then TERM"
         expect:
           exit: 0
@@ -1730,7 +1756,7 @@ scenarios:
             "running command: .*/enc.sh two": 1}
           server: "the first receives an update for each USR2"
           notes: "from the first USR2 to the last, the intake process's own
-            memory grows by less than 256 KiB, a fifth of what the updates
+            memory grows by less than 256 KiB, a third of what the updates
             take, no process has more descriptors, and the same programs run"
       - id: distant-server
         config: "as high-resolution; opusenc's stream has the first server, and
