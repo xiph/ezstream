@@ -30,6 +30,7 @@
 #include "script.h"
 
 #define SCRIPT_FOREVER	1000000000L
+#define SCRIPT_PATIENCE	10000000L
 #define SCRIPT_TIMERS	16
 
 static void	script_reach_(long);
@@ -41,6 +42,7 @@ static const struct script_step	*script_steps;
 static char			 script_text[262144];
 static size_t			 script_len;
 static long			 script_ms;
+static long			 script_acted;	/* the last time */
 static const char		*script_last = "";
 static struct {
 	long		 at;
@@ -59,6 +61,7 @@ script_start(const struct script *s, const struct script_step *steps)
 	script_text[0] = '\0';
 	script_len = 0;
 	script_ms = 0;
+	script_acted = 0;
 	script_last = "";
 }
 
@@ -126,6 +129,7 @@ script_step_(void)
 	const char	*what = script_steps->what;
 
 	script_last = "";
+	script_acted = script_ms;
 	script_steps++;
 	script_note("> %s", what);
 	script->act(what);
@@ -188,11 +192,12 @@ script_poll(struct pollfd *fds, nfds_t num, int timeout)
 			return (ret);
 		if (script_advance_(end))
 			continue;
-		if (0 <= timeout) {
+		if (0 <= timeout && script_acted + SCRIPT_PATIENCE > end) {
 			script_ms = end;
 			return (0);
 		}
 		script_note("stuck");
+		script_acted = script_ms;
 		if (NULL == script_steps->when)
 			script->hang_up();
 		else

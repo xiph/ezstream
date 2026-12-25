@@ -40,7 +40,7 @@ enum streamer_kind {
 /* Far more than any command that a system runs. */
 #define STREAMER_MSG_MAX	(1024 * 1024)
 
-/* How late a server may make its stream. */
+/* How long a stream may go without being on time. */
 #define STREAMER_LAG_S		8
 
 /*

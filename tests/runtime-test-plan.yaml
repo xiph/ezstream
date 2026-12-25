@@ -1603,6 +1603,46 @@ scenarios:
             usually comes up to 0.1 s before its track"
           duration_s: "as in connection-lost-for-good"
           processes_left: none
+      - id: server-stuck-within-track
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise14.mp3}"}
+        run: {second_server: "small_buffers; reads nothing from second 1.5 on,
+          until the log says that it is late"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 1,
+            "stream: two: late; going on without it": 1,
+            "ending without it": 0}
+          server: "the first compares with a control run as in
+            connection-lost-for-good. The second receives less than half of the
+            track, without a gap"
+          notes: "the message comes 8 s after ezstream's send blocks, which
+            happens up to 2.5 s after the server has stopped reading"
+      - id: all-servers-stuck
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise14.mp3}\n{media:noise3.mp3}\n"}
+        run: {both_servers: "small_buffers; read nothing from second 1.5 on,
+          until 1 s after the log has said of all three streams that they are
+          late"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2, "late; going on without it": 3}
+          server: "nobody gets the rest of the first track. The second one
+            begins only when the servers read again, but then within 0.5 s, and
+            at least one stream gets all of it"
+          notes: "until multi-output story 8, a stream whose server answers a
+            moment later than the first one misses the second track"
+      - id: all-servers-stuck-at-the-end
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise14.mp3}"}
+        run: {both_servers: "small_buffers; read nothing from second 1.5 on"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 1, "late; going on without it": 3,
+            "not done after 8 seconds; ending without it": 3}
+          duration_s: "8 to 9.5 after the log has said of all three streams that
+            they are late"
+          processes_left: none
       - id: server-reads-slowly
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, four times"}

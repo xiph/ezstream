@@ -121,7 +121,7 @@ struct intake {
 	int		 skip;
 
 	long long	 next;	/* when the next one starts, or 0 */
-	struct timespec  asked_at;
+	long long	 asked_at;	/* all of them, in ms */
 
 	int		 reread;
 	int		 query;
@@ -130,7 +130,7 @@ struct intake {
 };
 
 static long long
-		intake_ms_(const struct timespec *);
+		intake_now_(void);
 static int	intake_ms_until_(const struct timespec *);
 static int	intake_ms_until_query_(const struct intake *);
 static int	intake_is_left_out_(const struct intake_stream *);
@@ -161,6 +161,7 @@ static enum intake_result
 static enum intake_result
 		intake_wait_for_connections_(struct intake *);
 static int	intake_has_connection_(const struct intake *);
+static int	intake_can_go_on_(const struct intake *);
 static int	intake_lacks_connection_(const struct intake *);
 static enum intake_result
 		intake_wait_for_answers_(struct intake *);
@@ -226,9 +227,13 @@ static void	intake_init_stream_(struct intake *, struct intake_stream *,
 		    struct streamer_peer *);
 
 static long long
-intake_ms_(const struct timespec *t)
+intake_now_(void)
 {
-	return ((long long)t->tv_sec * 1000 + t->tv_nsec / 1000000);
+	struct timespec now;
+
+	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &now);
+
+	return ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
 }
 
 static int
@@ -490,20 +495,18 @@ intake_poll_(struct intake *s, int timeout)
 }
 
 /*
- * Since when a stream that is through waits for another one, or LLONG_MAX. If
- * its encoder ended early, it is only through after a skip.
+ * Since when a stream that is through could go on, or LLONG_MAX. If its encoder
+ * ended early, it is only through after a skip.
  */
 static long long
 intake_waits_since_(const struct intake *s)
 {
 	const struct intake_stream	*stream;
 	long long			 since = LLONG_MAX;
-	int				 has_to_wait = 0;
 	size_t				 i;
 
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		has_to_wait |= stream->is_waited_for;
 		if (!stream->is_connected || stream->has_track ||
 		    since <= stream->due)
 			continue;
@@ -511,26 +514,23 @@ intake_waits_since_(const struct intake *s)
 			since = stream->due;
 	}
 
-	return (has_to_wait ? since : LLONG_MAX);
+	return (since);
 }
 
+/* With nobody else, a stream may take as long as it needs. */
 static int
 intake_ms_until_question_(const struct intake *s)
 {
 	const long long since = intake_waits_since_(s);
-	struct timespec due, next = s->asked_at;
-	int		ms;
+	long long	due = s->asked_at + INTAKE_SYNC_MS;
 
-	if (LLONG_MAX == since)
+	if (1 == s->num_streams)
 		return (-1);
-	due.tv_sec = (time_t)(since / 1000);
-	due.tv_nsec = (long)(since % 1000) * 1000000L;
-	ms = intake_ms_until_(&due);
-	if (0 < ms)
-		return (ms);
-	next.tv_nsec += INTAKE_SYNC_MS * 1000000L;
+	if (s->asked_at < since && since < due)
+		due = since;
+	due -= intake_now_();
 
-	return (intake_ms_until_(&next));
+	return (0 < due ? (int)due : 0);
 }
 
 static void
@@ -539,6 +539,7 @@ intake_go_on_without_(struct intake *s, size_t i)
 	log_warning("stream: %s: late; going on without it",
 	    s->streams[i].name);
 	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
+	s->streams[i].due = 0;
 	intake_stop_waiting_for_(s, i);
 }
 
@@ -546,20 +547,28 @@ intake_go_on_without_(struct intake *s, size_t i)
 static void
 intake_question_(struct intake *s)
 {
+	const long long 	 since = intake_waits_since_(s);
 	struct intake_stream	*stream;
+	long long		 late;
 	size_t			 i;
 
-	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->asked_at);
+	s->asked_at = intake_now_();
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
 		if (!stream->is_waited_for)
 			continue;
-		if (0 != stream->asked_at) {
-			intake_go_on_without_(s, i);
+		if (0 == stream->asked_at) {
+			stream->asked_at = s->asked_at;
+			child_compose(stream->channel, SENDER_ASK, 0, -1,
+			    NULL, 0);
 			continue;
 		}
-		stream->asked_at = intake_ms_(&s->asked_at);
-		child_compose(stream->channel, SENDER_ASK, 0, -1, NULL, 0);
+		late = s->asked_at - stream->asked_at;
+		if (STREAMER_LAG_S * 1000 <= late) {
+			intake_go_on_without_(s, i);
+			intake_skip_(stream);
+		} else if (since <= s->asked_at && INTAKE_SYNC_MS <= late)
+			intake_go_on_without_(s, i);
 	}
 }
 
@@ -617,6 +626,19 @@ intake_wait_for_connections_(struct intake *s)
 
 static int
 intake_has_connection_(const struct intake *s)
+{
+	size_t	i;
+
+	for (i = 0; i < s->num_streams; i++) {
+		if (s->streams[i].is_connected)
+			return (1);
+	}
+
+	return (0);
+}
+
+static int
+intake_can_go_on_(const struct intake *s)
 {
 	size_t	i;
 
@@ -999,13 +1021,10 @@ intake_log_track_(struct intake *s, const char *filename, mdata_t md)
 static long long
 intake_start_time_(const struct intake *s)
 {
-	struct timespec now;
-
 	if (0 != s->next || 1 == s->num_streams)
 		return (s->next);
-	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 
-	return (intake_ms_(&now));
+	return (intake_now_());
 }
 
 static int
@@ -1130,14 +1149,18 @@ intake_play_(struct intake *s, const char *filename)
 
 	/* What has been waiting is not about this track. */
 	ret = intake_turn_(s, 0);
+	for (i = 0; i < s->num_streams; i++) {
+		if (intake_is_left_out_(&s->streams[i]))
+			intake_skip_(&s->streams[i]);
+	}
+	while (INTAKE_OK == ret && !intake_can_go_on_(s))
+		ret = intake_turn_(s, -1);
 	if (INTAKE_OK != ret)
 		return (ret);
 	s->has_track = 1;
 	s->skip = 0;
 	s->has_failed = 0;
 	for (i = 0; i < s->num_streams; i++) {
-		if (intake_is_left_out_(&s->streams[i]))
-			intake_skip_(&s->streams[i]);
 		s->streams[i].needs_raw_audio = 0;
 		s->streams[i].due = -1;
 	}
