@@ -71,6 +71,8 @@
 #define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
 #define RUNNING 	DECODING "intake: 6: running command: "
 #define INVALID 	"worker: 3: intake process sent an invalid message\n"
+#define NOT_DONE(name)	"worker: 4: stream: " name ": not done after 8" \
+			    " seconds; ending without it\n"
 
 Suite * streamer_suite(void);
 void	setup_checked(void);
@@ -567,6 +569,20 @@ request_(const char *what)
 	(void)imsgbuf_flush(&channel);
 }
 
+/* It ends itself, or tells again and again that it waits. */
+static int
+finishes_(const char *what)
+{
+	child_send(&worker, STREAMER_FINISHED, (uint32_t)atoi(what), -1, NULL,
+	    0);
+	if (NULL != strstr(what, "ends"))
+		return (atoi(what));
+	for (;;) {
+		(void)poll(NULL, 0, 1);
+		progress_report(&worker, 0, "file ", "x");
+	}
+}
+
 static int
 stream_stand_in_(const char *what)
 {
@@ -579,6 +595,12 @@ stream_stand_in_(const char *what)
 		(void)raise(atoi(&what[6]));
 	if (0 == strncmp(what, "exit ", 5))
 		return (atoi(&what[5]));
+	if (0 == strcmp(what, "stuck")) {
+		for (;;)
+			(void)pause();
+	}
+	if (0 == strncmp(what, "finish ", 7))
+		(void)finishes_(&what[7]);
 	if (0 == strcmp(what, "noise") || 0 == strncmp(what, "request ", 8))
 		request_(0 == strcmp(what, "noise") ? what : &what[8]);
 	while (1 == imsgbuf_read(peer)) {
@@ -658,6 +680,8 @@ obey_(enum streamer_role requested)
 			continue;
 		} else if (0 == strncmp(order, "waits ", 6))
 			progress_report(&worker, 0, &order[6], "");
+		else if (0 == strcmp(order, "finish"))
+			child_send(&worker, STREAMER_FINISHED, 0, -1, NULL, 0);
 		else if (0 == strcmp(order, "decoder")) {
 			(void)snprintf(path, sizeof(path), DECODER_FIFO,
 			    num[0]++);
@@ -742,6 +766,8 @@ stand_in_(int argc, char *argv[])
 		return (atoi(&what[5]));
 	if (0 == strcmp(what, "wait"))
 		return (stream_stand_in_(""));
+	if (0 == strncmp(what, "finish ", 7))
+		return (finishes_(&what[7]));
 	log_set_verbosity(cfg_get_program_verbosity());
 	if (0 == strcmp(what, "tracks"))
 		return (0 == track_(TRACK, 0) && 0 == track_(TRACK, 0) ? 0 :
@@ -988,6 +1014,54 @@ START_TEST(test_streamer_status)
 	expect_end_("", 5, "");
 	stream_does_("exit 0");
 	expect_end_("wait", 0, "");
+}
+END_TEST
+
+static int
+clock_quick_(clockid_t id, struct timespec *ts)
+{
+	int	ret = clock_gettime(id, ts);
+
+	ts->tv_sec *= 100;
+	ts->tv_sec += ts->tv_nsec / 10000000;
+	ts->tv_nsec = ts->tv_nsec % 10000000 * 100;
+
+	return (ret);
+}
+
+static int
+poll_quick_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	return (poll(fds, num, 0 < timeout ? 1 + timeout / 100 : timeout));
+}
+
+/* Whoever isn't through 8 s after the programme's end is stuck. */
+START_TEST(test_streamer_finished)
+{
+	streamer_libc.clock_gettime = clock_quick_;
+	streamer_libc.poll = poll_quick_;
+	expect_end_("finish 0 ends", 0, "");
+	stream_does_("stuck");
+	expect_end_("finish 0 ends", 0, NOT_DONE("default"));
+	expect_end_("finish 0", 0, NOT_DONE("default"));
+	expect_end_("finish 1", 1, NOT_DONE("default"));
+
+	num_streams = 3;
+	ck_assert_int_eq(setenv(SECOND_ENV, "", 1), 0);
+	expect_end_("finish 0 ends", 0, NOT_DONE("default") NOT_DONE("third"));
+	ck_assert_int_eq(setenv(STREAM_ENV, "", 1), 0);
+	ck_assert_int_eq(setenv(SECOND_ENV, "stuck", 1), 0);
+	expect_end_("finish 0 ends", 0, NOT_DONE("second"));
+	ck_assert_int_eq(setenv(SECOND_ENV, "exit 5", 1), 0);
+	expect_end_("finish 0 ends", 5, "");
+
+	/* The next run knows nothing of it, and only the intake may say so. */
+	num_streams = 1;
+	stream_does_("exit 0");
+	expect_end_("wait", 0, "");
+	stream_does_("finish 0");
+	expect_end_("wait", 1,
+	    "worker: 3: stream process sent an invalid message\n");
 }
 END_TEST
 
@@ -1590,6 +1664,7 @@ enum event {
 	EVENT_INTAKE_WAITS,
 	EVENT_STREAM_WAITS,
 	EVENT_SECOND_WAITS,
+	EVENT_FINISHED,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
 	EVENT_SECOND_ENDS,
@@ -1654,8 +1729,11 @@ static struct {
 	int		 is_alive[NUM_PROCESSES];
 	int		 is_waiting[NUM_PROCESSES];
 	int		 is_late;
+	int		 is_over;	/* what still runs has to end */
+	long		 finished_s;	/* or -1 */
 	long		 now_s;
 	int		 seconds_away;	/* before both events are seen */
+	int		 seconds_before;	/* the second event */
 	char		 warnings[256];
 	int		 has_control;
 	int		 all_killed;
@@ -1851,6 +1929,13 @@ model_do_(enum event event)
 		model_wait_for_reply_();
 		model.is_waiting[who] = 1;
 		break;
+	case EVENT_FINISHED:
+		if (!model.is_alive[STREAMER_INTAKE])
+			break;
+		model_order_(STREAMER_INTAKE, "finish");
+		model_wait_for_reply_();
+		model.finished_s = model.now_s;
+		break;
 	case EVENT_OLD_ENDS:
 		if (NUM_OLD >= model.num_pids - model.num_processes)
 			break;
@@ -1937,10 +2022,30 @@ model_be_late_(void)
 	}
 }
 
+static void
+model_be_over_(void)
+{
+	size_t	len;
+	int	i;
+
+	model.is_over = 1;
+	model.now_s = model.finished_s + STREAMER_LAG_S;
+	if (0 < model.seconds_before)
+		model_expect_warning_("still waiting", waits[STREAMER_STREAM]);
+	for (i = STREAMER_STREAM; i < model.num_processes; i++) {
+		len = strlen(model.warnings);
+		if (model.is_alive[i])
+			(void)snprintf(&model.warnings[len],
+			    sizeof(model.warnings) - len, NOT_DONE("%s"),
+			    stream_names[i - STREAMER_STREAM]);
+	}
+}
+
 static int
 model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 {
-	int	ret;
+	const int	is_finishing = 0 <= model.finished_s;
+	int		ret, report_s = 10;
 
 	while (0 >= (ret = poll(fds, num, 0))) {
 		if (0 > ret)
@@ -1955,7 +2060,19 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 			}
 			model_check_programs_();
 		}
-		ck_assert_int_eq(timeout, model.is_late ? -1 : 10000);
+		if (model.is_over) {
+			ck_assert_int_eq(timeout, 0);
+			return (0);
+		}
+		if (is_finishing)
+			report_s -= model.seconds_before;
+		ck_assert_int_eq(timeout, model.is_late ? -1 : 1000 *
+		    (is_finishing && STREAMER_LAG_S < report_s ?
+		    STREAMER_LAG_S : report_s));
+		if (model.num_done == model.num_events && is_finishing) {
+			model_be_over_();
+			return (0);
+		}
 		if (model.num_done == model.num_events && !model.is_late) {
 			model_be_late_();
 			return (0);
@@ -1966,6 +2083,8 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 			model_do_(EVENT_SECOND_ENDS);
 			continue;
 		}
+		if (model.num_done == model.num_events - 1)
+			model.now_s += model.seconds_before;
 		model_do_(model.events[model.num_done++]);
 		if (0 < model.at_once && model.at_once == model.num_done) {
 			model_do_(model.events[model.num_done++]);
@@ -2018,7 +2137,7 @@ model_is_right_(int ret, const char *logged)
 	}
 
 	for (i = 0; i < model.num_processes; i++) {
-		if (model.is_alive[i])
+		if (model.is_alive[i] && !model.is_over)
 			return (0);
 	}
 
@@ -2038,7 +2157,8 @@ try_events_(const enum event *before, int num_before, int first, int second,
 	for (i = 0; i < NUM_PROCESSES; i++)
 		model.is_alive[i] = i < model.num_processes;
 	memset(model.is_waiting, 0, sizeof(model.is_waiting));
-	model.is_late = 0;
+	model.is_late = model.is_over = 0;
+	model.finished_s = -1;
 	model.warnings[0] = '\0';
 	memset(model.num_asked, 0, sizeof(model.num_asked));
 	memset(model.has_ended, 0, sizeof(model.has_ended));
@@ -2177,6 +2297,7 @@ START_TEST(test_streamer_event_pairs)
 	stream_does_("obey");
 	process_libc.fork = model_fork_;
 	progress_libc.clock_gettime = model_clock_gettime_;
+	streamer_libc.clock_gettime = model_clock_gettime_;
 	streamer_libc.kill = model_kill_;
 	streamer_libc.poll = model_poll_;
 	num_streams = is_second ? 2 : 1;
@@ -2199,6 +2320,71 @@ START_TEST(test_streamer_event_pairs)
 }
 END_TEST
 
+static int	timeouts[3];
+static int	num_timeouts;
+
+/* From 100.9 s on, 7.5 s later for two looks, and then 1 s more. */
+static int
+clock_exact_(clockid_t id, struct timespec *ts)
+{
+	static const struct timespec	looks[] = {
+		{ 100, 900000000L }, { 108, 400000000L },
+		{ 108, 400000000L }, { 109, 400000000L }
+	};
+	static int			num_looks;
+
+	(void)id;
+	*ts = looks[num_looks];
+	if (3 > num_looks)
+		num_looks++;
+
+	return (0);
+}
+
+/* Nobody waits for real once the programme is over. */
+static int
+poll_exact_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	if (10000 != timeout && 3 > num_timeouts)
+		timeouts[num_timeouts++] = timeout;
+
+	return (poll(fds, num, 10000 != timeout ? 0 : timeout));
+}
+
+START_TEST(test_streamer_finished_exactly)
+{
+	model.now_s = 100;
+	progress_libc.clock_gettime = model_clock_gettime_;
+	streamer_libc.clock_gettime = clock_exact_;
+	streamer_libc.poll = poll_exact_;
+	stream_does_("stuck");
+	expect_end_("finish 0", 0, NOT_DONE("default"));
+	ck_assert_int_eq(num_timeouts, 2);
+	ck_assert_int_eq(timeouts[0], 500);
+	ck_assert_int_eq(timeouts[1], 0);
+}
+END_TEST
+
+/* A minute passes after the first look, and all processes end meanwhile. */
+static int
+clock_away_(clockid_t id, struct timespec *ts)
+{
+	static int	num_looks;
+	siginfo_t	info;
+	int		i, ret = clock_gettime(id, ts);
+
+	if (0 == num_looks++)
+		return (ret);
+	for (i = 0; i < model.num_pids; i++) {
+		while (0 > waitid(P_PID, (id_t)model.pids[i], &info,
+		    WEXITED | WNOWAIT) && EINTR == errno)
+			;
+	}
+	ts->tv_sec += 60;
+
+	return (ret);
+}
+
 /* The worker was stopped, and reads first what it has missed. */
 START_TEST(test_streamer_was_away)
 {
@@ -2211,7 +2397,19 @@ START_TEST(test_streamer_was_away)
 	model.seconds_away = 60;
 	try_events_(NULL, 0, EVENT_INTAKE_WAITS, EVENT_STREAM_WAITS, 1);
 	model.seconds_away = 0;
+	streamer_libc.clock_gettime = model_clock_gettime_;
+	model.seconds_before = 3;
+	try_events_(NULL, 0, EVENT_STREAM_WAITS, EVENT_FINISHED, 0);
+	model.seconds_before = 10;
+	try_events_(NULL, 0, EVENT_STREAM_WAITS, EVENT_FINISHED, 0);
+	model.seconds_before = 0;
 	model_close_();
+
+	streamer_libc.poll = poll;
+	streamer_libc.clock_gettime = clock_away_;
+	model.num_pids = 0;
+	stream_does_("exit 0");
+	expect_end_("finish 0 ends", 0, "");
 }
 END_TEST
 
@@ -2234,6 +2432,8 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_dies);
 	tcase_add_test(tc_streamer, test_streamer_status);
+	tcase_add_test(tc_streamer, test_streamer_finished);
+	tcase_add_test(tc_streamer, test_streamer_finished_exactly);
 	tcase_add_test(tc_streamer, test_streamer_outlives_program);
 	tcase_add_test(tc_streamer, test_streamer_asked);
 	tcase_add_test(tc_streamer, test_streamer_invalid);

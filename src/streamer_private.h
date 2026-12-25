@@ -20,10 +20,12 @@
 #include <sys/types.h>
 
 #include <poll.h>
+#include <time.h>
 
 struct streamer_libc {
 	int	(*kill)(pid_t, int);
 	int	(*poll)(struct pollfd *, nfds_t, int);
+	int	(*clock_gettime)(clockid_t, struct timespec *);
 };
 
 #ifdef EZ_TEST_HOOKS

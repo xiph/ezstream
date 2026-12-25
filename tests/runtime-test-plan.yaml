@@ -1554,7 +1554,6 @@ scenarios:
             connection, and the first one on schedule; the second one's second
             connection receives exactly the last two, in sync with the first"
       - id: connection-lost-for-good
-        status: will-change
         config:
           format: "MP3, for all streams and encoders"
           more_streams: "as above, and then a third one, with the first server
@@ -1564,18 +1563,16 @@ scenarios:
         run:
           second_server: {drop_after_bytes: 40000,
             answer_delay_after_drop: "longer than the run"}
-          signals: "TERM once the first server's connections have been closed
-            for 1 s"
         expect:
           exit: 0
-          log_count: {"streaming: ": 3, "reconnect: .*success": 0}
+          log_count: {"streaming: ": 3, "reconnect: .*success": 0,
+            "stream: two: not done after 8 seconds; ending without it": 1}
           server: "the first receives exactly all three tracks on each of its
             two connections. A control run at the same time loses no
             connection. By how much its data and metadata updates arrive
             earlier or later changes by less than 0.5 s during the run"
+          duration_s: "8 to 9.5 after the first server's connections are closed"
           processes_left: none
-          notes: "until TERM, ezstream waits for the second server. Multi-output
-            story 7 ends it by itself, with a warning"
       - id: server-stalls
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, three times"}
@@ -1591,25 +1588,21 @@ scenarios:
             ezstream's send blocks only during the second one, for more than
             0.5 s"
       - id: server-stops-reading
-        status: will-change
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, four times"}
-        run:
-          second_server: "small_buffers; reads nothing from second 1.5 on"
-          signals: "TERM once the first server's connections have been closed
-            for 1 s"
+        run: {second_server: "small_buffers; reads nothing from second 1.5 on"}
         expect:
           exit: 0
           log_count: {"streaming: ": 4,
             "stream: two: late; going on without it": 1,
-            "running command: .*/enc.sh two": 2}
+            "running command: .*/enc.sh two": 2,
+            "stream: two: not done after 8 seconds; ending without it": 1}
           server: "the first compares with a control run as in
             connection-lost-for-good, but the limit is 0.85 s: the others wait
             for 0.5 s, the programs need their time, and a metadata update
             usually comes up to 0.1 s before its track"
+          duration_s: "as in connection-lost-for-good"
           processes_left: none
-          notes: "until TERM, ezstream waits for the second server. Multi-output
-            story 7 ends it by itself, with a warning"
       - id: server-reads-slowly
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, four times"}
@@ -1638,22 +1631,49 @@ scenarios:
           notes: "libshout drops the MP3 frame that the skip has cut, and with
             it up to 1 KiB of the fourth track"
       - id: server-stops-reading-usr1
-        status: will-change
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, four times"}
         run:
           second_server: "small_buffers; reads nothing from second 1.5 on"
-          signals: "USR1 at 4.5 s, and TERM once the first server's connections
-            have been closed for 1 s"
+          signals: "USR1 at 4.5 s"
         expect:
           exit: 0
           log_count: {"streaming: ": 4,
-            "stream: two: late; going on without it": 1}
+            "stream: two: late; going on without it": 1,
+            "stream: two: not done after 8 seconds; ending without it": 1}
           server: "the first receives the first track, a part of the second one,
             and all of the others on each connection. The third track begins
             less than 0.85 s after USR1"
+          duration_s: "as in connection-lost-for-good"
           processes_left: none
-          notes: "as server-stops-reading"
+      - id: server-late-at-the-end
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, twice"}
+        run: {second_server: "small_buffers; reads nothing from second 1.5 to
+          9"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2,
+            "stream: two: late; going on without it": 1,
+            "ending without it": 0}
+          server: "both receive exactly both tracks on each connection. The
+            first one's are closed before the second server reads again"
+          duration_s: "less than 1.5 after the second server reads again"
+      - id: metadata-unanswered
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        run: {second_server: {metadata_delay: "longer than the run"}}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3,
+            "stream: two: late; going on without it": 1,
+            "stream: two: not done after 8 seconds; ending without it": 1}
+          server: "the first compares with a control run as in
+            server-stops-reading; the second receives no data"
+          duration_s: "as in connection-lost-for-good"
+          processes_left: none
+          notes: "with a longer track, the others would run dry within it, see
+            multi-output story 7, part 7b"
       - id: encoder-ends-early
         files:
           dec.sh: |
@@ -1699,22 +1719,18 @@ scenarios:
           log_count: {"streaming: ": 0}
           server: "no data"
       - id: first-connection-unanswered
-        status: will-change
-        run:
-          second_server: {answer_delay: "longer than the run"}
-          signals: "TERM once the first server's connection has been closed for
-            1 s"
+        run: {second_server: {answer_delay: "longer than the run"}}
         expect:
           exit: 0
           log_count: {"streaming: ": 3,
             "stream: two: not connected; starting without it": 1,
+            "stream: two: not done after 8 seconds; ending without it": 1,
             "running command: .*/enc.sh two": 0}
           server: "the first receives exactly all three tracks. Its data begins 8
             to 8.5 s after the log says that it is connected, and compares with
             a control run at the same time as in connection-lost-for-good"
+          duration_s: "as in connection-lost-for-good"
           processes_left: none
-          notes: "until TERM, ezstream waits for the second server. Multi-output
-            story 7 ends it by itself, with a warning"
       - id: first-connection-late
         files: {list.m3u: "{media:tone4.ogg}\n{media:A.ogg}\n"}
         run: {second_server: "answers its first connection after 9 s, and all

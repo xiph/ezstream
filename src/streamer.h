@@ -40,7 +40,13 @@ enum streamer_kind {
 /* Far more than any command that a system runs. */
 #define STREAMER_MSG_MAX	(1024 * 1024)
 
-/* A descriptor that comes with a request is the program's standard input. */
+/* How late a server may make its stream. */
+#define STREAMER_LAG_S		8
+
+/*
+ * A descriptor that comes with a request is the program's standard input. Once
+ * the programme is over, the intake process says how ezstream has to end.
+ */
 enum streamer_msg {
 	STREAMER_PEER,
 	STREAMER_DECODE,
@@ -48,6 +54,7 @@ enum streamer_msg {
 	STREAMER_METADATA,
 	STREAMER_PLAYLIST,
 	STREAMER_WAITS,
+	STREAMER_FINISHED,
 	STREAMER_REFUSED,
 	STREAMER_FAILED,
 	STREAMER_STARTED,

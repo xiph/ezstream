@@ -57,7 +57,6 @@
 #define INTAKE_MAX_ERRORS	100
 #define INTAKE_PATIENCE_S	2
 #define INTAKE_SYNC_MS		500
-#define INTAKE_LAG_S		8
 
 #define INTAKE_NUM_FDS(num)	((num) + 4 + (num))
 
@@ -217,6 +216,7 @@ static enum intake_result
 		intake_next_(struct intake *, const char **);
 static enum intake_result
 		intake_walk_(struct intake *);
+static int	intake_has_rest_(const struct intake_stream *);
 static enum intake_result
 		intake_wait_for_late_(struct intake *);
 static void	intake_wait_for_end_(struct intake *);
@@ -594,7 +594,7 @@ intake_wait_for_connections_(struct intake *s)
 	if (!intake_lacks_connection_(s))
 		return (ret);
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &due);
-	due.tv_sec += INTAKE_LAG_S;
+	due.tv_sec += STREAMER_LAG_S;
 	while (INTAKE_OK == ret && intake_lacks_connection_(s) &&
 	    0 < (left = intake_ms_until_(&due)))
 		ret = intake_turn_(s, left);
@@ -1274,18 +1274,31 @@ intake_walk_(struct intake *s)
 	return (INTAKE_FAILED);
 }
 
+static int
+intake_has_rest_(const struct intake_stream *stream)
+{
+	return (intake_is_left_out_(stream) && !stream->is_skipped &&
+	    !stream->has_gone);
+}
+
 /* The rest of the last track holds up nobody. */
 static enum intake_result
 intake_wait_for_late_(struct intake *s)
 {
-	enum intake_result	 ret = INTAKE_OK;
-	struct intake_stream	*stream;
-	size_t			 i;
+	enum intake_result	ret = INTAKE_OK;
+	size_t			i, num = 0;
 
+	for (i = 0; i < s->num_streams; i++)
+		num += (size_t)intake_has_rest_(&s->streams[i]);
+	if (0 == num)
+		return (INTAKE_OK);
+	s->is_ending = 1;
 	for (i = 0; i < s->num_streams; i++) {
-		stream = &s->streams[i];
-		while (INTAKE_OK == ret && !stream->is_skipped &&
-		    intake_is_left_out_(stream))
+		if (!intake_has_rest_(&s->streams[i]))
+			(void)shutdown(s->streams[i].channel->fd, SHUT_WR);
+	}
+	for (i = 0; i < s->num_streams; i++) {
+		while (INTAKE_OK == ret && intake_has_rest_(&s->streams[i]))
 			ret = intake_turn_(s, -1);
 	}
 
@@ -1363,9 +1376,14 @@ intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 		if (cfg_intake_get_stream_once(s->cfg))
 			break;
 	}
+	/* The worker limits how long the rest takes. */
+	if (INTAKE_OK == ret || INTAKE_FAILED == ret)
+		child_send(worker, STREAMER_FINISHED, INTAKE_FAILED == ret, -1,
+		    NULL, 0);
 	if (INTAKE_OK == ret)
 		ret = intake_wait_for_late_(s);
-	if (INTAKE_FAILED == ret && !s->streams[0].has_track)
+	else if (INTAKE_FAILED == ret &&
+	    (!s->is_stdin || !s->streams[0].has_track))
 		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
 	program_exit(&s->programs);

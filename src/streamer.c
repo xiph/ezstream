@@ -54,7 +54,8 @@ static const
 #endif
 struct streamer_libc	 streamer_libc = {
 	kill,
-	poll
+	poll,
+	clock_gettime
 };
 
 static const struct {
@@ -76,6 +77,11 @@ static pid_t		*streamer_let_go;
 static size_t		streamer_num_let_go;
 static int		streamer_ended[2];
 static struct progress	streamer_progress;
+static struct {
+	int		 is_over;
+	int		 status;
+	struct timespec  since;
+}			streamer_programme;
 
 static void	streamer_child_ended_(int);
 static void	streamer_handle_children_(void (*)(int));
@@ -95,10 +101,14 @@ static void	streamer_start_program_(struct imsgbuf *, size_t,
 		    const char *, int);
 static void	streamer_let_go_(size_t);
 static int	streamer_answer_(struct imsgbuf *, struct imsg *);
+static int	streamer_note_finish_(struct imsg *);
 static int	streamer_obey_(struct imsgbuf *, size_t, struct imsg *);
 static int	streamer_read_(struct imsgbuf *, size_t);
 static int	streamer_end_child_(struct child *, int);
 static void	streamer_collect_(struct imsgbuf *);
+static int	streamer_ms_left_(void);
+static int	streamer_timeout_(void);
+static int	streamer_give_up_(const struct pollfd []);
 static int	streamer_wait_(struct child [], struct pollfd []);
 static int	streamer_supervise_(struct child [], const char *);
 static int	streamer_next_(struct imsgbuf *, struct imsg *);
@@ -406,14 +416,27 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 }
 
 static int
+streamer_note_finish_(struct imsg *msg)
+{
+	streamer_programme.is_over = 1;
+	streamer_programme.status = 0 != imsg_get_id(msg);
+	(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC,
+	    &streamer_programme.since);
+
+	return (1);
+}
+
+static int
 streamer_obey_(struct imsgbuf *channel, size_t who, struct imsg *msg)
 {
 	if (STREAMER_WAITS == imsg_get_type(msg))
 		return (progress_receive(&streamer_progress, who, msg));
-	if (STREAMER_INTAKE == who)
-		return (streamer_answer_(channel, msg));
+	if (STREAMER_INTAKE != who)
+		return (-1);
+	if (STREAMER_FINISHED == imsg_get_type(msg))
+		return (streamer_note_finish_(msg));
 
-	return (-1);
+	return (streamer_answer_(channel, msg));
 }
 
 static int
@@ -473,10 +496,52 @@ streamer_end_child_(struct child *c, int is_valid)
 	return (1);
 }
 
+static int
+streamer_ms_left_(void)
+{
+	const struct timespec	*const since = &streamer_programme.since;
+	struct timespec 	 now;
+	long long		 ms;
+
+	if (!streamer_programme.is_over)
+		return (-1);
+	(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC, &now);
+	ms = (long long)(now.tv_sec - since->tv_sec) * 1000 +
+	    (now.tv_nsec - since->tv_nsec) / 1000000;
+
+	return (STREAMER_LAG_S * 1000 > ms ?
+	    (int)(STREAMER_LAG_S * 1000 - ms) : 0);
+}
+
+static int
+streamer_timeout_(void)
+{
+	const int	left = streamer_ms_left_();
+	const int	timeout = progress_timeout(&streamer_progress);
+
+	return (0 > left || (0 <= timeout && timeout < left) ? timeout :
+	    left);
+}
+
+static int
+streamer_give_up_(const struct pollfd fds[])
+{
+	size_t	i;
+
+	for (i = 0; i < streamer_num_streams; i++) {
+		if (0 <= fds[STREAMER_STREAM + i].fd)
+			log_warning("stream: %s: not done after %d seconds; ending without it",
+			    streamer_streams[i], STREAMER_LAG_S);
+	}
+
+	return (streamer_programme.status);
+}
+
 /*
  * A process that loses another one ends with 0, so the first status that
  * isn't says what happened. Without control, nobody could end ezstream any
- * more, so everything ends.
+ * more, so everything ends. This process may have been stopped, so it reads
+ * once more before it gives up.
  */
 static int
 streamer_wait_(struct child c[], struct pollfd fds[])
@@ -485,7 +550,7 @@ streamer_wait_(struct child c[], struct pollfd fds[])
 	struct pollfd	*const control = &fds[num];
 	struct pollfd	*const ended = &fds[num + 1];
 	size_t		i, left = num;
-	int		ret, status = 0;
+	int		ret, status = 0, is_due = 0;
 
 	for (i = 0; i < num; i++) {
 		fds[i].fd = c[i].channel.fd;
@@ -497,8 +562,13 @@ streamer_wait_(struct child c[], struct pollfd fds[])
 	ended->fd = streamer_ended[0];
 	ended->events = POLLIN;
 	while (0 < left && 0 == status) {
+		if (is_due) {
+			status = streamer_give_up_(fds);
+			break;
+		}
+		is_due = 0 == streamer_ms_left_();
 		ret = streamer_libc.poll(fds, (nfds_t)(num + 2),
-		    progress_timeout(&streamer_progress));
+		    streamer_timeout_());
 		if (0 == ret)
 			progress_check(&streamer_progress);
 		if (0 >= ret)
@@ -635,6 +705,7 @@ streamer_run(const char *path, const char *const *streams, size_t num)
 	    sizeof(*streamer_programs));
 	c = xcalloc(streamer_num_children, sizeof(*c));
 	progress_start(&streamer_progress, streamer_num_children);
+	streamer_programme.is_over = 0;
 	ret = streamer_supervise_(c, path);
 	progress_stop(&streamer_progress);
 	xfree(c);

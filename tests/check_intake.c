@@ -139,6 +139,7 @@ static int			 num_written;
 static int			 leaves_job;
 static int			 answers;
 static int			 num_requests;
+static int			 finished;	/* the status told, or -1 */
 static const char		*picks;
 static long			 pick_ms;
 static int			 num_clocks;
@@ -468,6 +469,11 @@ take_request_(struct imsg *msg)
 			    (char *)ibuf_data(&data));
 		(void)snprintf(&reports[strlen(reports)], sizeof(reports) -
 		    strlen(reports), "%s\n", report);
+		return;
+	}
+	if (STREAMER_FINISHED == imsg_get_type(msg)) {
+		ck_assert_int_eq(finished, -1);
+		finished = (int)imsg_get_id(msg);
 		return;
 	}
 	num_requests++;
@@ -877,6 +883,7 @@ run_with_(const struct script *other, const struct script_step *steps)
 	num_clocks = 0;
 	num_queries = 0;
 	num_requests = 0;
+	finished = -1;
 	num_messages = 0;
 	report[0] = reports[0] = '\0';
 	polled = NULL;
@@ -2611,7 +2618,9 @@ START_TEST(test_intake_streams_start)
 	    TRACK2(12000, "   2/2   ", "b", 12000) "12000 > hang-up\n");
 	expect_(in_time, 0, "5000 > 2 connected\n12999 > connected\n"
 	    TRACK2(12999, "   1/2   ", "a", 12999) "12999 > hang-up\n");
+	ck_assert_int_eq(finished, -1);
 	expect_(ends, 0, START "3000 > control ends\n");
+	ck_assert_int_eq(finished, -1);
 
 	use_streams_(3);
 	ck_assert_int_eq(run_(alone), 0);
@@ -3041,6 +3050,7 @@ START_TEST(test_intake_streams_on_time)
 		{ "ask 2", "2 on time" },
 		{ "4600", "2 ended at 4600" },
 		{ "track 2", "2 ended at 6000" },
+		{ "end 2", "2 hang-up" },
 		{ "6700", "HUP" },
 		{ "7000", "ended at 7000" },
 		{ NULL, NULL }
@@ -3059,7 +3069,7 @@ START_TEST(test_intake_streams_on_time)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "4000", "ended at 4000" },
-		{ "6000", "hang-up" },
+		{ "6000", "2 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	invalid[] = {
@@ -3087,8 +3097,10 @@ START_TEST(test_intake_streams_on_time)
 	    "4000 > ended at 4090\n4090 2 < ask\n4090 > 2 on time\n"
 	    "4590 2 < ask\n4600 > 2 ended at 4600\n"
 	    TRACK2(4600, "   2/2   ", "b", 4090) "4600 > 2 ended at 6000\n"
-	    "6000 < ask\n6500" LATE(CFG_DEFAULT) "6700 > HUP\n6700" REREAD
+	    "6000 < ask\n6500" LATE(CFG_DEFAULT) "6500 2 < end\n"
+	    "6500 > 2 hang-up\n6700 > HUP\n6700" REREAD
 	    "7000 > ended at 7000\n");
+	ck_assert_int_eq(finished, 0);
 	ck_assert_int_eq(run_(too_late), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n4590 2 < ask\n5090"
 	    LATE("second")), NULL);
@@ -3098,8 +3110,10 @@ START_TEST(test_intake_streams_on_time)
 	ck_assert_ptr_eq(strstr(script_trace(), "9000"), NULL);
 	write_list_("a");
 	ck_assert_int_eq(run_(gone), 0);
+	ck_assert_int_eq(finished, 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n4500" LATE("second")
-	    "6000 > hang-up\n"), NULL);
+	    "4500 < end\n6000 > 2 hang-up\n"), NULL);
+	ck_assert_ptr_eq(strstr(script_trace(), "stuck"), NULL);
 	ck_assert_int_eq(run_(invalid), 1);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n6000 > 2 invalid\n"
 	    "6000 log 3: the stream process sent an invalid message\n"), NULL);
@@ -3145,8 +3159,8 @@ START_TEST(test_intake_streams_late_refresh)
 	ck_assert_int_eq(run_(steps), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n3000 > ended at 5000\n"
 	    QUERY(4000) "4000 < update T3\n4000 2 < update T3\n"
-	    "5000 2 < ask\n5500" LATE("second") "6000 > 2 ended at 6000\n"),
-	    NULL);
+	    "5000 2 < ask\n5500" LATE("second") "5500 < end\n"
+	    "6000 > 2 ended at 6000\n"), NULL);
 }
 END_TEST
 
@@ -3400,12 +3414,29 @@ START_TEST(test_intake_streams_give_up)
 		{ "end 2", "control ends" },
 		{ NULL, NULL }
 	};
+	const struct script_step	late[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "2 ended at 4000" },
+		{ "4200", "no list" },
+		{ "4200", "HUP" },
+		{ "end 2", "2 hang-up" },
+		{ "6000", "hang-up" },
+		{ NULL, NULL }
+	};
 
 	use_streams_(2);
 	write_list_("");
 	expect_(steps, 1, NOTHING2 "0 > 2 hang-up\n2000 > hang-up\n");
+	ck_assert_int_eq(finished, 1);
 	expect_(first, 1, NOTHING2 "0 > hang-up\n2000 > 2 hang-up\n");
 	expect_(asked, 1, NOTHING2 "0 > control ends\n");
+	write_list_("ab");
+	ck_assert_int_eq(run_(late), 1);
+	ck_assert_int_eq(finished, 1);
+	ck_assert_ptr_ne(strstr(script_trace(), "No such file or directory\n"
+	    "4500 < end\n4500 2 < end\n4500 > 2 hang-up\n"
+	    "6000 > hang-up\n"), NULL);
 }
 END_TEST
 
