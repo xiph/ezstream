@@ -1712,6 +1712,26 @@ scenarios:
             server-stops-reading; the second receives no data"
           duration_s: "as in connection-lost-for-good"
           processes_left: none
+      - id: stuck-server-memory
+        config:
+          format: "MP3, for both streams and encoders"
+          blocks: "as above for .mp3 files, and
+            <metadata><program>{dir}/meta.sh</program></metadata>"
+        files:
+          list.m3u: "{media:noise30.mp3}"
+          meta.sh: "prints a line of 4000 characters"
+        run:
+          second_server: {metadata_delay: "longer than the run"}
+          signals: "USR2 100 times, once the log says that the second stream is
+            late, each when the first server has the update before; then TERM"
+        expect:
+          exit: 0
+          log_count: {"stream: two: late; going on without it": 1,
+            "running command: .*/enc.sh two": 1}
+          server: "the first receives an update for each USR2"
+          notes: "from the first USR2 to the last, the intake process's own
+            memory grows by less than 256 KiB, a fifth of what the updates
+            take, no process has more descriptors, and the same programs run"
       - id: distant-server
         config: "as high-resolution; opusenc's stream has the first server, and
           lame's the second"

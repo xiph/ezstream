@@ -856,8 +856,10 @@ intake_query_(struct intake *s, const char *filename)
 	ret = intake_describe_(s, filename, &md);
 	if (NULL == md && INTAKE_OK == ret && !intake_is_over_(s))
 		log_warning("metadata update failed; keeping the current metadata");
-	for (i = 0; NULL != md && i < s->num_streams; i++)
-		sender_compose_metadata(s->streams[i].channel, md);
+	for (i = 0; NULL != md && i < s->num_streams; i++) {
+		if (s->streams[i].is_waited_for)
+			sender_compose_metadata(s->streams[i].channel, md);
+	}
 	mdata_destroy(&md);
 
 	return (ret);

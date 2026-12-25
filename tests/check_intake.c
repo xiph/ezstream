@@ -3217,10 +3217,41 @@ START_TEST(test_intake_streams_late_refresh)
 	write_list_("a");
 	ck_assert_int_eq(run_(steps), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n3000 > ended at 4900\n"
-	    QUERY(4000) "4000 < update T3\n4000 2 < update T3\n"
+	    QUERY(4000) "4000 2 < update T3\n"
 	    "4800 > 2 stuck\n4800 2 < ask\n5300" LATE("second")
 	    "5300 < end\n"
 	    "6000 > 2 ended at 6000\n"), NULL);
+}
+END_TEST
+
+/* Without the current track, a new title is of no use to a stream. */
+START_TEST(test_intake_streams_refresh)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "9000", "2 stuck" },
+		{ "13000", "USR2" },
+		{ "18000", "USR2" },
+		{ "20000", "2 ended at 9000" },
+		{ "20000", "3 connected" },
+		{ "23000", "USR2" },
+		{ "24000", "ended at 24000" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(3);
+	use_queries_(NULL, 0);
+	write_list_("a");
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n9000 2 < ask\n"
+	    "13000 > USR2\n" QUERY(13000)
+	    "13000 < update T2\n13000 2 < update T2\n"
+	    "17000" LATE("second") "17000 2 < skip\n"
+	    "18000 > USR2\n" QUERY(18000) "18000 < update T3\n"
+	    "20000 > 2 ended at 9000\n20000 > 3 connected\n"
+	    "23000 > USR2\n" QUERY(23000) "23000 < update T4\n"
+	    "24000 > ended at 24000\n"), NULL);
 }
 END_TEST
 
@@ -4245,9 +4276,11 @@ model_look_at_stream_(size_t i)
 		while (1 == imsgbuf_get(peer, &msg)) {
 			if (SENDER_TRACK == imsg_get_type(&msg))
 				model_take_track_(i, &msg);
-			else if (!model.streams[i].has_input)
-				;
-			else if (SENDER_ASK == imsg_get_type(&msg))
+			else if (!model.streams[i].has_input) {
+				if (SENDER_METADATA == imsg_get_type(&msg))
+					model.mistake =
+					    "a title without its track";
+			} else if (SENDER_ASK == imsg_get_type(&msg))
 				answer_(i, setups[pair_setup].is_much &&
 				    !model.streams[i].has_crashed ?
 				    SENDER_SHORT : SENDER_ON_TIME, 0);
@@ -4467,6 +4500,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_on_time);
 	tcase_add_test(tc_intake, test_intake_streams_late_slow_files);
 	tcase_add_test(tc_intake, test_intake_streams_late_refresh);
+	tcase_add_test(tc_intake, test_intake_streams_refresh);
 	tcase_add_test(tc_intake, test_intake_streams_late_usr1);
 	tcase_add_test(tc_intake, test_intake_streams_none_left);
 	tcase_add_test(tc_intake, test_intake_streams_late_three);
