@@ -96,7 +96,7 @@ struct intake_stream {
 	int		 fd;		/* of the track to send, or -1 */
 	int		 needs_raw_audio;
 	int		 is_waited_for;
-	int		 is_asked;
+	long long	 asked_at;	/* in ms, or 0 if it has answered */
 	int		 is_skipped;
 };
 
@@ -129,6 +129,8 @@ struct intake {
 	struct timespec  query_ended;
 };
 
+static long long
+		intake_ms_(const struct timespec *);
 static int	intake_ms_until_(const struct timespec *);
 static int	intake_ms_until_query_(const struct intake *);
 static int	intake_is_left_out_(const struct intake_stream *);
@@ -222,6 +224,12 @@ static enum intake_result
 static void	intake_wait_for_end_(struct intake *);
 static void	intake_init_stream_(struct intake *, struct intake_stream *,
 		    struct streamer_peer *);
+
+static long long
+intake_ms_(const struct timespec *t)
+{
+	return ((long long)t->tv_sec * 1000 + t->tv_nsec / 1000000);
+}
 
 static int
 intake_ms_until_(const struct timespec *due)
@@ -344,7 +352,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		stream->is_connected = 1;
 		return (0);
 	case SENDER_ON_TIME:
-		stream->is_asked = 0;
+		stream->asked_at = 0;
 		return (0);
 	case SENDER_ENDED:
 		s->stdin_ended = s->is_stdin;
@@ -546,11 +554,11 @@ intake_question_(struct intake *s)
 		stream = &s->streams[i];
 		if (!stream->is_waited_for)
 			continue;
-		if (stream->is_asked) {
+		if (0 != stream->asked_at) {
 			intake_go_on_without_(s, i);
 			continue;
 		}
-		stream->is_asked = 1;
+		stream->asked_at = intake_ms_(&s->asked_at);
 		child_compose(stream->channel, SENDER_ASK, 0, -1, NULL, 0);
 	}
 }
@@ -997,7 +1005,7 @@ intake_start_time_(const struct intake *s)
 		return (s->next);
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 
-	return ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+	return (intake_ms_(&now));
 }
 
 static int
@@ -1024,7 +1032,7 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start,
 	}
 	stream->has_track = 1;
 	stream->is_waited_for = 1;
-	stream->is_asked = 0;
+	stream->asked_at = 0;
 	stream->is_skipped = 0;
 
 	return (0);
