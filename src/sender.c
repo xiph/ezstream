@@ -83,6 +83,7 @@ struct sender {
 	int		 connected;
 	unsigned int	 attempts;
 	struct timespec  next_attempt;
+	long long	 active_at;	/* in ms: connected, or sent a piece */
 
 	/* In ms: what libshout said last, when, and how far its time is off. */
 	int		 delay;
@@ -103,6 +104,9 @@ static char *	sender_pack_track_(long long, const char *, mdata_t, size_t *);
 static void	sender_forget_(struct sender *);
 static void	sender_end_track_(struct sender *, enum sender_msg);
 static void	sender_move_(struct sender *, long long);
+static long long
+		sender_silence_(const struct sender *, long long);
+static void	sender_connect_anew_(struct sender *, long long);
 static void	sender_start_track_(struct sender *, const char *, mdata_t);
 static int	sender_receive_track_(struct sender *, struct imsg *);
 static int	sender_receive_metadata_(struct sender *, struct imsg *);
@@ -234,6 +238,28 @@ sender_move_(struct sender *s, long long start)
 	s->due = start;
 }
 
+/* By the time that a track is due, how long there will be nothing to send. */
+static long long
+sender_silence_(const struct sender *s, long long start)
+{
+	const long long now = sender_now_();
+	const long long since = s->active_at < s->due ? s->due : s->active_at;
+
+	return ((now < start ? start : now) - since);
+}
+
+/* libshout's time starts over with every connection. */
+static void
+sender_connect_anew_(struct sender *s, long long start)
+{
+	log_notice("nothing to send for %.1f seconds; connecting anew: %s",
+	    (double)sender_silence_(s, start) / 1000, s->server);
+	s->connected = 0;
+	s->attempts = 0;
+	s->begun = 0;
+	s->due = start;
+}
+
 static void
 sender_start_track_(struct sender *s, const char *position, mdata_t md)
 {
@@ -267,6 +293,7 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 	long long	 start;
 	const char	*position, *end;
 	size_t		 left;
+	uint32_t	 most;
 	mdata_t 	 md = NULL;
 	int		 fd;
 
@@ -289,7 +316,11 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 	}
 	if (0 <= fd) {
 		s->input = fd;
-		sender_move_(s, start);
+		most = imsg_get_id(msg);
+		if (0 < most && most <= sender_silence_(s, start))
+			sender_connect_anew_(s, start);
+		else
+			sender_move_(s, start);
 	}
 	if (0 <= s->input)
 		sender_start_track_(s, position, md);
@@ -498,6 +529,7 @@ sender_send_piece_(struct sender *s)
 		return;
 	}
 
+	s->active_at = sender_now_();
 	sender_ask_(s);
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
@@ -519,6 +551,7 @@ sender_connect_(struct sender *s)
 	}
 	log_notice("connected: %s", s->server);
 	s->connected = 1;
+	s->active_at = sender_now_();
 	child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
 
 	return (0);
@@ -544,12 +577,17 @@ sender_reconnect_(struct sender *s)
 	if (0 == stream_connect(s->stream)) {
 		log_notice("reconnect: %s: success", host);
 		s->connected = 1;
+		s->active_at = sender_now_();
 		child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
 		return (1);
 	}
 	if (0 < most && s->attempts >= most) {
 		log_warning("reconnect failed: giving up");
 		return (-1);
+	}
+	if (0 <= s->input) {
+		s->due = 0;
+		sender_end_track_(s, SENDER_LOST);
 	}
 	(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &s->next_attempt);
 	s->next_attempt.tv_sec += SENDER_RETRY_S;
@@ -673,8 +711,8 @@ sender_loop_(struct sender *s)
 }
 
 int
-sender_compose_track(struct imsgbuf *channel, int fd, long long start,
-    const char *position, mdata_t md)
+sender_compose_track(struct imsgbuf *channel, int fd, uint32_t most_silent,
+    long long start, const char *position, mdata_t md)
 {
 	char	*data;
 	size_t	 len;
@@ -686,7 +724,7 @@ sender_compose_track(struct imsgbuf *channel, int fd, long long start,
 		xfree(data);
 		return (-1);
 	}
-	child_compose(channel, SENDER_TRACK, 0, fd, data, len);
+	child_compose(channel, SENDER_TRACK, most_silent, fd, data, len);
 	xfree(data);
 
 	return (0);

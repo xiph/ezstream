@@ -1653,6 +1653,43 @@ scenarios:
             earlier or later changes by less than 0.5 s during the run"
           duration_s: "8 to 9.5 after the first server's connections are closed"
           processes_left: none
+      - id: silent-source-dropped
+        files:
+          list.m3u: "{media:tone14.ogg}\n{media:tone4.ogg}\n"
+          dec.sh: "prints its argument, and then as much data as raw video has,
+            8 MB for each second of the track"
+          enc.sh: |
+            #!/bin/sh
+            read -r track
+            cat "$track"
+            exec cat >/dev/null
+        run:
+          server: {drop_after_bytes: 4000}
+          both_servers: "drop a source that has sent nothing for 10 s, as
+            Icecast does with its shipped configuration"
+        expect:
+          exit: 0
+          log_count: {"connecting anew": 1, "stream: default: back after": 1}
+          server: "the first one's connection for the second track receives
+            exactly {media:tone4.ogg}, in sync with the second one, whose only
+            connection receives exactly both tracks"
+          notes: "with that much data, ezstream can't find the place of a stream
+            that has lost its connection, so it waits for the next track. It is
+            silent meanwhile, and its server drops it. The bitrate is so low
+            that a track's programs start 2 s before it is due"
+      - id: silent-between-tracks
+        config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
+        files:
+          prog.sh: "prints {media:A.ogg}, then after 11 s {media:tone4.ogg}, and
+            then nothing"
+        run: {both_servers: "as in silent-source-dropped"}
+        expect:
+          exit: 0
+          log_count: {"connecting anew": 2}
+          server: "each receives exactly {media:A.ogg} on one connection and
+            {media:tone4.ogg} on another, which begins at the same time"
+          notes: "the second track is overdue by then, so all of it is sent at
+            once"
       - id: all-connections-lost
         files: {list.m3u: "{media:tone10.ogg}\n{media:tone8.ogg}\n{media:A.ogg}\n"}
         run: {both_servers: {drop_after_bytes: 4000, answer_delay_after_drop:
@@ -2016,6 +2053,17 @@ scenarios:
           processes_left: none
           notes: "multi-output story 16 lets the others continue"
 
+  - id: one-stream-stays-connected
+    title: One stream alone keeps its connection, however long it is silent
+    refs: ["multi-output story 10", "R5.1"]
+    status: expected
+    config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
+    files:
+      prog.sh: "prints {media:A.ogg}, then after 11 s {media:tone4.ogg}, and
+        then nothing"
+    expect:
+      exit: 0
+      server: "one connection receives exactly both tracks"
   - id: encoder-reads-files
     title: An encoder with <file_ext> reads the files itself, without a decoder
     refs: ["GH#45"]

@@ -17,6 +17,8 @@
 #ifndef EZ_SENDER_H
 #define EZ_SENDER_H
 
+#include <stdint.h>
+
 #include "mdata.h"
 #include "stream.h"
 
@@ -26,7 +28,10 @@ struct imsgbuf;
  * Every track that comes with a descriptor gets one answer: it has ended, the
  * server has refused its metadata, or the connection was lost. A track
  * without one goes on with the same data. The answer says when the next track
- * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0.
+ * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0. The ID of
+ * a track says for how many ms a connection may have had nothing to send until
+ * then, or 0 for any time: after that, the server may have dropped it, which
+ * libshout doesn't tell, so the stream process connects anew.
  *
  * Asked during a track, a stream process says once that it is on time, as soon
  * as no audio is waiting that is due, or that it is short, if none is waiting.
@@ -45,8 +50,8 @@ enum sender_msg {
 	SENDER_SHORT
 };
 
-int	sender_compose_track(struct imsgbuf *, int, long long, const char *,
-	    mdata_t);
+int	sender_compose_track(struct imsgbuf *, int, uint32_t, long long,
+	    const char *, mdata_t);
 void	sender_compose_metadata(struct imsgbuf *, mdata_t);
 
 int	sender_run(stream_t, struct imsgbuf *, struct imsgbuf *);

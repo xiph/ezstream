@@ -802,6 +802,13 @@ take_start_(size_t i, struct ibuf *data)
 	return (start);
 }
 
+/* After that, a stream process has to connect anew. */
+static void
+check_limit_(struct imsg *msg)
+{
+	script_int_eq((int)imsg_get_id(msg), 1 < num_streams ? 9000 : 0);
+}
+
 static void
 note_track_(size_t i, struct imsg *msg)
 {
@@ -812,6 +819,7 @@ note_track_(size_t i, struct imsg *msg)
 	size_t		 len;
 	int		 fd = imsg_get_fd(msg);
 
+	check_limit_(msg);
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 	if (1 < num_streams)
 		(void)snprintf(at, sizeof(at), " at %lld",
@@ -5688,6 +5696,7 @@ model_take_track_(size_t i, struct imsg *msg)
 	const char	*position;
 	size_t		len;
 
+	check_limit_(msg);
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 	start = take_start_(i, &data);
 	position = ibuf_data(&data);

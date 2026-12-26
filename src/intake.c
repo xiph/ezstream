@@ -63,6 +63,12 @@
 #define INTAKE_NEED_MS		1000
 #define INTAKE_PAUSE_MS		8000
 
+/*
+ * Icecast drops a source that is silent for 10 s, unless it is configured
+ * otherwise, and a healthy stream may wait for STREAMER_LAG_S.
+ */
+#define INTAKE_SILENCE_MS	9000
+
 /* A second of 8 channels with 192 kHz and 32 bit, the most that is sound. */
 #define INTAKE_RATE_MAX		(8 * 4 * 192000)
 
@@ -1305,7 +1311,8 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start)
 		}
 	}
 	intake_describe_position_(s, position, sizeof(position));
-	if (0 > sender_compose_track(stream->channel, fd, start, position,
+	if (0 > sender_compose_track(stream->channel, fd,
+	    1 < s->num_streams ? INTAKE_SILENCE_MS : 0, start, position,
 	    intake_newest_(s))) {
 		(void)close(fd);
 		return (-1);

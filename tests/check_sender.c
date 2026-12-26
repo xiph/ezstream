@@ -60,6 +60,9 @@
 #define CONNECTED	"0 open\n0 log 5: connected: http://localhost:8000/m\n" \
 			    "0 < connected\n"
 #define WAITS(ms)	#ms " waits for [decoder or encoder of /dir/file.ogg]\n"
+#define ANEW(ms, s)	#ms " log 5: nothing to send for " s " seconds;" \
+			    " connecting anew: http://localhost:8000/m\n" \
+			    RECONNECT(ms, "1")
 #define RECONNECT(ms, n) \
 			#ms " log 5: reconnect: localhost: attempt #" n " ...\n" \
 			    #ms " close\n"
@@ -89,6 +92,7 @@ static int			 deaf;
 static int			 feed;
 static int			 num_tracks;
 static long			 start;
+static uint32_t			 most_silent;
 static long			 due;
 static int			 tells_due;
 static const char		*position;
@@ -235,8 +239,8 @@ play_(size_t bytes, int live)
 	memset(data, 'a' + num_tracks++, sizeof(data));
 	script_int_eq(pipe(fds), 0);
 	script_int_eq(write(fds[1], data, bytes), (ssize_t)bytes);
-	script_int_eq(sender_compose_track(&peer, fds[0], start_(),
-	    position, md), 0);
+	script_int_eq(sender_compose_track(&peer, fds[0], most_silent,
+	    start_(), position, md), 0);
 	mdata_destroy(&md);
 	if (live)
 		feed = fds[1];
@@ -261,8 +265,8 @@ play_file_(const char *path, int flags)
 
 	num_tracks++;
 	ck_assert_int_ge(fd, 0);
-	ck_assert_int_eq(sender_compose_track(&peer, fd, start_(), position,
-	    md), 0);
+	ck_assert_int_eq(sender_compose_track(&peer, fd, most_silent, start_(),
+	    position, md), 0);
 	mdata_destroy(&md);
 }
 
@@ -271,8 +275,8 @@ again_(void)
 {
 	mdata_t md = NULL != tags[1] ? metadata_(NULL) : NULL;
 
-	ck_assert_int_eq(sender_compose_track(&peer, -1, start_(), position,
-	    md), 0);
+	ck_assert_int_eq(sender_compose_track(&peer, -1, most_silent, start_(),
+	    position, md), 0);
 	mdata_destroy(&md);
 }
 
@@ -356,6 +360,8 @@ act_(const char *what)
 		    NULL, 0), 1);
 	else if (0 == strcmp(command, "start"))
 		start = atol(arg);
+	else if (0 == strcmp(command, "limit"))
+		most_silent = (uint32_t)atol(arg);
 	else if (0 == strcmp(command, "step"))
 		wall += atol(arg);
 	else if (0 == strcmp(command, "bad"))
@@ -559,6 +565,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	num_opens = 0;
 	num_read = 0;
 	start = 0;
+	most_silent = 0;
 	wall = 1000000;
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
 	ck_assert_int_eq(imsgbuf_init(&peer, pair[0]), 0);
@@ -1329,6 +1336,175 @@ START_TEST(test_sender_gives_up)
 }
 END_TEST
 
+/* libshout can't tell that a server has dropped a silent connection. */
+START_TEST(test_sender_silent)
+{
+	const struct script_step	script[] = {
+		{ "connected", "limit 2000" },
+		{ "1999", "play 4096" },
+		{ "4998", "play 4096" },
+		{ "6998", "start 5000" },
+		{ "6998", "play 12288" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	at_first[] = {
+		{ "connected", "limit 2000" },
+		{ "2000", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	alone[] = {
+		{ "connected", "play 100" },
+		{ "60000", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost[] = {
+		{ "connected", "limit 6000" },
+		{ "0", "play 100" },
+		{ "10999", "play 100" },
+		{ "16999", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	tells_due = 1;
+	expect_(script, 0, CONNECTED "0 > limit 2000\n1999 > play 4096\n"
+	    "1999 send 4096 a\n1999 < ended\n1999 due 2999\n"
+	    "4998 > play 4096\n4998 send 4096 b\n4998 < ended\n"
+	    "4998 due 3999\n6998 > start 5000\n6998 > play 12288\n"
+	    ANEW(6998, "2.0") "6998 open\n"
+	    "6998 log 5: reconnect: localhost: success\n6998 < connected\n"
+	    "6998 send 4096 c\n6998 send 4096 c\n7000 send 4096 c\n"
+	    "7000 < ended\n7000 due 8000\n7000 > hang-up\n7000 close\n"
+	    "7000 log 6: exiting\n");
+	expect_(at_first, 0, CONNECTED "0 > limit 2000\n2000 > play 100\n"
+	    ANEW(2000, "2.0") "2000 open\n"
+	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 send 100 a\n2000 < ended\n2000 due 2024\n"
+	    "2000 > hang-up\n2000 close\n2000 log 6: exiting\n");
+	expect_(alone, 0, CONNECTED "0 > play 100\n0 send 100 a\n"
+	    "0 < ended\n0 due 24\n60000 > play 100\n60000 send 100 b\n"
+	    "60000 < ended\n60000 due 48\n60000 > hang-up\n60000 close\n"
+	    "60000 log 6: exiting\n");
+	fail_at = 1;
+	first_failure = last_failure = 2;
+	expect_(lost, 0, CONNECTED "0 > limit 6000\n0 > play 100\n"
+	    "0 send fails 100 a\n0 log 4: stream: default: send: localhost\n"
+	    "0 close\n0 < lost\n0 due 0\n" RECONNECT(0, "1")
+	    "0 open fails\n"
+	    "0 log 4: stream: default: connect: [localhost]:8000\n"
+	    RECONNECT(5000, "2") "5000 open\n"
+	    "5000 log 5: reconnect: localhost: success\n5000 < connected\n"
+	    "10999 > play 100\n10999 send 100 b\n10999 < ended\n"
+	    "10999 due 11023\n16999 > play 100\n"
+	    "16999 send 100 c\n16999 < ended\n16999 due 11047\n"
+	    "16999 > hang-up\n16999 close\n16999 log 6: exiting\n");
+}
+END_TEST
+
+/*
+ * A track may arrive long before it is due, and it's the last piece that makes
+ * a stream with a low bitrate silent.
+ */
+START_TEST(test_sender_silent_until_due)
+{
+	const struct script_step	just_not[] = {
+		{ "connected", "limit 2000" },
+		{ "500", "start 1999" },
+		{ "500", "play 4096" },
+		{ "ended", "start 4998" },
+		{ "1999", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	too_late[] = {
+		{ "connected", "limit 2000" },
+		{ "500", "start 2000" },
+		{ "500", "play 4096" },
+		{ "ended", "start 5000" },
+		{ "2000", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	expect_(just_not, 0, CONNECTED "0 > limit 2000\n500 > start 1999\n"
+	    "500 > play 4096\n1999 send 4096 a\n1999 < ended\n"
+	    "1999 > start 4998\n1999 > play 4096\n4998 send 4096 b\n"
+	    "4998 < ended\n4998 > hang-up\n4998 close\n"
+	    "4998 log 6: exiting\n");
+	expect_(too_late, 0, CONNECTED "0 > limit 2000\n500 > start 2000\n"
+	    "500 > play 4096\n" ANEW(500, "2.0") "500 open\n"
+	    "500 log 5: reconnect: localhost: success\n500 < connected\n"
+	    "2000 send 4096 a\n2000 < ended\n2000 > start 5000\n"
+	    "2000 > play 4096\n" ANEW(2000, "2.0") "2000 open\n"
+	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "5000 send 4096 b\n5000 < ended\n5000 > hang-up\n5000 close\n"
+	    "5000 log 6: exiting\n");
+}
+END_TEST
+
+/* Without a connection, there is no track. */
+START_TEST(test_sender_silent_in_vain)
+{
+	const struct script_step	script[] = {
+		{ "connected", "limit 2000" },
+		{ "2000", "start 1900" },
+		{ "2000", "play 5000" },
+		{ "3000", "update x" },
+		{ "connected", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char		expected[] = CONNECTED "0 > limit 2000\n"
+	    "2000 > start 1900\n2000 > play 5000\n" ANEW(2000, "2.0")
+	    "2000 open fails\n"
+	    "2000 log 4: stream: default: connect: [localhost]:8000\n";
+	cfg_server_t		server = cfg_server_list_get(cfg_get_servers(),
+				    CFG_DEFAULT);
+	char			all[4096];
+
+	tells_due = 1;
+	first_failure = last_failure = 2;
+	(void)snprintf(all, sizeof(all), "%s%s", expected,
+	    "2000 < lost\n2000 due 0\n3000 > update x\n"
+	    RECONNECT(7000, "2") "7000 open\n"
+	    "7000 log 5: reconnect: localhost: success\n7000 < connected\n"
+	    "7000 > play 100\n7000 send 100 b\n7000 < ended\n"
+	    "7000 due 1924\n7000 > hang-up\n7000 close\n"
+	    "7000 log 6: exiting\n");
+	expect_(script, 0, all);
+
+	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server,
+	    cfg_get_servers(), "1", NULL), 0);
+	ck_assert_int_eq(run_with_(&other_end, script), 1);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "2000 log 4: reconnect failed: giving up\n2000 close\n"
+	    "2000 log 6: exiting\n"), NULL);
+}
+END_TEST
+
+/* A connection has no metadata at first. */
+START_TEST(test_sender_silent_metadata)
+{
+	const struct script_step	script[] = {
+		{ "connected", "limit 2000" },
+		{ "2000", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_format_("mp3");
+	expect_(script, 0, CONNECTED "0 > limit 2000\n2000 > play 100\n"
+	    ANEW(2000, "2.0") "2000 open\n"
+	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
+	    "2000 metadata\n2000 send 100 a\n2000 < ended\n2000 > hang-up\n"
+	    "2000 close\n2000 log 6: exiting\n");
+}
+END_TEST
+
 START_TEST(test_sender_never_connects)
 {
 	const struct script_step	script[] = { { NULL, NULL } };
@@ -1674,7 +1850,7 @@ START_TEST(test_sender_compose_track_long)
 
 	memset(title, 't', most + 1);
 	md = metadata_(title);
-	ck_assert_int_eq(sender_compose_track(&channel, -1, 0, "", md), -1);
+	ck_assert_int_eq(sender_compose_track(&channel, -1, 0, 0, "", md), -1);
 	ck_assert_uint_eq(imsgbuf_queuelen(&channel), 0);
 	ck_assert_str_eq(script_trace(),
 	    "0 log 3: cannot stream: /dir/file.ogg: metadata longer than 1048576 bytes\n");
@@ -1682,7 +1858,7 @@ START_TEST(test_sender_compose_track_long)
 
 	title[most] = '\0';
 	md = metadata_(title);
-	ck_assert_int_eq(sender_compose_track(&channel, -1, 0, "", md), 0);
+	ck_assert_int_eq(sender_compose_track(&channel, -1, 0, 0, "", md), 0);
 	ck_assert_uint_eq(imsgbuf_queuelen(&channel), 1);
 	mdata_destroy(&md);
 
@@ -1697,6 +1873,9 @@ END_TEST
  */
 static struct {
 	int		 is_connected;
+	int		 num_opened;	/* that it hasn't told so far */
+	int		 must_open;
+	long		 active_at;
 	int		 has_input;
 	int		 has_ended;	/* the input */
 	int		 is_deaf;
@@ -1738,6 +1917,7 @@ static const struct {
 	{ "cut", NULL, 0 },
 	{ "busy", NULL, 0 },
 	{ "lose", NULL, 0 },
+	{ "down", NULL, 0 },
 	{ "refuse", NULL, 0 },
 	{ "step 20000", NULL, 0 },
 	{ "step -20000", NULL, 0 },
@@ -1768,6 +1948,7 @@ static const struct {
 #define BUSY_MS 	1700
 #define DOWN_MS 	3000
 #define RETRY_MS	5000
+#define SILENCE_MS	300
 #define SETTLE_MS	4000
 #define RECONNECT_MS	15000
 #define FEED_MS 	250
@@ -1801,6 +1982,15 @@ model_log_(int priority, const char *fmt, va_list ap)
 	    strlen(script_trace()) - strlen(title), title), "old metadata");
 }
 
+/* By the time that a track is due, how long there will be nothing to send. */
+static long
+model_silence_(void)
+{
+	const long	since = due < model.active_at ? model.active_at : due;
+
+	return ((script_now() < start ? start : script_now()) - since);
+}
+
 static void
 model_play_(void)
 {
@@ -1809,6 +1999,9 @@ model_play_(void)
 	if (0 > peer.fd || !model.is_connected || model.has_input)
 		return;
 	start = due;
+	most_silent = setups[pair_setup].has_file ? SILENCE_MS : 0;
+	model.must_open = setups[pair_setup].has_file &&
+	    SILENCE_MS <= model_silence_();
 	play_(is_live ? 0 : TRACK_SIZE, is_live);
 	script_int_eq(imsgbuf_flush(&peer), 0);
 	model.has_input = 1;
@@ -1844,7 +2037,7 @@ static void
 model_answer_(uint32_t answer)
 {
 	if (SENDER_CONNECTED == answer) {
-		model_expect_(!model.is_connected, "connected twice");
+		model_expect_(0 < model.num_opened--, "connected twice");
 		model.is_connected = 1;
 		return;
 	}
@@ -2001,6 +2194,8 @@ model_act_(const char *what)
 		model.busy_until = script_now() + BUSY_MS;
 	else if (0 == strcmp(what, "lose"))
 		model.loses = 1;
+	else if (0 == strcmp(what, "down"))
+		model.down_until = script_now() + DOWN_MS;
 	else if (0 == strcmp(what, "refuse"))
 		model.is_refused = 1;
 	else if (0 == strncmp(what, "step ", 5))
@@ -2025,12 +2220,21 @@ model_open_(shout_t *shout)
 {
 	int	ret;
 
-	if (0 <= model.next_open)
+	if (0 <= model.next_open) {
 		model_expect_(script_now() == model.next_open,
 		    "an attempt at the wrong time");
+		model_expect_(!model.has_input || model.is_deaf,
+		    "a track without a connection");
+	} else
+		model_expect_(0 == num_opens || model.must_open,
+		    "it connects for nothing");
 	model_call_();
 	first_failure = script_now() < model.down_until ? 0 : INT_MAX;
 	ret = open_fake_(shout);
+	model.must_open = 0;
+	model.sent = 0;
+	model.active_at = script_now();
+	model.num_opened += SHOUTERR_SUCCESS == ret;
 	model.next_open = SHOUTERR_SUCCESS == ret ? -1 :
 	    script_now() + RETRY_MS;
 
@@ -2062,8 +2266,10 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 	    'a' + num_tracks - 1 == data[0], "data of an old track");
 	model_expect_(!model.must_describe, "the metadata waits");
 	model_expect_(0 > model.hung_up_at, "data after the end");
+	model_expect_(!model.must_open, "a silent connection is used");
 	if (0 == model.sent)
-		model.begun = script_now();
+		model.begun = 0 != start && start < script_now() ? start :
+		    script_now();
 	/* Of a file with one or two pieces, nobody can tell that it is over. */
 	else if (starts_over && 0 == model.taken &&
 	    2 * len >= model.taken_before)
@@ -2078,6 +2284,7 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 		model.is_sending = 1;
 		model_call_();
 		model.is_sending = 0;
+		model.active_at = script_now();
 		return (SHOUTERR_SUCCESS);
 	}
 	model.loses = 0;
@@ -2129,10 +2336,17 @@ add_event_(int moment, int event)
 	return (at);
 }
 
+static int
+loses_connection_(int event)
+{
+	const char	*what = events[event % NUM_EVENTS].what;
+
+	return (0 == strcmp(what, "lose") || 0 == strcmp(what, "down"));
+}
+
 static void
 try_pair_(int first, int second)
 {
-	const char	*lose = "lose";
 	long		 last;
 	int		 ret;
 
@@ -2141,8 +2355,7 @@ try_pair_(int first, int second)
 	add_step_(0, "feed");
 	(void)add_event_(first / NUM_EVENTS, first % NUM_EVENTS);
 	last = add_event_(second / NUM_EVENTS, second % NUM_EVENTS);
-	last += 0 == strcmp(lose, events[first % NUM_EVENTS].what) ||
-	    0 == strcmp(lose, events[second % NUM_EVENTS].what) ?
+	last += loses_connection_(first) || loses_connection_(second) ?
 	    RECONNECT_MS : SETTLE_MS;
 	add_step_(last, "check");
 	add_step_(last, "hang-up");
@@ -2215,6 +2428,10 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_stdin);
 	tcase_add_test(tc_sender, test_sender_reconnect);
 	tcase_add_test(tc_sender, test_sender_gives_up);
+	tcase_add_test(tc_sender, test_sender_silent);
+	tcase_add_test(tc_sender, test_sender_silent_until_due);
+	tcase_add_test(tc_sender, test_sender_silent_in_vain);
+	tcase_add_test(tc_sender, test_sender_silent_metadata);
 	tcase_add_test(tc_sender, test_sender_never_connects);
 	tcase_add_test(tc_sender, test_sender_long_names);
 	tcase_add_test(tc_sender, test_sender_invalid);
