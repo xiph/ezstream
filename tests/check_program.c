@@ -375,6 +375,24 @@ START_TEST(test_program_not_started)
 }
 END_TEST
 
+START_TEST(test_program_is_asking)
+{
+	int	output;
+
+	ck_assert_int_eq(program_is_asking(&programs), 0);
+	program_ask_metadata(&programs, MDATA_ARTIST);
+	ck_assert_int_eq(program_is_asking(&programs), 1);
+	output = start_("meta");
+	ck_assert_int_eq(program_is_asking(&programs), 0);
+	program_ask_playlist(&programs);
+	ck_assert_int_eq(program_is_asking(&programs), 1);
+	answer_(STREAMER_REFUSED, 0, -1, NULL, 0);
+	ck_assert_int_eq(program_receive(&programs), 1);
+	ck_assert_int_eq(program_is_asking(&programs), 0);
+	ck_assert_int_eq(close(output), 0);
+}
+END_TEST
+
 START_TEST(test_program_let_go)
 {
 	int	output[2];
@@ -447,6 +465,7 @@ program_suite(void)
 	tcase_add_test(tc_program, test_program_encoders);
 	tcase_add_test(tc_program, test_program_reencode_long_metadata);
 	tcase_add_test(tc_program, test_program_not_started);
+	tcase_add_test(tc_program, test_program_is_asking);
 	tcase_add_test(tc_program, test_program_let_go);
 	tcase_add_test(tc_program, test_program_receive_fails);
 	tcase_add_test(tc_program, test_program_worker_gone);

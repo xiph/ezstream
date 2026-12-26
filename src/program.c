@@ -151,6 +151,13 @@ program_ask_playlist(struct programs *p)
 	program_ask_for_line_(p, STREAMER_PLAYLIST, 0, PLAYLIST_LINE_SIZE);
 }
 
+/* The worker's next answer is about the last program that was asked for. */
+int
+program_is_asking(const struct programs *p)
+{
+	return (NULL != p->asked && PROGRAM_ASKED == p->asked->state);
+}
+
 static void
 program_log_command_(const struct programs *p, const char *command)
 {

@@ -111,6 +111,15 @@ media:
   # Generated with ffmpeg, oggenc, opusenc; exact sizes vary by tool version,
   # so expectations are relative to the generated files. Tracks are as short
   # as a scenario allows: ezstream plays them in real time.
+  rise20.ogg:
+    make: "ffmpeg -f lavfi -i
+      'aevalsrc=0.5*sin(2*PI*(400*t+50*t*t)):s=44100:d=20' -ac 2 -f wav - |
+      oggenc -Q -q 4 -o {out} -"
+    note: "its pitch tells the place: 400 Hz, and 100 Hz more every second"
+  rise8-8k.ogg:
+    make: "as rise20.ogg, with s=8000:d=8 and -ac 1"
+  rise20-8k.ogg:
+    make: "as rise20.ogg, with s=8000 and -ac 1"
   tone8.ogg:
     make: "ffmpeg -f lavfi -i sine=frequency=440:duration=8:sample_rate=44100
       -ac 2 -f wav - | oggenc -Q -q 0 -o {out} -"
@@ -1537,6 +1546,38 @@ scenarios:
             second track, up to a pipe's size more than the 10 s it may be
             ahead. In the first track, nothing limits it, nor beyond twice
             its length"
+      - id: rejoin
+        config: "as real-encoders"
+        files: {list.m3u: "{media:tone8.ogg}\n{media:rise20.ogg}\n"}
+        run: {server: "closes its connections 3 s into the second track, and is
+          back at once"}
+        expect:
+          exit: 0
+          log_contains: ["stream: default: back after "]
+          server: "the first one gets the second track again from the present
+            moment on, with new headers: by its pitch and its arrival, the sound
+            is less than 0.5 s off its place"
+      - id: rejoin-wav
+        config: "as real-encoders, with a decoder that writes WAV, and encoders
+          that expect it"
+        files: {list.m3u: "{media:tone8.ogg}\n{media:rise20.ogg}\n"}
+        run: {second_server: "closes its connections, two streams, 6 s into the
+          second track, and is back at once"}
+        expect:
+          exit: 0
+          log_contains: ["stream: opus: back after ", "stream: mp3: back after "]
+          server: "as above, for both streams of the second server"
+      - id: rejoin-8-khz
+        config: "as real-encoders, with 8 kHz, mono, and two MP3 encoders"
+        files: {list.m3u: "{media:rise8-8k.ogg}\n{media:rise20-8k.ogg}\n"}
+        run: {second_server: "closes its connection 13.5 s into the second
+          track, and is back at once"}
+        expect:
+          exit: 0
+          log_contains: ["stream: mp3: back after "]
+          server: "as above, for the second server. About 0.4 s off, because
+            LAME adds 0.2 s to the track that tells the byte rate"
+          notes: "besides, MP3 delays the sound by 0.14 s in every track"
       - id: shuffled
         config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle><stream_once>Yes</stream_once>"}
         files: {list.m3u: "{media:A.ogg} to {media:E.ogg}"}
@@ -1686,6 +1727,7 @@ scenarios:
           exit: 0
           log_count: {"streaming: ": 1,
             "stream: two: late; going on without it": 1,
+            "stream: two: waiting for the next track: no track has been played to its end yet": 1,
             "ending without it": 0}
           server: "the first compares with a control run as in
             connection-lost-for-good. The second receives less than half of the
@@ -1704,8 +1746,9 @@ scenarios:
           server: "nobody gets the rest of the first track. The second one
             begins only when the servers read again, but then within 0.5 s, and
             at least one stream gets all of it"
-          notes: "until multi-output story 8, a stream whose server answers a
-            moment later than the first one misses the second track"
+          notes: "a stream whose server answers a moment later than the first
+            one misses the second track, because no track has been played to its
+            end"
       - id: all-servers-stuck-at-the-end
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise14.mp3}"}
@@ -1728,20 +1771,51 @@ scenarios:
           log_count: {"streaming: ": 4}
           server: "the first compares with a control run as in
             server-stops-reading"
+      - id: server-keeps-lagging
+        status: will-change
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise14.mp3}\n{media:noise30.mp3}\n"}
+        run: {second_server: "small_buffers; reads 20000 bytes a second from the
+          second track on, half of what it gets"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2}
+          log_contains: ["stream: two: late; going on without it",
+            "stream: two: back after "]
+          server: "the first compares with a control run as in
+            connection-lost-for-good. The second one is back at least twice, and
+            at least 8 s lie between two returns"
+          notes: "multi-output story 15 logs all of it as one outage"
+      - id: server-drops-everything
+        status: will-change
+        config: "as connection-lost-for-good"
+        files: {list.m3u: "{media:noise14.mp3}\n{media:noise30.mp3}\n"}
+        run:
+          second_server: "closes every connection with its first data from the
+            second track on"
+          signals: "TERM 10 s later"
+        expect:
+          exit: 0
+          log_count: {"running command: .*/enc.sh two": 4,
+            "stream: two: back after ": 2}
+          notes: "one for each track, one at once, and one 8 s later.
+            Multi-output story 15 logs all of it as one outage"
       - id: server-reads-again
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, four times"}
-        run: {second_server: "small_buffers; reads nothing from second 1.5 to
-          7.5"}
+        run: {second_server: "small_buffers; reads nothing from second 1.5 until
+          0.5 s after the third track has begun"}
         expect:
           exit: 0
           log_count: {"streaming: ": 4,
             "stream: two: late; going on without it": 1,
-            "running command: .*/enc.sh two": 3}
+            "stream: two: back after ": 1,
+            "running command: .*/enc.sh two": 4}
           server: "the first compares with a control run as in
             server-stops-reading. The second receives, on one connection, the
-            first track, a part of the second one, nothing of the third, and all
-            of the fourth, in sync with the first server"
+            first track, a part of the second one, the rest of the third from
+            the present moment on, and all of the fourth, in sync with the first
+            server"
           notes: "libshout drops the MP3 frame that the skip has cut, and with
             it up to 1 KiB of the fourth track"
       - id: server-stops-reading-usr1

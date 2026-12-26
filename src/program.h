@@ -56,6 +56,7 @@ int	program_ask_decoder(struct programs *, mdata_t);
 int	program_ask_encoder(struct programs *, size_t, mdata_t, int);
 void	program_ask_metadata(struct programs *, enum mdata_request);
 void	program_ask_playlist(struct programs *);
+int	program_is_asking(const struct programs *);
 int	program_receive(struct programs *);
 
 void	program_read(struct program *);

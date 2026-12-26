@@ -654,6 +654,12 @@ The canonical format should be the same for all configured decoders, e.g. RAW
 audio with a specific signedness, bitrate, and samplerate that can be
 consumed by encoders.
 .Pp
+If several streams share an intake, it must be the same for all of them.
+A stream that has lost its connection or fallen behind returns within a track,
+and ezstream finds the place by how many bytes a second the decoders write.
+Its encoder is started again, and reads the first 4 KiB of the decoder's output,
+which may contain a header, before the output for the present moment.
+.Pp
 For exotic use cases, metadata placeholders may be used here.
 .Pp
 Example:
