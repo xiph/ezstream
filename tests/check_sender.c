@@ -59,6 +59,7 @@
 #define SERVER		"server http://localhost:8000/m"
 #define CONNECTED	"0 open\n0 log 5: connected: http://localhost:8000/m\n" \
 			    "0 < connected\n"
+#define WAITS(ms)	#ms " waits for [decoder or encoder of /dir/file.ogg]\n"
 #define RECONNECT(ms, n) \
 			#ms " log 5: reconnect: localhost: attempt #" n " ...\n" \
 			    #ms " close\n"
@@ -82,6 +83,7 @@ static int			 is_heard;
 static int			 num_reports;
 static char			 report[128];
 static int			 report_pause;
+static int			 tells_reports;
 static int			 is_encoded;
 static int			 deaf;
 static int			 feed;
@@ -130,6 +132,8 @@ hear_reports_(void)
 		    (char *)ibuf_data(&data));
 		report_pause = (int)imsg_get_id(&msg);
 		num_reports++;
+		if (tells_reports)
+			script_note("waits for [%s]", report);
 		imsg_free(&msg);
 	}
 }
@@ -1525,6 +1529,46 @@ START_TEST(test_sender_worker_stopped)
 }
 END_TEST
 
+/* The worker counts the time of a wait from its report. */
+START_TEST(test_sender_asked_while_waiting)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 0" },
+		{ "1000", "ask" },
+		{ "2000", "ask" },
+		{ "3000", "more 100" },
+		{ "4000", "ask" },
+		{ "4500", "more 3996" },
+		{ "5000", "skip" },
+		{ "ended", "cut" },
+		{ "5000", "live 0" },
+		{ "5000", "ask" },
+		{ "6000", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char		expected[] = "0 waits for [" SERVER "]\n"
+	    "0 open\n0 log 5: connected: http://localhost:8000/m\n"
+	    "0 waits for []\n0 < connected\n0 > live 0\n" WAITS(0)
+	    "1000 > ask\n1000 < short\n2000 > ask\n2000 < short\n"
+	    "3000 > more 100\n" WAITS(3000) "4000 > ask\n4000 < short\n"
+	    "4500 > more 3996\n4500 waits for [" SERVER "]\n"
+	    "4500 send 4096 a\n" WAITS(4500)
+	    "5000 > skip\n5000 waits for []\n5000 < ended\n"
+	    "5000 > cut\n5000 > live 0\n5000 > ask\n" WAITS(5000)
+	    "5000 < short for 500\n6000 > cut\n6000 waits for []\n6000 < ended\n"
+	    "6000 > hang-up\n6000 waits for [" SERVER "]\n6000 close\n"
+	    "6000 log 6: exiting\n";
+
+	use_encoder_();
+	tells_reports = 1;
+	expect_(script, 0, expected);
+	read_errors = 2;
+	poll_errors = 1;
+	expect_(script, 0, expected);
+}
+END_TEST
+
 /* Standard input is never encoded. */
 START_TEST(test_sender_encoded)
 {
@@ -2178,6 +2222,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_read_fails);
 	tcase_add_test(tc_sender, test_sender_status);
 	tcase_add_test(tc_sender, test_sender_worker_stopped);
+	tcase_add_test(tc_sender, test_sender_asked_while_waiting);
 	tcase_add_test(tc_sender, test_sender_encoded);
 	tcase_add_test(tc_sender, test_sender_reads_ahead);
 	tcase_add_test(tc_sender, test_sender_sends_before_it_reads_ahead);
@@ -2237,6 +2282,7 @@ setup_checked(void)
 	num_silent = 0;
 	starts_over = 0;
 	tells_due = 0;
+	tells_reports = 0;
 	first_time = 0;
 	told = NULL;
 	first_failure = last_failure = 0;

@@ -77,6 +77,7 @@ struct sender {
 	int		 is_update;
 
 	int		 is_asked;
+	int		 has_told_wait;
 
 	/* Without a connection, there is no track. */
 	int		 connected;
@@ -146,11 +147,14 @@ sender_report_wait_(struct sender *s, int timeout)
 {
 	if (0 < timeout)
 		sender_report_(s, timeout, "the stream process", "");
-	else if (0 > timeout && 0 > s->input)
+	if (0 <= timeout || s->has_told_wait)
+		return;
+	s->has_told_wait = 1;
+	if (0 > s->input)
 		sender_report_(s, 0, "", "");
-	else if (0 > timeout && NULL == s->filename)
+	else if (NULL == s->filename)
 		sender_report_(s, 0, "data from ", "standard input");
-	else if (0 > timeout)
+	else
 		sender_report_(s, 0, s->is_encoded ?
 		    "decoder or encoder of " : "data from ", s->filename);
 }
@@ -324,6 +328,8 @@ sender_receive_metadata_(struct sender *s, struct imsg *msg)
 static int
 sender_obey_(struct sender *s, struct imsg *msg)
 {
+	if (SENDER_ASK != imsg_get_type(msg))
+		s->has_told_wait = 0;
 	switch (imsg_get_type(msg)) {
 	case SENDER_TRACK:
 		return (sender_receive_track_(s, msg));
@@ -369,6 +375,7 @@ sender_read_(struct sender *s)
 
 	if (0 > n && (EINTR == errno || EAGAIN == errno))
 		return;
+	s->has_told_wait = 0;
 	if (0 < n) {
 		s->len += (size_t)n;
 		return;
@@ -616,6 +623,7 @@ sender_answer_(struct sender *s, int timeout)
 static int
 sender_act_(struct sender *s)
 {
+	s->has_told_wait = 0;
 	sender_report_(s, 0, "server ", s->server);
 	if (!s->connected)
 		return (sender_reconnect_(s));

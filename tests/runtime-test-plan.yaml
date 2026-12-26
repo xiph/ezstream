@@ -2691,7 +2691,7 @@ scenarios:
   - id: stuck-warning
     title: After 10 s without progress, ezstream says what it waits for, and
       later how long it took
-    refs: ["multi-output story 4, decision 6"]
+    refs: ["multi-output story 4, decision 6", "multi-output story 10"]
     status: expected
     run: {signals: "TERM after the second warning"}
     notes: "one warning \"still waiting for ...\" and one \"waited 1x seconds
@@ -2703,6 +2703,12 @@ scenarios:
       - id: decoder-waits
         config: "a decoder that sleeps for 12 s first"
         expect: {log_contains: ["still waiting for decoder or encoder of "]}
+      - id: one-encoder-waits
+        config: "two streams that share an intake as in several-streams; the
+          second one's encoder sleeps for 12 s first"
+        expect:
+          log_contains: ["still waiting for decoder or encoder of "]
+          notes: "the first stream plays meanwhile"
       - id: metadata-refresh
         config: "a metadata program that sleeps for 12 s after USR2"
         expect:
