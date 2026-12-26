@@ -133,6 +133,7 @@ struct intake {
 	long long	 lead;	/* how far the decoder may be ahead, in ms */
 
 	int		 reread;
+	mdata_t 	 md;		/* of the track, from its start */
 	mdata_t 	 title; 	/* the last refresh brought */
 	int		 query;
 	struct timespec  query_started;
@@ -200,28 +201,31 @@ static enum intake_result
 		intake_query_(struct intake *, const char *);
 static enum intake_result
 		intake_wait_for_start_(struct intake *, size_t);
+static int	intake_open_input_(struct intake_stream *);
 static enum intake_result
-		intake_decode_(struct intake *, mdata_t);
+		intake_decode_(struct intake *);
+static int	intake_ask_for_encoder_(struct intake *, size_t);
+static void	intake_take_output_(struct intake *, size_t);
 static enum intake_result
-		intake_encode_(struct intake *, size_t, mdata_t);
+		intake_encode_(struct intake *, size_t);
 static enum intake_result
-		intake_reencode_(struct intake *, mdata_t);
+		intake_reencode_(struct intake *);
 static enum intake_result
-		intake_open_(struct intake *, const char *, mdata_t);
+		intake_open_(struct intake *, const char *);
 static enum intake_result
-		intake_prepare_(struct intake *, const char *, mdata_t *);
+		intake_prepare_(struct intake *, const char *);
 static void	intake_describe_position_(struct intake *, char *, size_t);
-static void	intake_log_track_(struct intake *, const char *, mdata_t);
+static void	intake_log_track_(struct intake *, const char *);
 static long long
 		intake_start_time_(const struct intake *);
 static int	intake_start_(struct intake *, struct intake_stream *,
-		    long long, mdata_t);
+		    long long);
 static enum intake_result
 		intake_follow_(struct intake *, const char *);
 static enum intake_result
 		intake_note_error_(struct intake *);
 static enum intake_result
-		intake_stream_(struct intake *, const char *, mdata_t);
+		intake_stream_(struct intake *, const char *);
 static void	intake_note_rate_(struct intake *, const char *, long long);
 static void	intake_note_next_(struct intake *, const char *);
 static void	intake_close_(int *);
@@ -942,31 +946,39 @@ intake_wait_for_start_(struct intake *s, size_t number)
 	return (ret);
 }
 
+static int
+intake_open_input_(struct intake_stream *stream)
+{
+	int	fds[2];
+
+	if (0 > intake_libc.pipe(fds)) {
+		log_syserr(ERROR, errno, "pipe");
+		return (-1);
+	}
+	stream->input = fds[0];
+	stream->needs_raw_audio = 1;
+
+	return (fds[1]);
+}
+
 static enum intake_result
-intake_decode_(struct intake *s, mdata_t md)
+intake_decode_(struct intake *s)
 {
 	struct program		*const decoder =
 				    &s->programs.kinds[STREAMER_DECODER];
 	enum intake_result	 ret;
 	size_t			 i;
-	int			 fds[2];
 
-	if (0 > program_ask_decoder(&s->programs, md))
+	if (0 > program_ask_decoder(&s->programs, s->md))
 		return (INTAKE_OK);
 	ret = intake_wait_for_start_(s, STREAMER_DECODER);
 	if (INTAKE_OK != ret || 0 > decoder->output || intake_is_over_(s))
 		return (ret);
 	for (i = 0; i < s->num_streams; i++) {
 		s->relay_inputs[i] = -1;
-		if (!intake_can_play_(&s->streams[i]))
-			continue;
-		if (0 > intake_libc.pipe(fds)) {
-			log_syserr(ERROR, errno, "pipe");
-			continue;
-		}
-		s->streams[i].input = fds[0];
-		s->streams[i].needs_raw_audio = 1;
-		s->relay_inputs[i] = fds[1];
+		if (intake_can_play_(&s->streams[i]))
+			s->relay_inputs[i] =
+			    intake_open_input_(&s->streams[i]);
 	}
 	relay_start(&s->relay, decoder->output, s->relay_inputs);
 	decoder->output = -1;
@@ -974,38 +986,51 @@ intake_decode_(struct intake *s, mdata_t md)
 	return (INTAKE_OK);
 }
 
-static enum intake_result
-intake_encode_(struct intake *s, size_t i, mdata_t md)
+static int
+intake_ask_for_encoder_(struct intake *s, size_t i)
 {
-	struct intake_stream	*const stream = &s->streams[i];
-	struct program		*const encoder =
-				    &s->programs.kinds[STREAMER_ENCODER + i];
-	const int		 input = stream->input;
-	enum intake_result	 ret;
+	const int	input = s->streams[i].input;
 
-	stream->input = -1;
-	if (0 > program_ask_encoder(&s->programs, i, md, input))
-		return (INTAKE_OK);
-	ret = intake_wait_for_start_(s, STREAMER_ENCODER + i);
-	if (INTAKE_OK != ret)
-		return (ret);
-	stream->fd = encoder->output;
+	s->streams[i].input = -1;
+
+	return (program_ask_encoder(&s->programs, i, s->md, input));
+}
+
+static void
+intake_take_output_(struct intake *s, size_t i)
+{
+	struct program	*const encoder =
+			    &s->programs.kinds[STREAMER_ENCODER + i];
+
+	s->streams[i].fd = encoder->output;
 	encoder->output = -1;
-
-	return (INTAKE_OK);
 }
 
 static enum intake_result
-intake_reencode_(struct intake *s, mdata_t md)
+intake_encode_(struct intake *s, size_t i)
 {
-	enum intake_result	ret = intake_decode_(s, md);
+	enum intake_result	ret;
+
+	if (0 > intake_ask_for_encoder_(s, i))
+		return (INTAKE_OK);
+	ret = intake_wait_for_start_(s, STREAMER_ENCODER + i);
+	if (INTAKE_OK == ret)
+		intake_take_output_(s, i);
+
+	return (ret);
+}
+
+static enum intake_result
+intake_reencode_(struct intake *s)
+{
+	enum intake_result	ret = intake_decode_(s);
 	size_t			i;
 
 	for (i = 0; i < s->num_streams; i++) {
 		if (0 > s->streams[i].input)
 			continue;
 		if (INTAKE_OK == ret && !intake_is_over_(s))
-			ret = intake_encode_(s, i, md);
+			ret = intake_encode_(s, i);
 		else
 			intake_close_(&s->streams[i].input);
 	}
@@ -1015,7 +1040,7 @@ intake_reencode_(struct intake *s, mdata_t md)
 
 /* Only what a decoder writes can go to several streams. */
 static enum intake_result
-intake_open_(struct intake *s, const char *filename, mdata_t md)
+intake_open_(struct intake *s, const char *filename)
 {
 	struct intake_stream	*const first = &s->streams[0];
 	enum intake_result	 ret = INTAKE_OK;
@@ -1028,9 +1053,9 @@ intake_open_(struct intake *s, const char *filename, mdata_t md)
 			log_error("%s: %s", filename, strerror(errno));
 		intake_report_(s, "", "");
 	} else if (cfg_encoder_reads_files(first->encoder))
-		ret = intake_encode_(s, 0, md);
+		ret = intake_encode_(s, 0);
 	else
-		ret = intake_reencode_(s, md);
+		ret = intake_reencode_(s);
 	s->has_failed = !intake_is_over_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		if (0 <= s->streams[i].fd)
@@ -1042,7 +1067,7 @@ intake_open_(struct intake *s, const char *filename, mdata_t md)
 
 /* Nobody describes standard input without a metadata program. */
 static enum intake_result
-intake_prepare_(struct intake *s, const char *filename, mdata_t *md)
+intake_prepare_(struct intake *s, const char *filename)
 {
 	enum intake_result	 ret;
 	char			*extension;
@@ -1057,14 +1082,14 @@ intake_prepare_(struct intake *s, const char *filename, mdata_t *md)
 			return (INTAKE_OK);
 	}
 
-	ret = intake_describe_(s, s->is_stdin ? NULL : filename, md);
+	ret = intake_describe_(s, s->is_stdin ? NULL : filename, &s->md);
 	if (INTAKE_OK != ret || intake_is_over_(s))
 		return (ret);
-	s->has_failed = NULL == *md;
+	s->has_failed = NULL == s->md;
 	if (s->has_failed || s->is_stdin)
 		return (INTAKE_OK);
 
-	return (intake_open_(s, filename, *md));
+	return (intake_open_(s, filename));
 }
 
 static void
@@ -1086,16 +1111,16 @@ intake_describe_position_(struct intake *s, char *buf, size_t size)
 }
 
 static void
-intake_log_track_(struct intake *s, const char *filename, mdata_t md)
+intake_log_track_(struct intake *s, const char *filename)
 {
 	char	*name;
 
-	if (NULL == md) {
+	if (NULL == s->md) {
 		log_notice("streaming: standard input");
 		return;
 	}
-	name = util_utf82char(NULL != mdata_get_songinfo(md) ?
-	    mdata_get_songinfo(md) : mdata_get_name(md));
+	name = util_utf82char(NULL != mdata_get_songinfo(s->md) ?
+	    mdata_get_songinfo(s->md) : mdata_get_name(s->md));
 	log_notice("streaming: %s (%s)", name,
 	    s->is_stdin ? "stdin" : filename);
 	xfree(name);
@@ -1115,8 +1140,7 @@ intake_start_time_(const struct intake *s)
 }
 
 static int
-intake_start_(struct intake *s, struct intake_stream *stream, long long start,
-    mdata_t md)
+intake_start_(struct intake *s, struct intake_stream *stream, long long start)
 {
 	char	position[PATH_MAX];
 	int	fd = stream->fd;
@@ -1132,7 +1156,7 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start,
 	}
 	intake_describe_position_(s, position, sizeof(position));
 	if (0 > sender_compose_track(stream->channel, fd, start, position,
-	    md)) {
+	    s->md)) {
 		(void)close(fd);
 		return (-1);
 	}
@@ -1175,7 +1199,7 @@ intake_note_error_(struct intake *s)
 
 /* The metadata is the same for all, so if one start fails, all do. */
 static enum intake_result
-intake_stream_(struct intake *s, const char *filename, mdata_t md)
+intake_stream_(struct intake *s, const char *filename)
 {
 	struct intake_stream	*stream;
 	enum intake_result	 ret;
@@ -1191,12 +1215,12 @@ intake_stream_(struct intake *s, const char *filename, mdata_t md)
 		stream = &s->streams[i];
 		if (0 > stream->fd && !s->is_stdin)
 			continue;
-		if (0 > intake_start_(s, stream, start, md)) {
+		if (0 > intake_start_(s, stream, start)) {
 			s->has_failed = 1;
 			return (INTAKE_OK);
 		}
 	}
-	intake_log_track_(s, filename, md);
+	intake_log_track_(s, filename);
 
 	return (intake_follow_(s, filename));
 }
@@ -1255,7 +1279,6 @@ intake_close_(int *fd)
 static enum intake_result
 intake_play_(struct intake *s, const char *filename)
 {
-	mdata_t 		md = NULL;
 	enum intake_result	ret;
 	size_t			i;
 
@@ -1278,10 +1301,10 @@ intake_play_(struct intake *s, const char *filename)
 		s->streams[i].needs_raw_audio = 0;
 		s->streams[i].due = -1;
 	}
-	ret = intake_prepare_(s, filename, &md);
+	ret = intake_prepare_(s, filename);
 	if (INTAKE_OK == ret)
-		ret = intake_stream_(s, filename, md);
-	mdata_destroy(&md);
+		ret = intake_stream_(s, filename);
+	mdata_destroy(&s->md);
 	s->has_track = 0;
 	relay_stop(&s->relay);
 	for (i = 0; i < s->num_streams; i++)
