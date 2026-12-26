@@ -369,7 +369,7 @@ configuration with the provided symbolic name for this stream.
 Streams that use the same intake play the same tracks at the same time.
 Once one of them is through with a track, the others get 8 seconds for what they
 have left of it.
-Then the rest is cut, if another track is sure to follow.
+Then the rest is cut, if another track follows.
 .Pp
 Default:
 .Ar default

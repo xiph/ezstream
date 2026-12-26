@@ -1996,6 +1996,36 @@ scenarios:
             second one 8 to 9.5 s after the first. The second server receives a
             part of {media:tone14.ogg}, and then all of it"
           notes: "nobody waits for the rest of the last track, so it isn't cut"
+      - id: longer-stream-program
+        config:
+          intake: "<type>program</type><filename>{dir}/pick.sh</filename><stream_once>Yes</stream_once>"
+        files:
+          pick.sh: "names {media:A.ogg} twice, and then nothing"
+          dec.sh: "as in longer-stream"
+          enc.sh: "as in longer-stream"
+        run: {server: "as in longer-stream"}
+        expect:
+          exit: 0
+          log_count: {"stream: two: not done 8 seconds after another one; cutting the rest of its track": 1}
+          server: "as in longer-stream"
+          notes: "pick.sh runs three times"
+      - id: longer-stream-metadata-hangs
+        config:
+          intake: "as in longer-stream-program"
+          blocks: "as above, and <metadata><program>{dir}/meta.sh</program><refresh_interval>5</refresh_interval></metadata>"
+        files:
+          pick.sh: "as in longer-stream-program"
+          dec.sh: "as in longer-stream"
+          enc.sh: "as in longer-stream"
+          meta.sh: "prints a name; sleeps for 20 s at the first refresh"
+        run: {server: "as in longer-stream"}
+        expect:
+          exit: 0
+          log_count: {"stream: two: not done 8 seconds after another one; cutting the rest of its track": 1,
+            "still running": 0}
+          server: "as in longer-stream"
+          notes: "pick.sh runs three times"
+          processes_left: none
       - id: encoder-hangs
         files:
           list.m3u: "{media:A.ogg}\n{media:tone4.ogg}\n"

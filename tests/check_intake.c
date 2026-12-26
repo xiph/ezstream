@@ -153,6 +153,7 @@ static int			 num_requests;
 static int			 finished;	/* the status told, or -1 */
 static const char		*picks;
 static long			 pick_ms;
+static int			 num_picks;
 static int			 num_clocks;
 static long			 clock_ms;
 static int			 num_queries;
@@ -525,6 +526,7 @@ take_request_(struct imsg *msg)
 	case STREAMER_PLAYLIST:
 		request = MDATA_NUM_REQUESTS;
 		script_note("pick");
+		num_picks++;
 		start_query_("pick", pick_ms, NULL == picks);
 		break;
 	case STREAMER_DECODE:
@@ -1029,7 +1031,7 @@ run_with_(const struct script *other, const struct script_step *steps)
 	raw_letter = '`';
 	num_clocks = 0;
 	num_queries = 0;
-	num_requests = 0;
+	num_requests = num_picks = 0;
 	finished = -1;
 	num_messages = 0;
 	most_waiting = 0;
@@ -3980,6 +3982,27 @@ expect_part_(const char *expected)
 		ck_abort_msg("no\n%s\nin\n%s", expected, script_trace());
 }
 
+static int
+count_(const char *part)
+{
+	const char	*found = script_trace();
+	int		 num = 0;
+
+	while (NULL != (found = strstr(found, part))) {
+		found += strlen(part);
+		num++;
+	}
+
+	return (num);
+}
+
+static void
+expect_nowhere_(const char *part)
+{
+	if (0 != count_(part))
+		ck_abort_msg("%s\nin\n%s", part, script_trace());
+}
+
 #define CUT(name)	" log 4: stream: " name ": not done 8 seconds after" \
 			    " another one; cutting the rest of its track\n"
 
@@ -4030,12 +4053,15 @@ static const struct {
 	{ "autodetect", LIST, "yes", "ab", "nothing", 1 },
 	{ "playlist", LIST, "yes", "ab", "nothing", 1 },
 	{ "playlist", LIST, "yes", "a", "nothing", 0 },
-	{ "playlist", LIST, "yes", "ab", "HUP", 0 },
+	{ "playlist", LIST, "yes", "ab", "HUP", 1 },
+	{ "playlist", LIST, "yes", "a", "HUP", 0 },
 	{ "playlist", LIST, "no", "a", "nothing", 1 },
 	{ "playlist", LIST, "no", "a", "HUP", 1 },
 	{ "file", FILE_A, "yes", "", "nothing", 0 },
 	{ "file", FILE_A, "no", "", "nothing", 1 },
-	{ "program", "/some/pick", "yes", "ab", "nothing", 0 },
+	{ "program", "/some/pick", "yes", "ab", "nothing", 1 },
+	{ "program", "/some/pick", "yes", "ab", "HUP", 1 },
+	{ "program", "/some/pick", "yes", "a", "nothing", 0 },
 	{ "program", "/some/pick", "no", "ab", "nothing", 1 }
 };
 
@@ -4095,6 +4121,264 @@ START_TEST(test_intake_streams_rest_three)
 	expect_part_("b e at 12700\n12700 3 < track [   2/2   ] " PREFIX
 	    "b e at 12700\n");
 	ck_assert_ptr_eq(strstr(script_trace(), "12700 2 <"), NULL);
+}
+END_TEST
+
+static void
+use_pick_(const char *letters, long ms)
+{
+	use_("program", "/some/pick", "yes");
+	picks = letters;
+	pick_ms = ms;
+}
+
+/* The programme goes on while the program runs, and it runs once a track. */
+START_TEST(test_intake_streams_rest_program)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "12500", "report" },
+		{ "skip 2", "2 ended at 12600" },
+		{ "track 2", "ended at 17000" },
+		{ "60000", "2 ended at 60000" },
+		{ NULL, NULL }
+	};
+	const struct script_step	ends[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "12500", "control ends" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_pick_("ab", 700);
+	run_through_(steps);
+	expect_part_("700 2 < track [pick] " PREFIX "a e at 700\n"
+	    "4000 > ended at 4090\n12100 pick\n12500 > report\n"
+	    "12500 playlist program /some/pick\n12800" CUT("second")
+	    "12800 2 < skip\n12800 > 2 ended at 12600\n"
+	    TRACK2(12800, "pick", "b", 12800) "12800 > ended at 17000\n"
+	    "25000 pick\n"
+	    "25700 log 3: /some/pick: output read error: EOF\n"
+	    "60000 > 2 ended at 60000\n");
+	ck_assert_int_eq(count_("cutting"), 1);
+	ck_assert_int_eq(count_(" pick\n"), 3);
+	ck_assert_int_eq(finished, 0);
+
+	picks = "ab";
+	ck_assert_int_eq(run_(ends), 0);
+	expect_part_("12100 pick\n12500 > control ends\n");
+	ck_assert_int_eq(count_("cutting"), 0);
+	ck_assert_int_eq(finished, -1);
+}
+END_TEST
+
+static const struct {
+	const char	*what;
+	const char	*when;
+	const char	*then;
+	const char	*noted;
+	const char	*letters;
+	int		 num_tracks;
+} meanwhiles[] = {
+	{ "2 ended at 12400", "12600", "nothing",
+	    "2 ended at 12400\n12600 > nothing\n", "ab", 2 },
+	{ "2 ended at 12400", "12600", "nothing",
+	    "2 ended at 12400\n12600 > nothing\n", "a", 1 },
+	{ "2 lost", "12600", "nothing", "2 lost\n12600 > nothing\n", "ab",
+	    2 },
+	{ "USR1", "skip 2", "2 ended at 12500", "USR1\n12500" SKIPPING
+	    "12500 2 < skip\n12500 > 2 ended at 12500\n", "ab", 2 }
+};
+
+/* Then there is nothing to cut, but the answer still counts. */
+START_TEST(test_intake_streams_rest_meanwhile)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "12500", meanwhiles[_i].what },
+		{ meanwhiles[_i].when, meanwhiles[_i].then },
+		{ "13000", "hang-up" },
+		{ NULL, NULL }
+	};
+	char				expected[512];
+
+	use_streams_(2);
+	use_pick_(meanwhiles[_i].letters, 700);
+	run_through_(steps);
+	(void)snprintf(expected, sizeof(expected),
+	    "12100 pick\n12500 > %s12800 ", meanwhiles[_i].noted);
+	expect_part_(expected);
+	if (1 < meanwhiles[_i].num_tracks)
+		expect_part_(NAMED(12800, "b"));
+	else
+		expect_part_("12800 log 3: /some/pick: output read error:"
+		    " EOF\n");
+	ck_assert_int_eq(count_("cutting"), 0);
+	ck_assert_int_eq(count_(" pick\n"), 2);
+	ck_assert_int_eq(count_("streaming"), meanwhiles[_i].num_tracks);
+}
+END_TEST
+
+/* HUP is due after the track, so it is known then what follows. */
+START_TEST(test_intake_streams_rest_reread)
+{
+	const struct script_step	added[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "5000", "list ab" },
+		{ "5000", "HUP" },
+		{ "skip 2", "2 ended at 12000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	added_late[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "5000", "HUP" },
+		{ "15000", "list ab" },
+		{ "20050", "HUP" },
+		{ "skip 2", "2 ended at 20000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	added_silently[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "5000", "HUP" },
+		{ "15000", "list ab" },
+		{ "30000", "2 ended at 30000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "5000", "no list" },
+		{ "5000", "HUP" },
+		{ "30000", "2 ended at 30000" },
+		{ "end", "2 hang-up" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_("playlist", LIST, "yes");
+	write_list_("a");
+	run_through_(added);
+	expect_part_("12100 log 5: rereading playlist\n12100" CUT("second")
+	    "12100 2 < skip\n12100 > 2 ended at 12000\n"
+	    TRACK2(12100, "   2/2   ", "b", 12100));
+	ck_assert_int_eq(count_("rereading"), 1);
+
+	write_list_("a");
+	run_through_(added_late);
+	expect_part_("12100 log 5: rereading playlist\n15000 > list ab\n"
+	    "20050 > HUP\n20050" REREAD "20100 log 5: rereading playlist\n"
+	    "20100" CUT("second") "20100 2 < skip\n");
+	ck_assert_int_eq(count_("rereading"), 2);
+
+	write_list_("a");
+	run_through_(added_silently);
+	expect_part_("12100 log 5: rereading playlist\n15000 > list ab\n"
+	    "30000 > 2 ended at 30000\n");
+	expect_part_("30000 2 < track [   2/2   ] " PREFIX "b");
+	ck_assert_int_eq(count_("rereading"), 2);
+
+	write_list_("a");
+	ck_assert_int_eq(run_(lost), 1);
+	expect_part_("12100 log 5: rereading playlist\n"
+	    "12100 log 3: " LIST ": No such file or directory\n"
+	    "30000 > 2 ended at 30000\n");
+	ck_assert_int_eq(count_("rereading"), 2);
+	ck_assert_int_eq(count_("cutting"), 0);
+	ck_assert_int_eq(finished, 1);
+}
+END_TEST
+
+/* It gives way to the playlist program, and runs again if the track goes on. */
+START_TEST(test_intake_streams_rest_query_program)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "10000", "slow" },
+		{ "11000", "USR2" },
+		{ "skip 2", "2 ended at 12000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	last[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "10000", "slow" },
+		{ "11000", "USR2" },
+		{ "30000", "2 ended at 30000" },
+		{ NULL, NULL }
+	};
+	const struct script_step	answers_then[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "10000", "fast" },
+		{ "11100", "USR2" },
+		{ "30000", "2 ended at 30000" },
+		{ NULL, NULL }
+	};
+	const struct script_step	not_started[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "11000", "stopped" },
+		{ "11000", "USR2" },
+		{ "13000", "continues" },
+		{ "skip 2", "2 ended at 12000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_queries_(NULL, 0);
+	use_pick_("ab", 700);
+	run_through_(steps);
+	expect_part_("11000 query\n12100 pick\n12800" CUT("second")
+	    "12800 2 < skip\n12800 > 2 ended at 12000\n12800 query\n");
+	ck_assert_int_eq(count_("still running"), 0);
+	ck_assert_int_eq(count_("update failed"), 0);
+
+	query_ms = 0;
+	picks = "a";
+	run_through_(last);
+	expect_part_("11000 query\n12100 pick\n"
+	    "12800 log 3: /some/pick: output read error: EOF\n" QUERY(12800)
+	    "17800 2 < update T3\n30000 > 2 ended at 30000\n");
+	ck_assert_int_eq(count_(" pick\n"), 2);
+	ck_assert_int_eq(count_("update failed"), 0);
+
+	/* An answer about the artist is none about the title. */
+	query_ms = 0;
+	picks = "a";
+	run_through_(answers_then);
+	expect_part_("11100 query\n12100 pick\n"
+	    "12800 log 3: /some/pick: output read error: EOF\n" QUERY(12800)
+	    "13800 2 < update T3\n30000 > 2 ended at 30000\n");
+
+	query_ms = 0;
+	picks = "ab";
+	run_through_(not_started);
+	expect_part_("13000 > continues\n13000 query\n13000 pick\n"
+	    "13700" CUT("second") "13700 2 < skip\n");
 }
 END_TEST
 
@@ -4496,26 +4780,63 @@ run_steps_(int num, const struct script_step *steps)
 			ENCODE2(ms, PREFIX f) #ms BACK(s) \
 			    STARTS(ms, "2 ", pos, f, start)
 
-static int
-count_(const char *part)
+/* The worker hasn't even answered about the encoder of the third one. */
+START_TEST(test_intake_streams_rest_join)
 {
-	const char	*found = script_trace();
-	int		 num = 0;
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "29000", "decoder closes" },
+		{ "29000", "burst 20" },
+		{ "30000", "ended at 30000" },
+		{ "30000", "2 ended at 30000" },
+		{ "30000", "3 ended at 30000" },
+		{ "31500", "3 lost" },
+		{ "32000", "stopped" },
+		{ "32000", "3 connected" },
+		{ "33900", "decoder closes" },
+		{ "34000", "ended at 34000" },
+		{ "45000", "continues" },
+		{ "skip 2", "2 ended at 45000" },
+		{ "track 3", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	ends[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "29000", "decoder closes" },
+		{ "29000", "burst 20" },
+		{ "30000", "ended at 30000" },
+		{ "30000", "2 ended at 30000" },
+		{ "30000", "3 ended at 30000" },
+		{ "31500", "3 lost" },
+		{ "32000", "stopped" },
+		{ "32000", "3 connected" },
+		{ "33900", "decoder closes" },
+		{ "34000", "ended at 34000" },
+		{ "44000", "control ends" },
+		{ NULL, NULL }
+	};
 
-	while (NULL != (found = strstr(found, part))) {
-		found += strlen(part);
-		num++;
-	}
+	use_bursts_();
+	use_streams_(3);
+	use_pick_("abc", 700);
+	run_through_(steps);
+	expect_part_("45000 > continues\n45000 3 encode " PREFIX "b\n"
+	    "45000 log 6: running command: 3 encoder\n"
+	    "45000 3 encoder input ends\n45000 pick\n"
+	    "45700" CUT("second") "45700 2 < skip\n");
+	ck_assert_int_eq(count_(" pick\n"), 3);
 
-	return (num);
+	picks = "abc";
+	raw_burst = 60;
+	run_through_(ends);
+	expect_part_("34000 > ended at 34000\n44000 > control ends\n");
+	ck_assert_int_eq(count_(" pick\n"), 2);
 }
-
-static void
-expect_nowhere_(const char *part)
-{
-	if (0 != count_(part))
-		ck_abort_msg("%s\nin\n%s", part, script_trace());
-}
+END_TEST
 
 START_TEST(test_intake_streams_join)
 {
@@ -5334,9 +5655,13 @@ static struct {
 	long long	 decoded_at;	/* its start */
 	long long	 start;		/* of the track */
 	long long	 next;		/* of the next one, or 0 */
+	int		 is_late;	/* for that, after a cut */
 	long		 waits_since;	/* a stream for another, or -1 */
 	int		 is_skipped;
 	int		 is_cut;	/* for those that have more of it */
+	int		 num_picks;	/* before it has started */
+	long		 picked_at;	/* the next one, or -1 */
+	long		 continues_at;	/* the worker */
 	int		 num_signals;	/* that nothing has been logged about */
 	long		 signal_at;
 	int		 num_queries;	/* before USR2, or -1 */
@@ -5345,6 +5670,7 @@ static struct {
 	int		 title;		/* the last one asked for */
 	long		 titled_at;
 	const char	*mistake;
+	int		 is_checked;
 	int		 num_joins;	/* in all runs */
 } model;
 
@@ -5381,23 +5707,27 @@ static const struct {
 	long		 late_ms;	/* until the second stream connects */
 	int		 is_much;	/* raw audio, so streams are short */
 	int		 can_join;	/* because a track tells the rate */
+	long		 waits_at;	/* the first stream, or 0 */
 } setups[] = {
-	{ "stdin", "ignored", 0, NULL, 0, 6, 0, 0, 0 },
-	{ "stdin", "ignored", 1, NULL, 0, 8, 0, 0, 0 },
-	{ "stdin", "ignored", 1, "2", 0, 8, 0, 0, 0 },
-	{ "playlist", LIST, 0, NULL, 0, 6, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, 0, 8, 0, 0, 0 },
-	{ "playlist", LIST, 1, "2", 0, 8, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, 1, 9, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, 2, 14, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, 2, 14, 9000, 0, 0 },
-	{ "playlist", LIST, 1, NULL, 2, 14, 0, 1, 0 },
-	{ "playlist", LIST, 1, NULL, 2, 15, 0, 0, 1 },
-	{ "program", "/some/pick", 1, NULL, 0, 8, 0, 0, 0 }
+	{ "stdin", "ignored", 0, NULL, 0, 6, 0, 0, 0, 0 },
+	{ "stdin", "ignored", 1, NULL, 0, 8, 0, 0, 0, 0 },
+	{ "stdin", "ignored", 1, "2", 0, 8, 0, 0, 0, 0 },
+	{ "playlist", LIST, 0, NULL, 0, 6, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, 0, 8, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, "2", 0, 8, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, 1, 9, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, 2, 14, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, 2, 14, 9000, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, 2, 14, 0, 1, 0, 0 },
+	{ "playlist", LIST, 1, NULL, 2, 15, 0, 0, 1, 0 },
+	{ "program", "/some/pick", 1, NULL, 0, 8, 0, 0, 0, 0 },
+	{ "program", "/some/pick", 1, NULL, 2, 14, 0, 0, 0, 4500 },
+	{ "playlist", LIST, 1, NULL, 2, 14, 0, 0, 0, 4500 }
 };
 
 #define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
 #define NUM_MOMENTS	9
+#define NUM_LATE	6	/* moments around the end of LAG_MS */
 #define MOMENT_MS	500
 #define AGAIN_MS	1000	/* once both events are over */
 #define SETTLE_MS	4000	/* after that */
@@ -5523,6 +5853,19 @@ model_check_late_(size_t i)
 		model.mistake = "the track still waits for a stuck stream";
 }
 
+/* The playlist program has to be asked, and may need a while. */
+static int
+model_must_know_(void)
+{
+	if (!cfg_intake_get_stream_once(intake) ||
+	    CFG_INTAKE_PROGRAM != cfg_intake_get_type(intake))
+		return (0);
+	if (num_picks == model.num_picks)
+		return (is_stopped || script_now() <= model.continues_at + 2);
+
+	return (0 > model.picked_at || script_now() <= model.picked_at + 2);
+}
+
 /* In these setups, another track always follows. */
 static void
 model_check_rest_(void)
@@ -5530,7 +5873,8 @@ model_check_rest_(void)
 	size_t	i;
 
 	if (0 > model.waits_since || model.is_skipped || model.is_cut ||
-	    LAG_MS + ASK_MS + 2 > script_now() - model.waits_since)
+	    LAG_MS + ASK_MS + 2 > script_now() - model.waits_since ||
+	    model_must_know_())
 		return;
 	for (i = 0; i < num_streams; i++) {
 		if (model_is_waited_for_(i) && !model.streams[i].is_busy)
@@ -5623,6 +5967,9 @@ model_log_(int priority, const char *fmt, va_list ap)
 	    "USR1 signal received: skipping current track")) {
 		model.is_skipped = 1;
 		model_note_waiting_();
+		/* It hasn't been decoded yet, so the next one is due. */
+		if (!model_plays_())
+			model.num_picks = num_picks;
 	}
 }
 
@@ -5706,6 +6053,7 @@ model_check_(void)
 {
 	size_t	i;
 
+	model.is_checked = 1;
 	if (NULL != model.mistake)
 		return;
 	if (!model_plays_())
@@ -5815,6 +6163,11 @@ model_act_(const char *what)
 	if (0 == strcmp(what, "USR2") && NULL != cfg_get_metadata_program())
 		model.num_queries = num_queries;
 	act_(what);
+	if (0 == strcmp(what, "continues"))
+		model.continues_at = script_now();
+	if (0 == strcmp(what, "answer") && MDATA_NUM_REQUESTS == request &&
+	    script_now() == answer_at)
+		model.picked_at = script_now();
 	if (0 == strcmp(what, "answer") && MDATA_SONGINFO == request) {
 		model.title = num_queries;
 		model.titled_at = script_now();
@@ -5824,7 +6177,7 @@ model_act_(const char *what)
 static void
 model_start_track_(long long start)
 {
-	if (1 < num_streams &&
+	if (1 < num_streams && (!model.is_late || start != model.decoded_at) &&
 	    start != (0 != model.next ? model.next : model.decoded_at))
 		model.mistake = "a track starts at the wrong time";
 	model.start = start;
@@ -5845,6 +6198,24 @@ model_take_title_(size_t i, const char *data, size_t len)
 	md = mdata_unpack(data, len);
 	model.streams[i].title = atoi(&mdata_get_title(md)[1]);
 	mdata_destroy(&md);
+}
+
+/* The playlist program runs once a track, and not before anybody waits. */
+static void
+model_check_picks_(void)
+{
+	const int	num = 1 < num_streams ? num_picks - model.num_picks :
+			    0;
+	size_t		i;
+
+	if (1 < num)
+		model.mistake = "the playlist program ran twice";
+	for (i = 0; 1 == num && 0 > model.picked_at && i < num_streams; i++) {
+		if (model_is_waited_for_(i) && !model.is_skipped &&
+		    (0 > model.waits_since ||
+		    LAG_MS > script_now() - model.waits_since))
+			model.mistake = "the playlist program ran too early";
+	}
 }
 
 /* It may be too busy to read its track. The worker may have answered late. */
@@ -5981,8 +6352,10 @@ model_look_(void)
 	if (model.letter != raw_letter) {
 		model.letter = raw_letter;
 		model.decoded_at = CLOCK_MS + script_now();
+		model.is_late = model.is_cut && model.next < model.decoded_at;
 		model.has_started = model.is_skipped = model.is_cut = 0;
-		model.waits_since = -1;
+		model.waits_since = model.picked_at = -1;
+		model.num_picks = num_picks;
 		if (!model.is_complete && LAG_MS > script_now())
 			model.mistake = "a start didn't wait";
 		for (i = 0; i < num_streams; i++) {
@@ -6005,6 +6378,7 @@ model_look_(void)
 	}
 	model_note_blocking_();
 	model_check_joins_();
+	model_check_picks_();
 	model_check_rest_();
 }
 
@@ -6031,8 +6405,10 @@ add_step_(long at, const char *what)
 static long
 add_event_(int moment, int event)
 {
+	const long	waits_at = setups[pair_setup].waits_at;
 	const long	at = MOMENT_MS / 2 + moment * MOMENT_MS +
-			    (setups[pair_setup].can_join ? FIRST_MS : 0);
+			    (setups[pair_setup].can_join ? FIRST_MS : 0) +
+			    (0 < waits_at ? waits_at + LAG_MS - 1500 : 0);
 
 	add_step_(at, events[event].what);
 	if (NULL != events[event].then)
@@ -6058,6 +6434,8 @@ try_pair_(int num, int first, int second, long late_ms)
 		add_step_(FIRST_MS, "ended");
 		add_step_(FIRST_MS, "2 ended");
 	}
+	if (0 < setups[pair_setup].waits_at)
+		add_step_(setups[pair_setup].waits_at, "ended");
 	over = add_event_(first / num, first % num);
 	other = add_event_(second / num, second % num);
 	if (over < other)
@@ -6073,13 +6451,16 @@ try_pair_(int num, int first, int second, long late_ms)
 
 	memset(&model, 0, sizeof(model));
 	model.num_joins = num_joins;
-	model.waits_since = -1;
+	model.waits_since = model.picked_at = -1;
 	model.streams[0].blocks_since = model.streams[1].blocks_since = -1;
 	model.letter = '`';
 	model.num_queries = model.num_tracks = -1;
 	picks = "abcdefghij";
 	query_ms = 1000;
 	ret = run_with_(&model_end, pair);
+	if (NULL == model.mistake && !model.is_checked &&
+	    !cfg_intake_reads_stdin(intake))
+		model.mistake = "ezstream has ended";
 	ck_assert_msg(NULL == model.mistake, "%s:\n%s", model.mistake,
 	    script_trace());
 	ck_assert_int_eq(ret, 0);
@@ -6094,12 +6475,17 @@ pair_has_(const char *what, int first, int second)
 
 /*
  * How much raw audio there is only matters if a stream stops reading, and a
- * stream can only join if it was away.
+ * stream can only join if it was away. What follows in a playlist is known
+ * unless it has to be reread.
  */
 static int
 pair_matters_(int first, int second)
 {
 	const int	is_busy = pair_has_("busy", first, second);
+
+	if (0 < setups[pair_setup].waits_at &&
+	    CFG_INTAKE_PROGRAM != cfg_intake_get_type(intake))
+		return (pair_has_("HUP", first, second));
 
 	return ((is_busy || !setups[pair_setup].is_much) &&
 	    (is_busy || pair_has_("lost", first, second) ||
@@ -6108,12 +6494,14 @@ pair_matters_(int first, int second)
 
 START_TEST(test_intake_event_pairs)
 {
+	const int	is_late = 0 < setups[_i].waits_at;
 	const int	num = setups[_i].num_events;
+	const int	all = num * (is_late ? NUM_LATE : NUM_MOMENTS);
 	int		first, second, num_fds = open_fds_();
 
 	pair_setup = _i;
-	write_list_("abc");
-	use_(setups[_i].type, setups[_i].filename, "no");
+	write_list_(is_late ? "abcdefghij" : "abc");
+	use_(setups[_i].type, setups[_i].filename, is_late ? "yes" : "no");
 	if (setups[_i].is_queried)
 		use_queries_(setups[_i].interval, 1000);
 	if (0 < setups[_i].num_encoded) {
@@ -6132,9 +6520,8 @@ START_TEST(test_intake_event_pairs)
 	}
 	pick_ms = 700;
 	log_libc.vsyslog = model_log_;
-	for (first = 0; first < NUM_MOMENTS * num; first++) {
-		for (second = first - first % num;
-		    second < NUM_MOMENTS * num; second++) {
+	for (first = 0; first < all; first++) {
+		for (second = first - first % num; second < all; second++) {
 			if (pair_matters_(first % num, second % num))
 				try_pair_(num, first, second,
 				    setups[_i].late_ms);
@@ -6232,6 +6619,12 @@ intake_suite(void)
 	tcase_add_loop_test(tc_intake, test_intake_streams_rest_followed, 0,
 	    NUM_LAST_TRACKS);
 	tcase_add_test(tc_intake, test_intake_streams_rest_three);
+	tcase_add_test(tc_intake, test_intake_streams_rest_program);
+	tcase_add_loop_test(tc_intake, test_intake_streams_rest_meanwhile, 0,
+	    (int)(sizeof(meanwhiles) / sizeof(meanwhiles[0])));
+	tcase_add_test(tc_intake, test_intake_streams_rest_reread);
+	tcase_add_test(tc_intake, test_intake_streams_rest_query_program);
+	tcase_add_test(tc_intake, test_intake_streams_rest_join);
 	tcase_add_test(tc_intake, test_intake_streams_rest_query);
 	tcase_add_test(tc_intake, test_intake_streams_rest_encoder_ends);
 	tcase_add_test(tc_intake, test_intake_streams_byte_rate);

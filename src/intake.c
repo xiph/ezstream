@@ -149,6 +149,11 @@ struct intake {
 	long long	 waits_since;	/* a stream that is through, or 0 */
 	int		 is_cut;	/* the track, for those that aren't */
 
+	const char	*entry;		/* of the playlist, that plays */
+	const char	*following;	/* the next one, or NULL */
+	int		 must_look;	/* for that, before the track ends */
+	int		 has_looked;
+
 	struct rate	 rate;
 	long long	 lead;	/* how far the decoder may be ahead, in ms */
 
@@ -190,7 +195,9 @@ static long long
 		intake_waits_since_(const struct intake *);
 static int	intake_ms_until_question_(const struct intake *);
 static void	intake_go_on_without_(struct intake *, size_t);
+static int	intake_is_program_(const struct intake *);
 static int	intake_is_followed_(const struct intake *);
+static int	intake_can_look_(const struct intake *);
 static int	intake_has_waited_(struct intake *, long long);
 static void	intake_cut_(struct intake *, size_t);
 static void	intake_question_(struct intake *);
@@ -215,6 +222,7 @@ static enum intake_result
 		intake_wait_for_answers_(struct intake *);
 static void	intake_report_(struct intake *, const char *, const char *);
 static int	intake_is_over_(const struct intake *);
+static int	intake_must_end_query_(const struct intake *);
 static enum intake_result
 		intake_wait_for_end_of_(struct intake *, struct program *,
 		    const struct timespec *);
@@ -255,6 +263,11 @@ static void	intake_note_return_(struct intake_stream *);
 static int	intake_start_(struct intake *, struct intake_stream *,
 		    long long);
 static enum intake_result
+		intake_ask_for_next_(struct intake *);
+static int	intake_reread_(struct intake *, const char *);
+static enum intake_result
+		intake_look_ahead_(struct intake *);
+static enum intake_result
 		intake_follow_(struct intake *, const char *);
 static enum intake_result
 		intake_note_error_(struct intake *);
@@ -266,7 +279,6 @@ static void	intake_close_(int *);
 static enum intake_result
 		intake_play_(struct intake *, const char *);
 static int	intake_prepare_playlist_(struct intake *);
-static int	intake_reread_(struct intake *, const char *);
 static enum intake_result
 		intake_play_entry_(struct intake *, const char *);
 static enum intake_result
@@ -362,6 +374,8 @@ intake_take_signal_(struct intake *s, int sig)
 	switch (sig) {
 	case SIGHUP:
 		s->reread = 1;
+		if (!intake_is_program_(s))
+			s->has_looked = 0;
 		log_info("HUP signal received: playlist re-read scheduled");
 		break;
 	case SIGUSR1:
@@ -652,16 +666,30 @@ intake_go_on_without_(struct intake *s, size_t i)
 	intake_stop_waiting_for_(s, i);
 }
 
-/* Whether another track is sure to come after this one. */
+static int
+intake_is_program_(const struct intake *s)
+{
+	return (CFG_INTAKE_PROGRAM == cfg_intake_get_type(s->cfg));
+}
+
+/* Whether another track is known to come after this one. */
 static int
 intake_is_followed_(const struct intake *s)
 {
-	if (!cfg_intake_get_stream_once(s->cfg))
+	if (!cfg_intake_get_stream_once(s->cfg) || NULL != s->following)
 		return (1);
 
 	return (NULL != s->playlist && !s->reread &&
 	    playlist_get_position(s->playlist) <
 	    playlist_get_num_items(s->playlist));
+}
+
+/* Nobody has asked the program yet, or read the playlist since HUP. */
+static int
+intake_can_look_(const struct intake *s)
+{
+	return (cfg_intake_get_stream_once(s->cfg) && NULL != s->playlist &&
+	    !s->has_looked && (s->reread || intake_is_program_(s)));
 }
 
 /* A stream may only tell that it is through long after its audio has ended. */
@@ -699,7 +727,9 @@ intake_question_(struct intake *s)
 	int			 must_cut;
 
 	s->asked_at = intake_now_();
-	must_cut = intake_has_waited_(s, since) && intake_is_followed_(s);
+	must_cut = intake_has_waited_(s, since);
+	s->must_look = must_cut && intake_can_look_(s);
+	must_cut = must_cut && intake_is_followed_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
 		if (!stream->is_waited_for)
@@ -949,7 +979,13 @@ intake_report_(struct intake *s, const char *kind, const char *name)
 static int
 intake_is_over_(const struct intake *s)
 {
-	return (!s->has_track || s->skip);
+	return (!s->has_track || s->skip || s->is_cut);
+}
+
+static int
+intake_must_end_query_(const struct intake *s)
+{
+	return (intake_is_over_(s) || s->must_look);
 }
 
 static enum intake_result
@@ -1042,10 +1078,11 @@ intake_wait_for_query_(struct intake *s, int is_about_track)
 		intake_report_(s, "playlist program ",
 		    cfg_intake_get_filename(s->cfg));
 	while (INTAKE_OK == ret && !program_is_done(query)) {
-		if (is_about_track && intake_is_over_(s) &&
+		if (is_about_track && intake_must_end_query_(s) &&
 		    PROGRAM_ASKED != query->state) {
-			ret = intake_let_go_(s, STREAMER_QUERY,
-			    STREAMER_QUERY);
+			if (intake_is_over_(s))
+				ret = intake_let_go_(s, STREAMER_QUERY,
+				    STREAMER_QUERY);
 			program_forget(query);
 		} else
 			ret = intake_turn_(s, -1);
@@ -1070,12 +1107,12 @@ intake_ask_(struct intake *s, const char *filename, mdata_t *md)
 	mdata_set_unknown(*md, filename);
 	for (i = 0; i < MDATA_NUM_REQUESTS && NULL != *md; i++) {
 		ret = intake_wait_for_worker_(s);
-		if (INTAKE_OK == ret && !intake_is_over_(s)) {
+		if (INTAKE_OK == ret && !intake_must_end_query_(s)) {
 			program_ask_metadata(&s->programs,
 			    (enum mdata_request)i);
 			ret = intake_wait_for_query_(s, 1);
 		}
-		if (INTAKE_OK != ret || intake_is_over_(s) ||
+		if (INTAKE_OK != ret || intake_must_end_query_(s) ||
 		    NULL == program_line(query) ||
 		    0 > mdata_set_answer(*md, program, (enum mdata_request)i,
 		    program_line(query), query->status))
@@ -1113,7 +1150,9 @@ intake_query_(struct intake *s, const char *filename)
 	s->query = 0;
 	log_info("running metadata program: %s", cfg_get_metadata_program());
 	ret = intake_describe_(s, filename, &md);
-	if (NULL == md && INTAKE_OK == ret && !intake_is_over_(s))
+	if (NULL == md && s->must_look)
+		s->query = 1;
+	else if (NULL == md && INTAKE_OK == ret && !intake_is_over_(s))
 		log_warning("metadata update failed; keeping the current metadata");
 	if (NULL == md)
 		return (ret);
@@ -1375,6 +1414,43 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start)
 }
 
 static enum intake_result
+intake_ask_for_next_(struct intake *s)
+{
+	const struct program	*query = &s->programs.kinds[STREAMER_QUERY];
+	enum intake_result	 ret;
+
+	program_ask_playlist(&s->programs);
+	ret = intake_wait_for_query_(s, 0);
+	s->following = NULL == program_line(query) ? NULL :
+	    playlist_take_answer(s->playlist, program_line(query),
+	    query->status);
+
+	return (ret);
+}
+
+/*
+ * If nothing follows, the playlist is reread after the track, too, because it
+ * may change until then.
+ */
+static enum intake_result
+intake_look_ahead_(struct intake *s)
+{
+	enum intake_result	ret = INTAKE_OK;
+
+	s->has_looked = 1;
+	if (intake_is_program_(s)) {
+		ret = intake_wait_for_worker_(s);
+		if (INTAKE_OK == ret)
+			ret = intake_ask_for_next_(s);
+	} else if (0 > intake_reread_(s, s->entry) || !intake_is_followed_(s))
+		s->reread = 1;
+	if (INTAKE_OK == ret)
+		intake_question_(s);
+
+	return (ret);
+}
+
+static enum intake_result
 intake_follow_(struct intake *s, const char *filename)
 {
 	enum intake_result	ret = INTAKE_OK;
@@ -1382,6 +1458,8 @@ intake_follow_(struct intake *s, const char *filename)
 	while (INTAKE_OK == ret && !intake_is_over_(s)) {
 		intake_check_ended_(s, filename);
 		ret = intake_turn_(s, intake_ms_until_query_(s));
+		if (INTAKE_OK == ret && s->must_look)
+			ret = intake_look_ahead_(s);
 		if (INTAKE_OK == ret && !intake_is_over_(s) &&
 		    0 == intake_ms_until_query_(s))
 			ret = intake_query_(s, filename);
@@ -1510,6 +1588,8 @@ intake_play_(struct intake *s, const char *filename)
 	s->has_track = 1;
 	s->skip = 0;
 	s->is_cut = 0;
+	s->following = NULL;
+	s->must_look = s->has_looked = 0;
 	s->has_failed = 0;
 	s->has_title = 0;
 	s->start = s->next;
@@ -1561,7 +1641,7 @@ intake_prepare_playlist_(struct intake *s)
 
 	if (NULL != s->playlist)
 		playlist_rewind(s->playlist);
-	else if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(s->cfg))
+	else if (intake_is_program_(s))
 		s->playlist = playlist_program(filename);
 	else {
 		intake_report_(s, "file ", filename);
@@ -1584,7 +1664,7 @@ intake_reread_(struct intake *s, const char *previous)
 	int	is_read;
 
 	s->reread = 0;
-	if (CFG_INTAKE_PROGRAM == cfg_intake_get_type(s->cfg))
+	if (intake_is_program_(s))
 		return (0);
 
 	log_notice("rereading playlist");
@@ -1610,6 +1690,7 @@ intake_play_entry_(struct intake *s, const char *entry)
 	char			*path;
 	enum intake_result	 ret;
 
+	s->entry = entry;
 	path = playlist_entry_path(s->playlist, entry,
 	    cfg_intake_get_rel_to_list(s->cfg));
 	ret = intake_play_(s, path);
@@ -1623,18 +1704,13 @@ intake_play_entry_(struct intake *s, const char *entry)
 static enum intake_result
 intake_next_(struct intake *s, const char **next)
 {
-	const struct program	*query = &s->programs.kinds[STREAMER_QUERY];
-	enum intake_result	 ret;
+	enum intake_result	ret = INTAKE_OK;
 
-	if (CFG_INTAKE_PROGRAM != cfg_intake_get_type(s->cfg)) {
-		*next = playlist_get_next(s->playlist);
-		return (INTAKE_OK);
-	}
-	program_ask_playlist(&s->programs);
-	ret = intake_wait_for_query_(s, 0);
-	*next = NULL == program_line(query) ? NULL :
-	    playlist_take_answer(s->playlist, program_line(query),
-	    query->status);
+	if (!intake_is_program_(s))
+		s->following = playlist_get_next(s->playlist);
+	else if (!s->has_looked)
+		ret = intake_ask_for_next_(s);
+	*next = s->following;
 
 	return (ret);
 }
