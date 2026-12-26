@@ -1982,6 +1982,38 @@ scenarios:
             one nothing"
           notes: "the decoder writes more than a pipe holds, or an encoder
             that has ended may still seem to get everything"
+      - id: longer-stream
+        files:
+          list.m3u: "{media:A.ogg}, twice"
+          dec.sh: "prints its argument"
+          enc.sh: "writes the file that its input names, but for the second
+            stream always {media:tone14.ogg}"
+        run: {server: "drops a source that has sent nothing for 10 s"}
+        expect:
+          exit: 0
+          log_count: {"stream: two: not done 8 seconds after another one; cutting the rest of its track": 1}
+          server: "the first one receives both tracks on one connection, the
+            second one 8 to 9.5 s after the first. The second server receives a
+            part of {media:tone14.ogg}, and then all of it"
+          notes: "nobody waits for the rest of the last track, so it isn't cut"
+      - id: encoder-hangs
+        files:
+          list.m3u: "{media:A.ogg}\n{media:tone4.ogg}\n"
+          dec.sh: "as in longer-stream"
+          enc.sh: "writes the file that its input names. The second stream's
+            then sleeps for 20 s, in the first track"
+        run: {both_servers: "as in longer-stream"}
+        expect:
+          exit: 0
+          log_count: {"stream: two: not done 8 seconds after another one; cutting the rest of its track": 1,
+            "still running": 0}
+          server: "the first receives both tracks on one connection, the second
+            one 8 to 9.5 s after the first. The second server receives the first
+            track without its last piece, and on another connection exactly the
+            second track, in sync with the first server"
+          notes: "nobody can tell that the last piece is complete, so the second
+            stream has been silent for more than 9 s"
+          processes_left: none
       - id: others-not-started
         config:
           intake: "as above, with <name>default</name>"

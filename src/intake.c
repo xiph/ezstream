@@ -146,6 +146,8 @@ struct intake {
 	long long	 start; /* of the track, or 0 if it isn't known */
 	long long	 next;	/* when the next one starts, or 0 */
 	long long	 asked_at;	/* all of them, in ms */
+	long long	 waits_since;	/* a stream that is through, or 0 */
+	int		 is_cut;	/* the track, for those that aren't */
 
 	struct rate	 rate;
 	long long	 lead;	/* how far the decoder may be ahead, in ms */
@@ -188,6 +190,9 @@ static long long
 		intake_waits_since_(const struct intake *);
 static int	intake_ms_until_question_(const struct intake *);
 static void	intake_go_on_without_(struct intake *, size_t);
+static int	intake_is_followed_(const struct intake *);
+static int	intake_has_waited_(struct intake *, long long);
+static void	intake_cut_(struct intake *, size_t);
 static void	intake_question_(struct intake *);
 static void	intake_send_titles_(struct intake *);
 static const char *
@@ -647,6 +652,42 @@ intake_go_on_without_(struct intake *s, size_t i)
 	intake_stop_waiting_for_(s, i);
 }
 
+/* Whether another track is sure to come after this one. */
+static int
+intake_is_followed_(const struct intake *s)
+{
+	if (!cfg_intake_get_stream_once(s->cfg))
+		return (1);
+
+	return (NULL != s->playlist && !s->reread &&
+	    playlist_get_position(s->playlist) <
+	    playlist_get_num_items(s->playlist));
+}
+
+/* A stream may only tell that it is through long after its audio has ended. */
+static int
+intake_has_waited_(struct intake *s, long long since)
+{
+	if (since > s->asked_at)
+		s->waits_since = 0;
+	else if (0 == s->waits_since)
+		s->waits_since = s->asked_at;
+
+	return (0 != s->waits_since &&
+	    STREAMER_LAG_S * 1000 <= s->asked_at - s->waits_since);
+}
+
+static void
+intake_cut_(struct intake *s, size_t i)
+{
+	intake_check_encoder_(s, i, mdata_get_filename(s->md));
+	log_warning("stream: %s: not done %d seconds after another one; cutting the rest of its track",
+	    s->streams[i].name, STREAMER_LAG_S);
+	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
+	intake_skip_(&s->streams[i]);
+	s->is_cut = 1;
+}
+
 /* A stream that is late doesn't answer. */
 static void
 intake_question_(struct intake *s)
@@ -655,12 +696,18 @@ intake_question_(struct intake *s)
 	struct intake_stream	*stream;
 	long long		 late;
 	size_t			 i;
+	int			 must_cut;
 
 	s->asked_at = intake_now_();
+	must_cut = intake_has_waited_(s, since) && intake_is_followed_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
 		if (!stream->is_waited_for)
 			continue;
+		if (must_cut && !stream->is_skipped) {
+			intake_cut_(s, i);
+			continue;
+		}
 		if (0 == stream->asked_at) {
 			stream->asked_at = s->asked_at;
 			child_compose(stream->channel, SENDER_ASK, 0, -1,
@@ -1413,6 +1460,7 @@ intake_note_rate_(struct intake *s, const char *filename, long long end)
 static void
 intake_note_next_(struct intake *s, const char *filename)
 {
+	const int	is_whole = !s->skip && !s->is_cut;
 	long long	first[2] = { 0, 0 }, last = -1, due, *earliest;
 	size_t		i;
 
@@ -1425,12 +1473,14 @@ intake_note_next_(struct intake *s, const char *filename)
 		    (0 == *earliest || due < *earliest))
 			*earliest = due;
 	}
-	if (0 < first[0] && !s->skip)
+	if (0 < first[0] && is_whole)
 		intake_note_rate_(s, filename, first[0]);
 	else
 		first[0] = first[1];
 	if (0 <= last)
-		s->next = 0 < first[0] && !s->skip ? first[0] : last;
+		s->next = 0 < first[0] && is_whole ? first[0] : last;
+	if (s->is_cut && s->next < intake_now_())
+		s->next = 0;
 }
 
 static void
@@ -1459,6 +1509,7 @@ intake_play_(struct intake *s, const char *filename)
 		return (ret);
 	s->has_track = 1;
 	s->skip = 0;
+	s->is_cut = 0;
 	s->has_failed = 0;
 	s->has_title = 0;
 	s->start = s->next;

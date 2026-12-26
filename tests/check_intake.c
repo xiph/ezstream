@@ -3305,7 +3305,7 @@ START_TEST(test_intake_streams_on_time)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "4000", "ended at 4090" },
-		{ "15000", "2 ended at 15600" },
+		{ "12000", "2 ended at 12600" },
 		{ "track 2", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -3358,9 +3358,9 @@ START_TEST(test_intake_streams_on_time)
 	use_streams_(2);
 	write_list_("ab");
 	expect_(steps, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
-	    "4000 > ended at 4090\n15000 > 2 ended at 15600\n"
-	    RATE(15000, "1", "4.1")
-	    TRACK2(15000, "   2/2   ", "b", 4090) "15000 > hang-up\n");
+	    "4000 > ended at 4090\n12000 > 2 ended at 12600\n"
+	    RATE(12000, "1", "4.1")
+	    TRACK2(12000, "   2/2   ", "b", 4090) "12000 > hang-up\n");
 	expect_(then_late, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
 	    "4000 > ended at 4090\n4600 > 2 ended at 4600\n"
 	    RATE(4600, "1", "4.1")
@@ -3979,6 +3979,174 @@ expect_part_(const char *expected)
 	if (NULL == strstr(script_trace(), expected))
 		ck_abort_msg("no\n%s\nin\n%s", expected, script_trace());
 }
+
+#define CUT(name)	" log 4: stream: " name ": not done 8 seconds after" \
+			    " another one; cutting the rest of its track\n"
+
+/*
+ * Nobody waits for the encoder of a stream that is cut, and the next track
+ * starts at once, unless that stream is ahead. It takes part, and in the last
+ * track, nothing is cut.
+ */
+START_TEST(test_intake_streams_rest)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "skip 2", "2 ended at 12600" },
+		{ "track 2", "ended at 17000" },
+		{ "skip 2", "2 ended at 17010" },
+		{ "track 2", "ended at 26000" },
+		{ "60000", "2 ended at 60000" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	write_list_("abc");
+	codec_ms[STREAMER_ENCODER + 1] = -1;
+	run_through_(steps);
+	expect_part_(START2 TRACK2(0, "   1/3   ", "a", 0)
+	    "4000 > ended at 4090\n12100" CUT("second") "12100 2 < skip\n"
+	    "12100 > 2 ended at 12600\n"
+	    TRACK2(12100, "   2/3   ", "b", 12600) "12100 > ended at 17000\n"
+	    "25000" CUT("second") "25000 2 < skip\n");
+	expect_part_("25000 2 < skip\n25000 > 2 ended at 17010\n"
+	    TRACK2(25000, "   3/3   ", "c", 25000) "25000 > ended at 26000\n"
+	    "60000 > 2 ended at 60000\n" RATE(60000, "3", "1.0")
+	    "62000" LET_GO("2 encoder"));
+	ck_assert_int_eq(finished, 0);
+}
+END_TEST
+
+static const struct {
+	const char	*type;
+	const char	*filename;
+	const char	*once;
+	const char	*letters;
+	const char	*meanwhile;
+	int		 is_cut;
+} last_tracks[] = {
+	{ "autodetect", LIST, "yes", "ab", "nothing", 1 },
+	{ "playlist", LIST, "yes", "ab", "nothing", 1 },
+	{ "playlist", LIST, "yes", "a", "nothing", 0 },
+	{ "playlist", LIST, "yes", "ab", "HUP", 0 },
+	{ "playlist", LIST, "no", "a", "nothing", 1 },
+	{ "playlist", LIST, "no", "a", "HUP", 1 },
+	{ "file", FILE_A, "yes", "", "nothing", 0 },
+	{ "file", FILE_A, "no", "", "nothing", 1 },
+	{ "program", "/some/pick", "yes", "ab", "nothing", 0 },
+	{ "program", "/some/pick", "no", "ab", "nothing", 1 }
+};
+
+#define NUM_LAST_TRACKS	((int)(sizeof(last_tracks) / sizeof(last_tracks[0])))
+
+/* It gets one skip, and one warning. */
+START_TEST(test_intake_streams_rest_followed)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "5000", last_tracks[_i].meanwhile },
+		{ "30000", "2 ended at 30000" },
+		{ "30000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char			*cut;
+
+	use_streams_(2);
+	use_(last_tracks[_i].type, last_tracks[_i].filename,
+	    last_tracks[_i].once);
+	write_list_(last_tracks[_i].letters);
+	picks = last_tracks[_i].letters;
+	run_through_(steps);
+	cut = strstr(script_trace(), "\n12100" CUT("second")
+	    "12100 2 < skip\n30000 > 2 ended at 30000\n");
+	ck_assert_int_eq(NULL != cut, last_tracks[_i].is_cut);
+	ck_assert_int_eq(NULL != strstr(script_trace(), "cutting"),
+	    last_tracks[_i].is_cut);
+}
+END_TEST
+
+/* A server that gets stuck just then is late, as always. */
+START_TEST(test_intake_streams_rest_three)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "4000", "ended at 4090" },
+		{ "12050", "2 stuck" },
+		{ "skip 3", "3 ended at 12200" },
+		{ "track 3", "ended at 13000" },
+		{ "13500", "2 ended at 12000" },
+		{ "13500", "3 ended at 13000" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(3);
+	write_list_("ab");
+	run_through_(steps);
+	expect_part_("4000 > ended at 4090\n12050 > 2 stuck\n"
+	    "12100" CUT("second") "12100" CUT("third") "12100 2 < skip\n"
+	    "12100 3 < skip\n12100 > 3 ended at 12200\n12200 2 < ask\n"
+	    "12700" LATE("second") UNTAGGED(12700, "b"));
+	expect_part_("b e at 12700\n12700 3 < track [   2/2   ] " PREFIX
+	    "b e at 12700\n");
+	ck_assert_ptr_eq(strstr(script_trace(), "12700 2 <"), NULL);
+}
+END_TEST
+
+/* A metadata program that runs has no say in it. */
+START_TEST(test_intake_streams_rest_query)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4090" },
+		{ "10000", "slow" },
+		{ "11000", "USR2" },
+		{ "skip 2", "2 ended at 12000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_queries_(NULL, 0);
+	write_list_("ab");
+	run_through_(steps);
+	expect_part_("11000 query\n12100" CUT("second") "12100 2 < skip\n"
+	    "12100 > 2 ended at 12000\n14100" LET_GO("meta"));
+}
+END_TEST
+
+/* Its encoder may have ended long before, but something holds its output. */
+START_TEST(test_intake_streams_rest_encoder_ends)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 encoder closes" },
+		{ "1000", "decoder writes" },
+		{ "3000", "decoder closes" },
+		{ "4000", "ended at 4090" },
+		{ "skip 2", "2 ended at 2000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	write_list_("ab");
+	is_lasting = 1;
+	encoder_status = 256;
+	codec_ms[STREAMER_ENCODER + 1] = 2000;
+	run_through_(steps);
+	expect_part_("4000 > ended at 4090\n12100" EARLY2("a")
+	    "12100" CUT("second") "12100 2 < skip\n12100 > 2 ended at 2000\n"
+	    UNTAGGED(12100, "b"));
+}
+END_TEST
 
 START_TEST(test_intake_streams_byte_rate)
 {
@@ -5168,6 +5336,7 @@ static struct {
 	long long	 next;		/* of the next one, or 0 */
 	long		 waits_since;	/* a stream for another, or -1 */
 	int		 is_skipped;
+	int		 is_cut;	/* for those that have more of it */
 	int		 num_signals;	/* that nothing has been logged about */
 	long		 signal_at;
 	int		 num_queries;	/* before USR2, or -1 */
@@ -5354,6 +5523,21 @@ model_check_late_(size_t i)
 		model.mistake = "the track still waits for a stuck stream";
 }
 
+/* In these setups, another track always follows. */
+static void
+model_check_rest_(void)
+{
+	size_t	i;
+
+	if (0 > model.waits_since || model.is_skipped || model.is_cut ||
+	    LAG_MS + ASK_MS + 2 > script_now() - model.waits_since)
+		return;
+	for (i = 0; i < num_streams; i++) {
+		if (model_is_waited_for_(i) && !model.streams[i].is_busy)
+			model.mistake = "the others wait for too long";
+	}
+}
+
 /* Nothing more is read from the decoder then. */
 static int
 model_is_full_(size_t i)
@@ -5398,9 +5582,26 @@ model_leave_out_(const char *name)
 }
 
 static void
+model_cut_(const char *name)
+{
+	size_t	i = 0;
+
+	while (0 != strcmp(name, stream_names[i]))
+		i++;
+	if (!model_is_waited_for_(i) || model.is_skipped ||
+	    LAG_MS > model_waited_ms_(i))
+		model.mistake = "a track was cut too early";
+	model.streams[i].must_skip = 1;
+	model.streams[i].skip_at = script_now();
+	model.is_cut = 1;
+}
+
+static void
 model_log_(int priority, const char *fmt, va_list ap)
 {
 	(void)priority;
+	if (NULL != strstr(fmt, "cutting the rest"))
+		model_cut_(va_arg(ap, const char *));
 	if (0 == strcmp(fmt, "stream: %s: late; going on without it"))
 		model_leave_out_(va_arg(ap, const char *));
 	if (0 == strncmp(fmt, "HUP signal received", 19) ||
@@ -5451,7 +5652,10 @@ model_note_next_(void)
 	}
 	if (LLONG_MAX == first)
 		first = joined;
-	model.next = model.is_skipped || LLONG_MAX == first ? last : first;
+	model.next = model.is_skipped || model.is_cut || LLONG_MAX == first ?
+	    last : first;
+	if (model.is_cut && model.next < CLOCK_MS + script_now())
+		model.next = 0;
 	if (model.is_skipped)
 		model.num_early = 0;
 }
@@ -5777,7 +5981,7 @@ model_look_(void)
 	if (model.letter != raw_letter) {
 		model.letter = raw_letter;
 		model.decoded_at = CLOCK_MS + script_now();
-		model.has_started = model.is_skipped = 0;
+		model.has_started = model.is_skipped = model.is_cut = 0;
 		model.waits_since = -1;
 		if (!model.is_complete && LAG_MS > script_now())
 			model.mistake = "a start didn't wait";
@@ -5801,6 +6005,7 @@ model_look_(void)
 	}
 	model_note_blocking_();
 	model_check_joins_();
+	model_check_rest_();
 }
 
 static const struct script	 model_end = {
@@ -6023,6 +6228,12 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_lag_all);
 	tcase_add_test(tc_intake, test_intake_streams_need);
 	tcase_add_test(tc_intake, test_intake_streams_need_three);
+	tcase_add_test(tc_intake, test_intake_streams_rest);
+	tcase_add_loop_test(tc_intake, test_intake_streams_rest_followed, 0,
+	    NUM_LAST_TRACKS);
+	tcase_add_test(tc_intake, test_intake_streams_rest_three);
+	tcase_add_test(tc_intake, test_intake_streams_rest_query);
+	tcase_add_test(tc_intake, test_intake_streams_rest_encoder_ends);
 	tcase_add_test(tc_intake, test_intake_streams_byte_rate);
 	tcase_add_test(tc_intake, test_intake_streams_byte_rate_changes);
 	tcase_add_test(tc_intake, test_intake_streams_byte_rate_not_told);
