@@ -657,7 +657,7 @@ consumed by encoders.
 For exotic use cases, metadata placeholders may be used here.
 .Pp
 Example:
-.Dl \&<program\&>oggdec -R -o - @T@\&</program\&>
+.Dl \&<program\&>oggdec -R -o - -- @T@\&</program\&>
 .It Sy \&<file_ext\ /\&>
 .Pq Mandatory.
 Set a filename extension to be associated with this decoder.
@@ -826,6 +826,15 @@ interpretation by the shell does not occur.
 Replaced with the path of the media file, as
 .Nm
 opens it.
+With a metadata program, a playlist entry for which there is no such file is
+passed on as it is.
+To keep a decoder or encoder from taking it for an option, put the argument
+.Li --
+before the placeholder if the program supports that, or use
+.Li file:@T@
+for
+.Xr ffmpeg 1 ,
+which could also take it for an address.
 Empty when streaming from standard input.
 Required in
 .Li /ezstream/decoders/decoder/program ,

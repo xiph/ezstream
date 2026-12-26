@@ -186,7 +186,7 @@
       <!-- Decoder name -->
       <name>OggDec</name>
       <!-- Program and options -->
-      <program>oggdec -R -b 16 -o - @T@</program>
+      <program>oggdec -R -b 16 -o - -- @T@</program>
       <!-- File extensions to use this decoder for -->
       <file_ext>.ogg</file_ext>
       <file_ext>.oga</file_ext>
@@ -194,25 +194,25 @@
 
     <decoder>
       <name>MadPlay</name>
-      <program>madplay -b 16 -R 44100 -S -o raw:- @T@</program>
+      <program>madplay -b 16 -R 44100 -S -o raw:- -- @T@</program>
       <file_ext>.mp3</file_ext>
     </decoder>
 
     <decoder>
       <name>Flac</name>
-      <program>flac -s -d --force-raw-format --sign=signed --endian=little -o - @T@</program>
+      <program>flac -s -d --force-raw-format --sign=signed --endian=little -o - -- @T@</program>
       <file_ext>.flac</file_ext>
     </decoder>
 
     <decoder>
       <name>AAC</name>
-      <program>faad -d -f 2 -w @T@</program>
+      <program>faad -d -f 2 -w -- @T@</program>
       <file_ext>.m4a</file_ext>
     </decoder>
 
     <decoder>
       <name>Opus</name>
-      <program>opusdec --rate 44100 @T@ -</program>
+      <program>opusdec --rate 44100 -- @T@ -</program>
       <file_ext>.opus</file_ext>
     </decoder>
   </decoders>

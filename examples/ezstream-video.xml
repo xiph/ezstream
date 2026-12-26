@@ -35,7 +35,7 @@
         Reads the listed media files itself and encodes them into Ogg Theora
         video with Vorbis audio, so that no decoders are needed.
         -->
-      <program>ffmpeg -nostdin -loglevel error -i @T@ -s 192x128 -c:v libtheora -q:v 4 -c:a libvorbis -q:a 0 -metadata title=@M@ -f ogg -</program>
+      <program>ffmpeg -nostdin -loglevel error -i file:@T@ -s 192x128 -c:v libtheora -q:v 4 -c:a libvorbis -q:a 0 -metadata title=@M@ -f ogg -</program>
       <file_ext>.avi</file_ext>
       <file_ext>.mkv</file_ext>
       <file_ext>.mp4</file_ext>
