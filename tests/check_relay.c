@@ -536,6 +536,80 @@ START_TEST(test_relay_is_held_up)
 }
 END_TEST
 
+START_TEST(test_relay_limit)
+{
+	start_();
+	relay_limit(&relay, 3);
+	decode_("abcde");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_uint_eq(relay.total, 3);
+	expect_watched_("012");
+	ck_assert_int_eq(pass_(), 1);
+	expect_all_get_("abc");
+	expect_watched_("");
+	relay_limit(&relay, 2);
+	expect_watched_("");
+	relay_limit(&relay, 4);
+	expect_watched_("d");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_uint_eq(relay.total, 4);
+	expect_all_get_("d");
+	expect_watched_("");
+	relay_stop(&relay);
+	ck_assert_uint_eq(relay.total, 4);
+	close_programs_();
+
+	start_();
+	ck_assert_uint_eq(relay.total, 0);
+	decode_("abcde");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_uint_eq(relay.total, 5);
+	ck_assert_int_eq(pass_(), 1);
+	expect_all_get_("abcde");
+	relay_stop(&relay);
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_limit_at_the_end)
+{
+	start_();
+	relay_limit(&relay, 2);
+	decode_("ab");
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("");
+	expect_fed_("");
+	relay_limit(&relay, 3);
+	ck_assert_int_eq(pass_(), 0);
+	expect_fed_("012");
+	ck_assert_uint_eq(relay.total, 2);
+	expect_all_get_("ab");
+	expect_all_closed_();
+	close_encoders_();
+}
+END_TEST
+
+START_TEST(test_relay_is_waiting)
+{
+	ck_assert_int_eq(relay_is_waiting(&relay, 0), 0);
+	start_with_("01");
+	ck_assert_int_eq(relay_is_waiting(&relay, 0), 1);
+	ck_assert_int_eq(relay_is_waiting(&relay, 2), 0);
+	decode_("a");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(relay_is_waiting(&relay, 0), 0);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(relay_is_waiting(&relay, 0), 1);
+	relay_drop(&relay, 0);
+	ck_assert_int_eq(relay_is_waiting(&relay, 0), 0);
+	ck_assert_int_eq(relay_is_waiting(&relay, 1), 1);
+	close_programs_();
+}
+END_TEST
+
 START_TEST(test_relay_decoder_ends)
 {
 	enum { GOES_ON, ENDS, IS_DROPPED };
@@ -771,6 +845,9 @@ relay_suite(void)
 	tcase_add_loop_test(tc_relay, test_relay_one_encoder, 0, ENCODERS);
 	tcase_add_loop_test(tc_relay, test_relay_ahead, 0, ENCODERS);
 	tcase_add_test(tc_relay, test_relay_is_held_up);
+	tcase_add_test(tc_relay, test_relay_limit);
+	tcase_add_test(tc_relay, test_relay_limit_at_the_end);
+	tcase_add_test(tc_relay, test_relay_is_waiting);
 	tcase_add_loop_test(tc_relay, test_relay_decoder_ends, 0, 6);
 	tcase_add_test(tc_relay, test_relay_encoder_ends);
 	tcase_add_test(tc_relay, test_relay_drop);

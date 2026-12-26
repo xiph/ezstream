@@ -124,6 +124,7 @@ static int	sender_is_reading_(const struct sender *);
 static int	sender_has_piece_(const struct sender *);
 static int	sender_timeout_(struct sender *);
 static int	sender_is_on_time_(struct pollfd *, int);
+static void	sender_answer_(struct sender *, int);
 static int	sender_act_(struct sender *);
 static int	sender_loop_(struct sender *);
 
@@ -599,6 +600,19 @@ sender_is_on_time_(struct pollfd *fds, int timeout)
 	    (0 > timeout && 0 == sender_libc.poll(fds, 2, 0)));
 }
 
+static void
+sender_answer_(struct sender *s, int timeout)
+{
+	const long long left = s->due - sender_now_();
+
+	s->is_asked = 0;
+	if (0 > timeout)
+		child_send(s->channel, SENDER_SHORT,
+		    0 < left ? (uint32_t)left : 0, -1, NULL, 0);
+	else
+		child_send(s->channel, SENDER_ON_TIME, 0, -1, NULL, 0);
+}
+
 static int
 sender_act_(struct sender *s)
 {
@@ -629,11 +643,8 @@ sender_loop_(struct sender *s)
 	while (0 < ret) {
 		fds[1].fd = sender_is_reading_(s) ? s->input : -1;
 		timeout = sender_timeout_(s);
-		if (s->is_asked && sender_is_on_time_(fds, timeout)) {
-			s->is_asked = 0;
-			child_send(s->channel, 0 > timeout ? SENDER_SHORT :
-			    SENDER_ON_TIME, 0, -1, NULL, 0);
-		}
+		if (s->is_asked && sender_is_on_time_(fds, timeout))
+			sender_answer_(s, timeout);
 		sender_report_wait_(s, timeout);
 		num = sender_libc.poll(fds, 2, timeout);
 		if (0 > num)

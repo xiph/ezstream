@@ -22,6 +22,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <string.h>
 #include <unistd.h>
@@ -115,14 +116,18 @@ relay_needs_more_(const struct relay *r)
 static size_t
 relay_room_(const struct relay *r)
 {
-	size_t	i, most = 0;
+	const unsigned long long	allowed = r->limit > r->total ?
+					    r->limit - r->total : 0;
+	size_t				i, room, most = 0;
 
 	for (i = 0; i < r->num; i++) {
 		if (most < r->encoders[i].left)
 			most = r->encoders[i].left;
 	}
 
-	return (RELAY_AHEAD_MAX - most);
+	room = RELAY_AHEAD_MAX - most;
+
+	return (allowed < room ? (size_t)allowed : room);
 }
 
 /* Takes over all descriptors. An encoder without one is left out. */
@@ -133,12 +138,20 @@ relay_start(struct relay *r, int from, const int *inputs)
 
 	r->from = from;
 	r->has_ended = 0;
+	r->total = 0;
+	r->limit = ULLONG_MAX;
 	for (i = 0; i < r->num; i++) {
 		r->encoders[i].input = inputs[i];
 		r->encoders[i].has_all = 0;
 		(void)fcntl(inputs[i], F_SETFL, O_NONBLOCK);
 	}
 	relay_stop_unused_(r);
+}
+
+void
+relay_limit(struct relay *r, unsigned long long limit)
+{
+	r->limit = limit;
 }
 
 /* Fills in one entry for the decoder and one for each encoder. */
@@ -193,6 +206,7 @@ relay_read_(struct relay *r)
 		return ((int)n);
 	}
 	r->end = (r->end + (size_t)n) % RELAY_AHEAD_MAX;
+	r->total += (size_t)n;
 	for (i = 0; i < r->num; i++) {
 		if (0 <= r->encoders[i].input)
 			r->encoders[i].left += (size_t)n;
@@ -246,6 +260,12 @@ relay_drop(struct relay *r, size_t i)
 	relay_close_(&r->encoders[i].input);
 	r->encoders[i].left = 0;
 	relay_stop_unused_(r);
+}
+
+int
+relay_is_waiting(const struct relay *r, size_t i)
+{
+	return (0 <= r->encoders[i].input && 0 == r->encoders[i].left);
 }
 
 int

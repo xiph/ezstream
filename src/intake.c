@@ -46,6 +46,7 @@
 #include "playlist.h"
 #include "program.h"
 #include "progress.h"
+#include "rate.h"
 #include "relay.h"
 #include "sender.h"
 #include "streamer.h"
@@ -58,6 +59,8 @@
 #define INTAKE_PATIENCE_S	2
 #define INTAKE_ASK_MS		100
 #define INTAKE_SYNC_MS		500
+#define INTAKE_LEAD_MS		10000
+#define INTAKE_NEED_MS		1000
 
 #define INTAKE_NUM_FDS(num)	((num) + 4 + (num))
 
@@ -122,8 +125,12 @@ struct intake {
 	int		 has_failed;
 	int		 skip;
 
+	long long	 start; /* of the track, or 0 if it isn't known */
 	long long	 next;	/* when the next one starts, or 0 */
 	long long	 asked_at;	/* all of them, in ms */
+
+	struct rate	 rate;
+	long long	 lead;	/* how far the decoder may be ahead, in ms */
 
 	int		 reread;
 	mdata_t 	 title; 	/* the last refresh brought */
@@ -142,6 +149,9 @@ static void	intake_skip_(struct intake_stream *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
+static unsigned long long
+		intake_raw_limit_(const struct intake *, long long);
+static void	intake_extend_lead_(struct intake *, size_t);
 static void	intake_stop_waiting_for_(struct intake *, size_t);
 static void	intake_end_hold_up_(struct intake *, size_t);
 static int	intake_note_answer_(struct intake *, size_t, struct imsg *);
@@ -212,7 +222,8 @@ static enum intake_result
 		intake_note_error_(struct intake *);
 static enum intake_result
 		intake_stream_(struct intake *, const char *, mdata_t);
-static void	intake_note_next_(struct intake *);
+static void	intake_note_rate_(struct intake *, const char *, long long);
+static void	intake_note_next_(struct intake *, const char *);
 static void	intake_close_(int *);
 static enum intake_result
 		intake_play_(struct intake *, const char *);
@@ -342,6 +353,25 @@ intake_take_signals_(struct intake *s)
 	return (INTAKE_OK);
 }
 
+static unsigned long long
+intake_raw_limit_(const struct intake *s, long long now)
+{
+	return (rate_bytes_at(&s->rate, s->lead +
+	    (0 == s->start ? 0 : now - s->start)));
+}
+
+/*
+ * It has nothing to send, although its encoder has got all that was allowed by
+ * the question before.
+ */
+static void
+intake_extend_lead_(struct intake *s, size_t i)
+{
+	if (relay_is_waiting(&s->relay, i) &&
+	    s->relay.total >= intake_raw_limit_(s, s->asked_at - INTAKE_ASK_MS))
+		s->lead *= 2;
+}
+
 static void
 intake_stop_waiting_for_(struct intake *s, size_t i)
 {
@@ -384,6 +414,8 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		return (0);
 	case SENDER_SHORT:
 		stream->asked_at = 0;
+		if (INTAKE_NEED_MS > imsg_get_id(msg))
+			intake_extend_lead_(s, i);
 		intake_end_hold_up_(s, i);
 		return (0);
 	case SENDER_ENDED:
@@ -503,6 +535,8 @@ intake_poll_(struct intake *s, int timeout)
 	signals->events = POLLIN;
 	answer->fd = query->output;
 	answer->events = POLLIN;
+	if (1 < num)
+		relay_limit(&s->relay, intake_raw_limit_(s, intake_now_()));
 	relay_watch(&s->relay, relay);
 	if (0 >= intake_libc.poll(s->fds, (nfds_t)INTAKE_NUM_FDS(num),
 	    timeout))
@@ -1152,7 +1186,7 @@ intake_stream_(struct intake *s, const char *filename, mdata_t md)
 	ret = intake_turn_(s, 0);
 	if (INTAKE_OK != ret || s->has_failed || intake_is_over_(s))
 		return (ret);
-	start = intake_start_time_(s);
+	start = s->start = intake_start_time_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
 		if (0 > stream->fd && !s->is_stdin)
@@ -1167,9 +1201,31 @@ intake_stream_(struct intake *s, const char *filename, mdata_t md)
 	return (intake_follow_(s, filename));
 }
 
+/* Only one of several streams has to find its place in a track again. */
+static void
+intake_note_rate_(struct intake *s, const char *filename, long long end)
+{
+	const long long ms = end - s->start;
+
+	if (1 == s->num_streams)
+		return;
+	switch (rate_note_track(&s->rate, s->relay.total, ms)) {
+	case RATE_CHANGED:
+		log_notice("decoder output: %llu bytes per second, measured over %.1f seconds",
+		    rate_per_second(&s->rate), (double)ms / 1000);
+		break;
+	case RATE_MIXED:
+		log_warning("%s: decoder output has another byte rate than in other tracks; streams that drop out wait for the next track",
+		    filename);
+		break;
+	default:
+		break;
+	}
+}
+
 /* An encoder that hasn't got everything has ended early. */
 static void
-intake_note_next_(struct intake *s)
+intake_note_next_(struct intake *s, const char *filename)
 {
 	long long	first = 0, last = -1, due;
 	size_t		i;
@@ -1184,6 +1240,8 @@ intake_note_next_(struct intake *s)
 	}
 	if (0 <= last)
 		s->next = 0 < first && !s->skip ? first : last;
+	if (0 < first && !s->skip)
+		intake_note_rate_(s, filename, first);
 }
 
 static void
@@ -1214,6 +1272,8 @@ intake_play_(struct intake *s, const char *filename)
 	s->has_track = 1;
 	s->skip = 0;
 	s->has_failed = 0;
+	s->start = s->next;
+	s->lead = INTAKE_LEAD_MS;
 	for (i = 0; i < s->num_streams; i++) {
 		s->streams[i].needs_raw_audio = 0;
 		s->streams[i].due = -1;
@@ -1226,7 +1286,7 @@ intake_play_(struct intake *s, const char *filename)
 	relay_stop(&s->relay);
 	for (i = 0; i < s->num_streams; i++)
 		intake_close_(&s->streams[i].fd);
-	intake_note_next_(s);
+	intake_note_next_(s, filename);
 	if (INTAKE_OK == ret)
 		ret = intake_let_go_(s, STREAMER_DECODER,
 		    STREAMER_ENCODER + s->num_streams - 1);

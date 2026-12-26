@@ -84,6 +84,8 @@
 #define LET_GO(p)	" log 4: program still running after its track: " p "\n"
 #define EARLY(how, f)	" log 4: encoder " how " before the end of " PREFIX \
 			    f ".raw: encoder\n"
+#define RATE(ms, n, s)	#ms " log 5: decoder output: " n " bytes per second," \
+			    " measured over " s " seconds\n"
 #define SKIPPING	" log 5: USR1 signal received: skipping current track\n"
 #define NO_TRACK	" log 5: USR1 signal received: no track to skip\n"
 #define REREAD		" log 6: HUP signal received: playlist re-read" \
@@ -138,6 +140,7 @@ static int			 is_lasting;
 static long			 raw_ms;
 static long			 raw_at;
 static int			 raw_output;
+static int			 raw_burst;
 static char			 raw_letter;
 static int			 num_written;
 static int			 leaves_job;
@@ -379,7 +382,7 @@ static int
 start_decoder_(void)
 {
 	size_t	i;
-	int	fds[2];
+	int	fds[2], n;
 
 	if (!is_lasting)
 		return (output_("raw"));
@@ -394,7 +397,8 @@ start_decoder_(void)
 	num_written = 0;
 	for (i = 0; i < num_streams; i++)
 		streams[i].num_read = 0;
-	write_raw_();
+	for (n = 0; n < raw_burst; n++)
+		write_raw_();
 	if (0 < raw_ms) {
 		raw_at = script_now() + raw_ms;
 		script_later(raw_ms, "goes on");
@@ -551,6 +555,8 @@ act_as_worker_(const char *what)
 		go_on_();
 	else if (0 == strcmp(what, "decoder writes"))
 		write_raw_();
+	else if (0 == strncmp(what, "burst ", 6))
+		raw_burst = atoi(&what[6]);
 	else if (0 == strcmp(what, "decoder closes")) {
 		ck_assert_int_eq(close(raw_output), 0);
 		raw_output = -1;
@@ -581,6 +587,15 @@ answer_(size_t i, uint32_t type, size_t len)
 	streams[i].is_stuck = 0;
 	script_int_eq(imsg_compose(&streams[i].peer, type, 0, 0, -1,
 	    &streams[i].due, len), 1);
+	script_int_eq(imsgbuf_flush(&streams[i].peer), 0);
+}
+
+static void
+answer_short_(size_t i, uint32_t ms)
+{
+	streams[i].is_stuck = 0;
+	script_int_eq(imsg_compose(&streams[i].peer, SENDER_SHORT, ms, 0, -1,
+	    NULL, 0), 1);
 	script_int_eq(imsgbuf_flush(&streams[i].peer), 0);
 }
 
@@ -667,7 +682,9 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strcmp(what, "on time"))
 		answer_(i, SENDER_ON_TIME, 0);
 	else if (0 == strcmp(what, "short"))
-		answer_(i, SENDER_SHORT, 0);
+		answer_short_(i, 0);
+	else if (0 == strncmp(what, "short for ", 10))
+		answer_short_(i, (uint32_t)atol(&what[10]));
 	else if (0 == strcmp(what, "ended somehow"))
 		answer_(i, SENDER_ENDED, 0);
 	else if (0 == strcmp(what, "damaged"))
@@ -2749,6 +2766,7 @@ START_TEST(test_intake_streams)
 	expect_(steps, 0, START "700 > 2 connected\n"
 	    TRACK2(700, "   1/3   ", "a", 700) "700 > nothing\n"
 	    "4000 > 2 ended at 4090\n4500 > ended at 4060\n"
+	    RATE(4500, "1", "3.4")
 	    TRACK2(4500, "   2/3   ", "b", 4060) "4500 > nothing\n"
 	    "8000 > ended at 8200\n8000 > 2 ended at 8100\n"
 	    TRACK2(8000, "   3/3   ", "c", 8100)
@@ -2801,6 +2819,7 @@ START_TEST(test_intake_streams_start)
 	    NAMED(8000, "a") FED(8000)
 	    STARTS(8000, "", "   1/2   ", "a", 8000)
 	    "10000 > 2 connected\n12000 > ended at 12000\n"
+	    RATE(12000, "1", "4.0")
 	    "12000 log 5: rereading playlist\n"
 	    TRACK2(12000, "   2/2   ", "b", 12000) "12000 > hang-up\n");
 	expect_(in_time, 0, "5000 > 2 connected\n12999 > connected\n"
@@ -2942,7 +2961,7 @@ START_TEST(test_intake_streams_encoder_ends)
 	    GETS(1000, "a") "1500 > 2 ended at 1200\n"
 	    "2000" EARLY2("a") "3000 > decoder writes\n" GETS(3000, "a")
 	    "4000 > decoder closes\n" FED(4000) "5000 > ended at 5100\n"
-	    LASTING2(5000, "   2/3   ", "b", 5100)
+	    RATE(5000, "1", "5.1") LASTING2(5000, "   2/3   ", "b", 5100)
 	    "5000 > encoder closes\n6000 > 2 encoder closes\n"
 	    "6000 > decoder writes\n6500 > ended at 6100\n"
 	    "6500" EARLY("exited with code 1", "b")
@@ -3015,13 +3034,13 @@ START_TEST(test_intake_streams_not_started)
 	expect_(steps, 0, START2 UNTAGGED(0, "a") CODEC(0, PREFIX "a")
 	    FED(0) "0 2 encode " PREFIX "a\n" NAMED(0, "a")
 	    STARTS(0, "", "   1/1   ", "a", 0) "0 > nothing\n"
-	    "1000 > ended at 1000\n");
+	    "1000 > ended at 1000\n" RATE(1000, "3", "1.0"));
 	refuses = STREAMER_ENCODER;
 	expect_(second, 0, START2 UNTAGGED(0, "a") DECODE(0, PREFIX "a")
 	    "0 encode " PREFIX "a\n" ENCODE2(0, PREFIX "a")
 	    GETS2(0, "raw") FED2(0) NAMED(0, "a")
 	    STARTS(0, "2 ", "   1/1   ", "a", 0) "0 > nothing\n"
-	    "1000 > 2 ended at 1000\n");
+	    "1000 > 2 ended at 1000\n" RATE(1000, "3", "1.0"));
 	refuses = -1;
 	intake_libc.pipe = pipe_fail_;
 	(void)snprintf(expected, sizeof(expected), START2 UNTAGGED(0, "a")
@@ -3034,7 +3053,7 @@ START_TEST(test_intake_streams_not_started)
 	    DECODE(0, PREFIX "a") "0 log 3: pipe: %s\n"
 	    ENCODE(0, PREFIX "a") GETS(0, "raw") NAMED(0, "a") FED(0)
 	    STARTS(0, "", "   1/1   ", "a", 0) "0 > nothing\n"
-	    "1000 > ended at 1000\n", strerror(EMFILE));
+	    "1000 > ended at 1000\n" RATE(1000, "3", "1.0"), strerror(EMFILE));
 	expect_(steps, 0, expected);
 }
 END_TEST
@@ -3089,7 +3108,8 @@ START_TEST(test_intake_streams_left_out)
 	write_list_("abc");
 	expect_(steps, 0, START2 TRACK2(0, "   1/3   ", "a", 0)
 	    "0 > 2 encoder fails\n4000 > ended at 4100\n"
-	    "4000 > 2 ended at 4200\n" UNTAGGED(4000, "b")
+	    "4000 > 2 ended at 4200\n" RATE(4000, "1", "4.1")
+	    UNTAGGED(4000, "b")
 	    CODEC(4000, PREFIX "b") FED(4000) "4000 2 encode " PREFIX "b\n"
 	    NAMED(4000, "b") STARTS(4000, "", "   2/3   ", "b", 4100)
 	    "4000 > 2 encoder works\n9000 > ended at 9300\n"
@@ -3153,7 +3173,8 @@ START_TEST(test_intake_streams_let_go)
 	write_list_("ab");
 	codec_ms[STREAMER_ENCODER + 1] = -1;
 	expect_(steps, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
-	    "1000 > 2 lost\n4000 > ended at 4000\n6000" LET_GO("2 encoder")
+	    "1000 > 2 lost\n4000 > ended at 4000\n" RATE(4000, "1", "4.0")
+	    "6000" LET_GO("2 encoder")
 	    UNTAGGED(6000, "b") CODEC(6000, PREFIX "b") NAMED(6000, "b")
 	    FED(6000) STARTS(6000, "", "   2/2   ", "b", 4000)
 	    "6000 > nothing\n9000 > ended at 9000\n");
@@ -3192,7 +3213,7 @@ START_TEST(test_intake_streams_late)
 	codec_ms[STREAMER_ENCODER + 1] = -1;
 	expect_(steps, 0, START2 TRACK2(0, "   1/3   ", "a", 0)
 	    "4000 > ended at 4090\n4050 > 2 stuck\n4100 2 < ask\n"
-	    "4600" LATE("second")
+	    "4600" LATE("second") RATE(4600, "1", "4.1")
 	    UNTAGGED(4600, "b") "4600 decode " PREFIX "b\n4600 2 < skip\n"
 	    "4600 log 6: running command: decoder\n"
 	    ENCODE(4600, PREFIX "b") GETS(4600, "raw") NAMED(4600, "b")
@@ -3283,9 +3304,11 @@ START_TEST(test_intake_streams_on_time)
 	write_list_("ab");
 	expect_(steps, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
 	    "4000 > ended at 4090\n15000 > 2 ended at 15600\n"
+	    RATE(15000, "1", "4.1")
 	    TRACK2(15000, "   2/2   ", "b", 4090) "15000 > hang-up\n");
 	expect_(then_late, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
 	    "4000 > ended at 4090\n4600 > 2 ended at 4600\n"
+	    RATE(4600, "1", "4.1")
 	    TRACK2(4600, "   2/2   ", "b", 4090) "4600 > 2 ended at 6000\n"
 	    "5950 > stuck\n6000 < ask\n6500" LATE(CFG_DEFAULT) "6500 2 < end\n"
 	    "6500 > 2 hang-up\n6700 > HUP\n6700" REREAD
@@ -3302,7 +3325,7 @@ START_TEST(test_intake_streams_on_time)
 	ck_assert_int_eq(run_(gone), 0);
 	ck_assert_int_eq(finished, 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n4600" LATE("second")
-	    "4600 < end\n6000 > 2 hang-up\n"), NULL);
+	    RATE(4600, "1", "4.1") "4600 < end\n6000 > 2 hang-up\n"), NULL);
 	ck_assert_ptr_eq(strstr(script_trace(), "still running"), NULL);
 	ck_assert_int_eq(run_(invalid), 1);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n6000 > 2 invalid\n"
@@ -3362,6 +3385,7 @@ START_TEST(test_intake_streams_late_refresh)
 	ck_assert_ptr_ne(strstr(script_trace(), "\n3000 > ended at 4900\n"
 	    QUERY(4000) "4000 2 < update T3\n"
 	    "4800 > 2 stuck\n4800 2 < ask\n5300" LATE("second")
+	    RATE(5300, "1", "4.9")
 	    "5300 < end\n"
 	    "6000 > 2 ended at 6000\n"), NULL);
 }
@@ -3502,7 +3526,8 @@ START_TEST(test_intake_streams_late_usr1)
 	    "3000 > ended at 2900\n" UNTAGGED(3000, "c")
 	    CODEC(3000, PREFIX "c") NAMED(3000, "c") FED(3000)
 	    STARTS(3000, "", "   3/3   ", "c", 2900)
-	    "3000 > 2 ended at 1000\n4000 > ended at 4000\n");
+	    "3000 > 2 ended at 1000\n4000 > ended at 4000\n"
+	    RATE(4000, "3", "1.1"));
 
 	ck_assert_int_eq(run_(all), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n8200 > ended at 1100\n"
@@ -3723,6 +3748,7 @@ START_TEST(test_intake_streams_lag_all)
 	write_list_("abc");
 	expect_(steps, 0, START2 TRACK2(0, "   1/3   ", "a", 0)
 	    "800 > ended at 900\n800 > 2 ended at 900\n"
+	    RATE(800, "3", "0.9")
 	    TRACK2(800, "   2/3   ", "b", 900)
 	    "1200 > 2 stuck\n1200 2 < ask\n2600 > stuck\n2600 < ask\n"
 	    "9200" LATE("second") "9200 2 < skip\n"
@@ -3807,7 +3833,7 @@ START_TEST(test_intake_streams_need)
 	    "3000" LATE("second") FED2(3000) "3000 2 < skip\n"
 	    GETS(3000, "a") "4000 > 2 ended at 2000\n"
 	    "4100 > decoder closes\n4100 > 2 encoder reads\n" FED(4100)
-	    "4200 > ended at 4200\n"
+	    "4200 > ended at 4200\n" RATE(4200, "7989150", "4.2")
 	    LASTING2(4200, "   2/2   ", "b", 4200) "4200 > hang-up\n"
 	    FED(4200) FED2(4200));
 
@@ -3872,6 +3898,345 @@ START_TEST(test_intake_streams_need_three)
 }
 END_TEST
 
+static void
+use_bursts_(void)
+{
+	use_streams_(2);
+	write_list_("abcd");
+	is_lasting = 1;
+	raw_burst = 60;
+}
+
+static void
+run_through_(const struct script_step *steps)
+{
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_ptr_eq(strstr(script_trace(), "stuck"), NULL);
+}
+
+static void
+expect_part_(const char *expected)
+{
+	if (NULL == strstr(script_trace(), expected))
+		ck_abort_msg("no\n%s\nin\n%s", expected, script_trace());
+}
+
+START_TEST(test_intake_streams_byte_rate)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "29000", "decoder closes" },
+		{ "30000", "2 ended at 30040" },
+		{ "30000", "ended at 30000" },
+		{ "59000", "decoder closes" },
+		{ "60000", "ended at 60000" },
+		{ "60000", "2 ended at 60000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	run_through_(steps);
+	expect_part_("\n30000 > ended at 30000\n" RATE(30000, "2", "30.0")
+	    "30000 log 6: ");
+	expect_part_("\n60000 > 2 ended at 60000\n60000 log 6: ");
+}
+END_TEST
+
+START_TEST(test_intake_streams_byte_rate_changes)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "900", "decoder closes" },
+		{ "1000", "ended at 1000" },
+		{ "1000", "2 ended at 1000" },
+		{ "3900", "decoder closes" },
+		{ "4000", "ended at 4000" },
+		{ "4000", "2 ended at 4000" },
+		{ "4400", "decoder closes" },
+		{ "4500", "ended at 4500" },
+		{ "4500", "2 ended at 4500" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	run_through_(steps);
+	expect_part_("\n1000 > 2 ended at 1000\n" RATE(1000, "60", "1.0")
+	    "1000 log 6: ");
+	expect_part_("\n4000 > 2 ended at 4000\n" RATE(4000, "20", "3.0")
+	    "4000 log 6: ");
+	expect_part_("\n4500 > 2 ended at 4500\n4500 log 6: ");
+}
+END_TEST
+
+START_TEST(test_intake_streams_byte_rate_mixed)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "29000", "decoder closes" },
+		{ "30000", "ended at 30000" },
+		{ "30000", "2 ended at 30000" },
+		{ "40000", "short" },
+		{ "49000", "decoder closes" },
+		{ "50000", "ended at 50000" },
+		{ "50000", "2 ended at 50000" },
+		{ "79000", "decoder closes" },
+		{ "80000", "ended at 80000" },
+		{ "80000", "2 ended at 80000" },
+		{ "80100", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	run_through_(steps);
+	expect_part_("\n50000 > 2 ended at 50000\n50000 log 4: " PREFIX
+	    "b.raw: decoder output has another byte rate than in other tracks;"
+	    " streams that drop out wait for the next track\n50000 log 6: ");
+	expect_part_("\n80000 > 2 ended at 80000\n80000 log 6: ");
+	ck_assert_int_eq(streams[0].num_read, 60);
+}
+END_TEST
+
+START_TEST(test_intake_streams_byte_rate_not_told)
+{
+	const struct script_step	skipped[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "900", "decoder closes" },
+		{ "1000", "ended at 1000" },
+		{ "1000", "USR1" },
+		{ "1100", "2 ended at 1100" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	early[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "ended at 1000" },
+		{ "1000", "2 lost" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	run_through_(skipped);
+	ck_assert_ptr_eq(strstr(script_trace(), "decoder output"), NULL);
+	run_through_(early);
+	ck_assert_ptr_eq(strstr(script_trace(), "decoder output"), NULL);
+}
+END_TEST
+
+#define MEASURED	{ "0", "connected" }, { "0", "2 connected" }, \
+			    { "29000", "decoder closes" }, \
+			    { "30000", "ended at 30000" }, \
+			    { "30000", "2 ended at 30000" }
+
+/* How much an encoder gets of a track: 2 bytes a second. */
+static void
+expect_read_(const struct script_step *steps, size_t i, int num)
+{
+	raw_burst = 60;
+	run_through_(steps);
+	ck_assert_msg(num == streams[i].num_read, "%d instead of %d bytes",
+	    streams[i].num_read, num);
+}
+
+START_TEST(test_intake_streams_lead)
+{
+	const struct script_step	before[] = {
+		MEASURED,
+		{ "30450", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	after[] = {
+		MEASURED,
+		{ "30550", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	unknown[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "100", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	expect_read_(unknown, 0, 60);
+	expect_read_(before, 0, 20);
+	expect_read_(before, 1, 20);
+	expect_read_(after, 0, 21);
+	expect_read_(after, 1, 21);
+}
+END_TEST
+
+START_TEST(test_intake_streams_lead_start)
+{
+	const struct script_step	early[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "29000", "decoder closes" },
+		{ "30000", "ended at 45000" },
+		{ "30000", "2 ended at 45000" },
+		{ "34950", "nothing" },
+		{ "34960", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	later[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "29000", "decoder closes" },
+		{ "30000", "ended at 45000" },
+		{ "30000", "2 ended at 45000" },
+		{ "37050", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	late[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "100", "continues" },
+		{ "29000", "decoder closes" },
+		{ "30100", "ended at 30100" },
+		{ "30100", "2 ended at 30100" },
+		{ "35100", "continues" },
+		{ "35150", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	unknown[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "100", "continues" },
+		{ "29000", "decoder closes" },
+		{ "30100", "ended at 30100" },
+		{ "30100", "2 ended at 30100" },
+		{ "30200", "continues" },
+		{ "31000", "lost" },
+		{ "31000", "2 lost" },
+		{ "40000", "connected" },
+		{ "45000", "continues" },
+		{ "45050", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	expect_read_(early, 0, 0);
+	expect_read_(later, 0, 2);
+	stops_after = STREAMER_DECODER;
+	expect_read_(late, 0, 30);
+	expect_read_(unknown, 0, 20);
+}
+END_TEST
+
+START_TEST(test_intake_streams_lead_reach)
+{
+	const struct script_step	within[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "7900", "decoder closes" },
+		{ "8000", "burst 400" },
+		{ "8000", "ended at 8000" },
+		{ "8000", "2 ended at 8000" },
+		{ "14050", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	beyond[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "7900", "decoder closes" },
+		{ "8000", "burst 400" },
+		{ "8000", "ended at 8000" },
+		{ "8000", "2 ended at 8000" },
+		{ "14150", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	expect_read_(within, 0, 120);
+	expect_read_(beyond, 0, 400);
+}
+END_TEST
+
+START_TEST(test_intake_streams_lead_short)
+{
+	const struct script_step	once[] = {
+		MEASURED,
+		{ "30550", "short" },
+		{ "30580", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	soon[] = {
+		MEASURED,
+		{ "30550", "short for 999" },
+		{ "30580", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	later[] = {
+		MEASURED,
+		{ "30550", "short for 1000" },
+		{ "30580", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	twice[] = {
+		MEASURED,
+		{ "30550", "2 short" },
+		{ "30750", "short" },
+		{ "30780", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	next[] = {
+		MEASURED,
+		{ "30550", "short" },
+		{ "59000", "decoder closes" },
+		{ "60000", "ended at 60000" },
+		{ "60000", "2 ended at 60000" },
+		{ "60050", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	expect_read_(once, 0, 41);
+	expect_read_(once, 1, 41);
+	expect_read_(soon, 0, 41);
+	expect_read_(later, 0, 21);
+	expect_read_(twice, 0, 60);
+	expect_read_(next, 0, 20);
+}
+END_TEST
+
+START_TEST(test_intake_streams_lead_short_in_vain)
+{
+	const struct script_step	slow_decoder[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "29000", "decoder closes" },
+		{ "30000", "burst 19" },
+		{ "30000", "ended at 30000" },
+		{ "30000", "2 ended at 30000" },
+		{ "30550", "short" },
+		{ "30560", "decoder writes" },
+		{ "30560", "decoder writes" },
+		{ "30560", "decoder writes" },
+		{ "30580", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	slow_encoder[] = {
+		MEASURED,
+		{ "30100", "encoder stops" },
+		{ "30650", "short" },
+		{ "30680", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_bursts_();
+	expect_read_(slow_decoder, 0, 21);
+	expect_read_(slow_encoder, 0, 20);
+	expect_read_(slow_encoder, 1, 21);
+}
+END_TEST
+
 START_TEST(test_intake_streams_cut_off)
 {
 	const struct script_step	skip[] = {
@@ -3927,7 +4292,8 @@ START_TEST(test_intake_streams_usr2)
 	    "0 < track [   1/1   ] T1 e at 0\n"
 	    "0 2 < track [   1/1   ] T1 e at 0\n1000 > USR2\n" QUERY(1000)
 	    "1000 < update T2\n1000 2 < update T2\n"
-	    "1000 > 2 ended at 1500\n1800 > ended at 1600\n");
+	    "1000 > 2 ended at 1500\n1800 > ended at 1600\n"
+	    RATE(1800, "2", "1.5"));
 }
 END_TEST
 
@@ -4774,6 +5140,15 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_lag_all);
 	tcase_add_test(tc_intake, test_intake_streams_need);
 	tcase_add_test(tc_intake, test_intake_streams_need_three);
+	tcase_add_test(tc_intake, test_intake_streams_byte_rate);
+	tcase_add_test(tc_intake, test_intake_streams_byte_rate_changes);
+	tcase_add_test(tc_intake, test_intake_streams_byte_rate_not_told);
+	tcase_add_test(tc_intake, test_intake_streams_byte_rate_mixed);
+	tcase_add_test(tc_intake, test_intake_streams_lead);
+	tcase_add_test(tc_intake, test_intake_streams_lead_start);
+	tcase_add_test(tc_intake, test_intake_streams_lead_reach);
+	tcase_add_test(tc_intake, test_intake_streams_lead_short);
+	tcase_add_test(tc_intake, test_intake_streams_lead_short_in_vain);
 	tcase_add_test(tc_intake, test_intake_streams_cut_off);
 	tcase_add_test(tc_intake, test_intake_streams_usr2);
 	tcase_add_test(tc_intake, test_intake_streams_give_up);
@@ -4832,6 +5207,7 @@ setup_checked(void)
 	spaces = "";
 	refuses = stops_after = -1;
 	is_lasting = is_silent = 0;
+	raw_burst = 1;
 }
 
 void

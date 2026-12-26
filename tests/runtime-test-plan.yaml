@@ -1524,6 +1524,19 @@ scenarios:
           server: "both streams have 8 s of audio, and both tracks are in sync"
           notes: "raw audio of 1.2 MB a second, and opusenc needs 4 s of it for
             its first 4 KiB"
+      - id: decoder-lead
+        config: "as real-encoders"
+        files: {list.m3u: "{media:tone8.ogg}\n{media:tone60.ogg}\n"}
+        run: {signals: "TERM 3 s after the second track has begun"}
+        expect:
+          exit: 0
+          log_count: {"decoder output: ": 1}
+          log_contains: ["decoder output: 17[56][0-9]{3} bytes per second,
+            measured over 8\\.0 seconds"]
+          notes: "by the TERM, the decoder has written 12.5 to 14.5 s of the
+            second track, up to a pipe's size more than the 10 s it may be
+            ahead. In the first track, nothing limits it, nor beyond twice
+            its length"
       - id: shuffled
         config: {intake: "<filename>{dir}/list.m3u</filename><shuffle>Yes</shuffle><stream_once>Yes</stream_once>"}
         files: {list.m3u: "{media:A.ogg} to {media:E.ogg}"}
@@ -1939,7 +1952,8 @@ scenarios:
     files: {video.m3u: "{media:clip4.mp4}\n{media:clip4.mkv}\n"}
     expect:
       exit: 0
-      log_contains: ["running command: ffmpeg -nostdin .* -i '.*clip4.mp4'"]
+      log_contains: ["running command: ffmpeg -nostdin .* -i
+        file:'.*clip4.mp4'"]
       log_count: {"running command: ": 2}
       server: {bytes: "> 0, starts with OggS, Theora and Vorbis headers in
         each chain"}

@@ -30,6 +30,7 @@ struct imsgbuf;
  *
  * Asked during a track, a stream process says once that it is on time, as soon
  * as no audio is waiting that is due, or that it is short, if none is waiting.
+ * The ID says then in how many ms the next piece is due.
  */
 enum sender_msg {
 	SENDER_TRACK,

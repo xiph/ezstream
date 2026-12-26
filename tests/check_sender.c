@@ -383,6 +383,18 @@ read_due_(struct imsg *msg)
 }
 
 static void
+note_answer_(struct imsg *msg)
+{
+	const char	*answer = answers[imsg_get_type(msg)];
+
+	if (0 == imsg_get_id(msg))
+		script_note("< %s", answer);
+	else
+		script_note("< %s for %u", answer,
+		    (unsigned int)imsg_get_id(msg));
+}
+
+static void
 read_answers_(void)
 {
 	struct pollfd	fds;
@@ -399,7 +411,7 @@ read_answers_(void)
 			    SENDER_CONNECTED);
 			ck_assert_uint_le(imsg_get_type(&msg), SENDER_SHORT);
 			script_event(answers[imsg_get_type(&msg)]);
-			script_note("< %s", answers[imsg_get_type(&msg)]);
+			note_answer_(&msg);
 			read_due_(&msg);
 			imsg_free(&msg);
 		}
@@ -741,7 +753,10 @@ START_TEST(test_sender_stuck)
 }
 END_TEST
 
-/* It is on time if no audio waits that is due, and short if none waits. */
+/*
+ * It is on time if no audio waits that is due, and short if none waits, however
+ * much time is left until the next piece is due.
+ */
 START_TEST(test_sender_on_time)
 {
 	const struct script_step	early[] = {
@@ -759,6 +774,19 @@ START_TEST(test_sender_on_time)
 		{ "1500", "ask" },
 		{ "short", "more 3996" },
 		{ "1500", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	early_without[] = {
+		{ "connected", "live 0" },
+		{ "100", "ask" },
+		{ "short", "more 4096" },
+		{ "500", "ask" },
+		{ "short", "cut" },
+		{ "ended", "start 6500" },
+		{ "1000", "live 0" },
+		{ "2000", "ask" },
+		{ "short", "cut" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -807,9 +835,15 @@ START_TEST(test_sender_on_time)
 	    "1500 send 4096 a\n"
 	    "1500 < ended\n1500 > hang-up\n1500 close\n"
 	    "1500 log 6: exiting\n");
+	expect_(early_without, 0, CONNECTED "0 > live 0\n100 > ask\n"
+	    "100 < short\n100 > more 4096\n100 send 4096 a\n500 > ask\n"
+	    "500 < short for 600\n500 > cut\n500 < ended\n"
+	    "500 > start 6500\n1000 > live 0\n2000 > ask\n"
+	    "2000 < short for 4500\n2000 > cut\n2000 < ended\n"
+	    "2000 > hang-up\n2000 close\n2000 log 6: exiting\n");
 	expect_(unread, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
 	    "2500 > more 8192\n2500 > ask\n2500 send 4096 a\n"
-	    "2500 send 4096 a\n2500 < short\n2500 > cut\n"
+	    "2500 send 4096 a\n2500 < short for 500\n2500 > cut\n"
 	    "2500 < ended\n2500 > hang-up\n2500 close\n"
 	    "2500 log 6: exiting\n");
 	expect_(without_track, 0, CONNECTED "0 > ask\n10 > live 0\n"
