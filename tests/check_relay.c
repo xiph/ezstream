@@ -23,6 +23,7 @@
 #include <check.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -36,6 +37,8 @@
 #define RAW_SIZE	(5 * RELAY_AHEAD_MAX / 2)
 #define PIECE_SIZE	1000
 #define UNEVEN_SIZE	5000
+#define HEAD_SIZE	4096
+#define STEP		10080
 #define MAX_TURNS	100000
 #define TIMEOUT_MS	3000
 
@@ -275,6 +278,57 @@ read_at_(int i, size_t offset)
 	ck_assert(0 == memcmp(got, expected, (size_t)n));
 
 	return ((size_t)n);
+}
+
+/* Encoders 0 and 2 get it at once. */
+static void
+feed_(size_t len, size_t piece)
+{
+	char	raw[UNEVEN_SIZE];
+	size_t	n, offset;
+
+	for (; 0 < len; len -= n) {
+		n = piece < len ? piece : len;
+		offset = (size_t)relay.total;
+		fill_in_(raw, n, offset);
+		ck_assert_int_eq(write(decoder, raw, n), (ssize_t)n);
+		pass_all_();
+		ck_assert_uint_eq(read_at_(0, offset), n);
+		ck_assert_uint_eq(read_at_(2, offset), n);
+	}
+}
+
+static unsigned long long
+join_(unsigned long long position)
+{
+	int	p[2];
+
+	ck_assert_int_eq(pipe(p), 0);
+	encoders[1] = p[0];
+	to[1] = p[1];
+
+	return (relay_join(&relay, 1, to[1], position));
+}
+
+/* The head of the track, and then what comes that much later. */
+static void
+expect_joined_gets_(size_t skip, size_t offset, size_t end)
+{
+	char	got[UNEVEN_SIZE], expected[UNEVEN_SIZE];
+	size_t	len;
+	ssize_t n;
+
+	for (; offset < end; offset += (size_t)n) {
+		if (is_ready_(0))
+			(void)relay_pass(&relay, fds);
+		n = read(encoders[1], got, sizeof(got));
+		ck_assert_int_gt(n, 0);
+		len = HEAD_SIZE > offset ? HEAD_SIZE - offset : 0;
+		fill_in_(expected, sizeof(expected), offset + skip);
+		fill_in_(expected, len, offset);
+		ck_assert(0 == memcmp(got, expected, (size_t)n));
+	}
+	ck_assert_uint_eq(offset, end);
 }
 
 static void
@@ -791,6 +845,226 @@ START_TEST(test_relay_interrupted)
 }
 END_TEST
 
+static const struct {
+	size_t			total;
+	unsigned long long	position;
+	size_t			start;
+} joins[] = {
+	{ 0, 0, 0 },
+	{ 0, 1, 0 },
+	{ 4000, 4000, 0 },
+	{ HEAD_SIZE, HEAD_SIZE, 0 },
+	{ STEP + HEAD_SIZE - 1, STEP, 0 },
+	{ STEP + HEAD_SIZE, STEP, STEP },
+	{ 50000, 0, 0 },
+	{ 50000, STEP - 1, 0 },
+	{ 50000, STEP, STEP },
+	{ 50000, 2 * STEP - 1, STEP },
+	{ 50000, 45903, 4 * STEP },
+	{ 50000, 50000, 4 * STEP },
+	{ 50000, ULLONG_MAX, 4 * STEP }
+};
+#define NUM_JOINS	(int)(sizeof(joins) / sizeof(joins[0]))
+
+START_TEST(test_relay_join)
+{
+	const size_t	total = joins[_i / 2].total;
+	const size_t	start = joins[_i / 2].start;
+
+	if (_i % 2)
+		relay_libc.write = write_piece_;
+	start_with_("02");
+	feed_(total, _i % 2 ? PIECE_SIZE : UNEVEN_SIZE);
+	expect_watched_("d");
+	ck_assert_uint_eq(join_(joins[_i / 2].position), start);
+	ck_assert_int_eq(fcntl(to[1], F_GETFL) & O_NONBLOCK, O_NONBLOCK);
+	expect_watched_(0 < total ? "d1" : "d");
+	expect_joined_gets_(start, 0, total - start);
+	expect_watched_("d");
+
+	feed_(STEP, UNEVEN_SIZE);
+	expect_joined_gets_(start, total - start, total - start + STEP);
+	expect_fed_("");
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 0);
+	expect_fed_("012");
+	expect_all_get_("");
+	expect_all_closed_();
+	close_encoders_();
+}
+END_TEST
+
+static const struct {
+	size_t			more;
+	unsigned long long	position;
+	size_t			start;
+} long_tracks[] = {
+	{ 0, 0, 0 },
+	{ 1, 0, STEP },
+	{ STEP, 0, STEP },
+	{ STEP + 1, 2 * STEP - 1, 2 * STEP },
+	{ STEP + 1, 4 * STEP - 1, 3 * STEP },
+	{ STEP + 1, ULLONG_MAX, 832 * STEP }
+};
+#define NUM_LONG_TRACKS	(int)(sizeof(long_tracks) / sizeof(long_tracks[0]))
+
+START_TEST(test_relay_join_long_track)
+{
+	const size_t	total = RELAY_AHEAD_MAX + long_tracks[_i].more;
+	const size_t	start = long_tracks[_i].start;
+
+	start_with_("02");
+	feed_(total, UNEVEN_SIZE);
+	ck_assert_uint_eq(join_(long_tracks[_i].position), start);
+	expect_watched_(RELAY_AHEAD_MAX == total - start ? "1" : "d1");
+	ck_assert_int_eq(relay_is_held_up(&relay, 0, 1),
+	    RELAY_AHEAD_MAX == total - start);
+	expect_joined_gets_(start, 0, total - start);
+	expect_watched_("d");
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_join_does_not_read)
+{
+	size_t	len;
+
+	start_with_("02");
+	feed_(STEP + HEAD_SIZE + 3, UNEVEN_SIZE);
+	ck_assert_uint_eq(join_(STEP), STEP);
+	fill_(1, &len);
+	fds[0].revents = fds[1].revents = fds[3].revents = 0;
+	fds[2].revents = POLLOUT;
+	ck_assert_int_eq(relay_pass(&relay, fds), 1);
+	expect_watched_("d1");
+	drain_(1, len);
+	expect_joined_gets_(STEP, 0, HEAD_SIZE + 3);
+	relay_drop(&relay, 1);
+	expect_closed_(to[1]);
+	expect_watched_("d");
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_join_after_the_end)
+{
+	char	last;
+	size_t	len;
+
+	start_with_("02");
+	feed_(30000, UNEVEN_SIZE);
+	fill_(0, &len);
+	fill_in_(&last, 1, 30000);
+	ck_assert_int_eq(write(decoder, &last, 1), 1);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_uint_eq(read_at_(2, 30000), 1);
+	expect_fed_("2");
+
+	ck_assert_uint_eq(join_(STEP), STEP);
+	expect_watched_("01");
+	expect_joined_gets_(STEP, 0, 30001 - STEP);
+	expect_encoder_gets_(1, "");
+	expect_fed_("12");
+	expect_closed_(to[1]);
+	ck_assert_int_eq(close(encoders[1]), 0);
+
+	drain_(0, len);
+	ck_assert_int_eq(pass_(), 0);
+	expect_fed_("012");
+	encoders[1] = -1;
+	close_encoders_();
+}
+END_TEST
+
+START_TEST(test_relay_join_without_data)
+{
+	start_with_("02");
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 0);
+	expect_fed_("02");
+	ck_assert_uint_eq(join_(0), 0);
+	expect_fed_("012");
+	expect_closed_(to[1]);
+	expect_watched_("");
+	close_encoders_();
+}
+END_TEST
+
+START_TEST(test_relay_join_next_track)
+{
+	start_();
+	decode_("old");
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 0);
+	expect_fed_("012");
+	close_encoders_();
+	relay_stop(&relay);
+
+	start_with_("02");
+	feed_(STEP + HEAD_SIZE, PIECE_SIZE);
+	ck_assert_uint_eq(join_(STEP), STEP);
+	expect_fed_("");
+	expect_joined_gets_(STEP, 0, HEAD_SIZE);
+	relay_drop(&relay, 1);
+	ck_assert_int_eq(close(encoders[1]), 0);
+	ck_assert_uint_eq(join_(STEP), STEP);
+	relay_stop(&relay);
+	close_programs_();
+
+	start_();
+	decode_("new");
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	expect_all_get_("new");
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_can_join)
+{
+	ck_assert_int_eq(relay_can_join(&relay, 0), 0);
+	start_with_("02");
+	ck_assert_int_eq(relay_can_join(&relay, 0), 1);
+	ck_assert_int_eq(relay_can_join(&relay, ULLONG_MAX), 1);
+	decode_("abc");
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(pass_(), 1);
+	ck_assert_int_eq(relay_can_join(&relay, 3), 1);
+	ck_assert_int_eq(pass_(), 0);
+	ck_assert_int_eq(relay_can_join(&relay, 2), 1);
+	ck_assert_int_eq(relay_can_join(&relay, 3), 0);
+	relay_stop(&relay);
+	ck_assert_int_eq(relay_can_join(&relay, 0), 0);
+	close_encoders_();
+
+	start_with_("02");
+	decode_("abc");
+	ck_assert_int_eq(pass_(), 1);
+	relay_drop(&relay, 0);
+	ck_assert_int_eq(relay_can_join(&relay, 0), 1);
+	relay_drop(&relay, 2);
+	ck_assert_int_eq(relay_can_join(&relay, 0), 0);
+	close_programs_();
+}
+END_TEST
+
+START_TEST(test_relay_step_holds_whole_samples)
+{
+	int	channels, bytes;
+
+	for (channels = 1; channels <= 8; channels++) {
+		for (bytes = 1; bytes <= 4; bytes++)
+			ck_assert_int_eq(RELAY_STEP % (channels * bytes), 0);
+	}
+}
+END_TEST
+
 START_TEST(test_relay_stop)
 {
 	start_();
@@ -856,6 +1130,15 @@ relay_suite(void)
 	tcase_add_test(tc_relay, test_relay_start_without_any);
 	tcase_add_test(tc_relay, test_relay_read_fails);
 	tcase_add_loop_test(tc_relay, test_relay_interrupted, 0, 2);
+	tcase_add_loop_test(tc_relay, test_relay_join, 0, 2 * NUM_JOINS);
+	tcase_add_loop_test(tc_relay, test_relay_join_long_track, 0,
+	    NUM_LONG_TRACKS);
+	tcase_add_test(tc_relay, test_relay_join_does_not_read);
+	tcase_add_test(tc_relay, test_relay_join_after_the_end);
+	tcase_add_test(tc_relay, test_relay_join_without_data);
+	tcase_add_test(tc_relay, test_relay_join_next_track);
+	tcase_add_test(tc_relay, test_relay_can_join);
+	tcase_add_test(tc_relay, test_relay_step_holds_whole_samples);
 	tcase_add_test(tc_relay, test_relay_stop);
 	tcase_add_test(tc_relay, test_relay_destroy);
 	suite_add_tcase(s, tc_relay);

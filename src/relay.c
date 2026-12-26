@@ -47,6 +47,7 @@ static int	relay_needs_more_(const struct relay *);
 static size_t	relay_room_(const struct relay *);
 static void	relay_finish_encoder_(struct relay *, size_t);
 static void	relay_end_(struct relay *);
+static void	relay_keep_head_(struct relay *, size_t);
 static int	relay_read_(struct relay *);
 static void	relay_write_(struct relay *, size_t);
 
@@ -142,6 +143,7 @@ relay_start(struct relay *r, int from, const int *inputs)
 	r->limit = ULLONG_MAX;
 	for (i = 0; i < r->num; i++) {
 		r->encoders[i].input = inputs[i];
+		r->encoders[i].head = 0;
 		r->encoders[i].has_all = 0;
 		(void)fcntl(inputs[i], F_SETFL, O_NONBLOCK);
 	}
@@ -189,6 +191,18 @@ relay_end_(struct relay *r)
 	}
 }
 
+static void
+relay_keep_head_(struct relay *r, size_t len)
+{
+	size_t	kept, room;
+
+	if (RELAY_HEAD_SIZE <= r->total)
+		return;
+	kept = (size_t)r->total;
+	room = RELAY_HEAD_SIZE - kept;
+	memcpy(&r->head[kept], &r->data[r->end], len < room ? len : room);
+}
+
 static int
 relay_read_(struct relay *r)
 {
@@ -205,6 +219,7 @@ relay_read_(struct relay *r)
 		errno = error;
 		return ((int)n);
 	}
+	relay_keep_head_(r, (size_t)n);
 	r->end = (r->end + (size_t)n) % RELAY_AHEAD_MAX;
 	r->total += (size_t)n;
 	for (i = 0; i < r->num; i++) {
@@ -222,12 +237,18 @@ relay_write_(struct relay *r, size_t i)
 	const size_t		 start = (r->end + RELAY_AHEAD_MAX -
 				     e->left) % RELAY_AHEAD_MAX;
 	const size_t		 size = RELAY_AHEAD_MAX - start;
-	const ssize_t		 n = relay_libc.write(e->input,
-				     &r->data[start],
-				     e->left < size ? e->left : size);
+	ssize_t 		 n;
+
+	if (0 < e->head)
+		n = relay_libc.write(e->input,
+		    &r->head[RELAY_HEAD_SIZE - e->head], e->head);
+	else
+		n = relay_libc.write(e->input, &r->data[start],
+		    e->left < size ? e->left : size);
 
 	if (0 <= n) {
 		e->left -= (size_t)n;
+		e->head -= 0 < e->head ? (size_t)n : 0;
 		if (r->has_ended && 0 == e->left)
 			relay_finish_encoder_(r, i);
 	} else if (EINTR != errno && EAGAIN != errno)
@@ -281,11 +302,48 @@ relay_has_all(const struct relay *r, size_t i)
 	return (r->encoders[i].has_all);
 }
 
+/* Without an encoder, the decoder's output is closed before its end. */
+int
+relay_can_join(const struct relay *r, unsigned long long position)
+{
+	return (0 <= r->from || (r->has_ended && position < r->total));
+}
+
+/*
+ * Takes over the descriptor. The encoder gets the head, and then goes on as if
+ * the raw audio had begun at the position. Returns the one that was possible.
+ */
+unsigned long long
+relay_join(struct relay *r, size_t i, int input, unsigned long long position)
+{
+	struct relay_encoder		*const e = &r->encoders[i];
+	const unsigned long long	 oldest = RELAY_AHEAD_MAX < r->total ?
+					     r->total - RELAY_AHEAD_MAX : 0;
+	const unsigned long long	 newest = RELAY_HEAD_SIZE < r->total ?
+					     r->total - RELAY_HEAD_SIZE : 0;
+	unsigned long long		 start;
+
+	start = (position < newest ? position : newest) / RELAY_STEP;
+	if (oldest > start * RELAY_STEP)
+		start = (oldest + RELAY_STEP - 1) / RELAY_STEP;
+	start *= RELAY_STEP;
+	(void)fcntl(input, F_SETFL, O_NONBLOCK);
+	e->input = input;
+	e->left = (size_t)(r->total - start);
+	e->head = 0 < start ? RELAY_HEAD_SIZE : 0;
+	e->has_all = 0;
+	if (r->has_ended && 0 == e->left)
+		relay_finish_encoder_(r, i);
+
+	return (start);
+}
+
 void
 relay_stop(struct relay *r)
 {
 	size_t	i;
 
+	r->has_ended = 0;
 	for (i = 0; i < r->num; i++)
 		relay_drop(r, i);
 }

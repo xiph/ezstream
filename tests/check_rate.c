@@ -39,6 +39,8 @@ expect_unknown_(void)
 	ck_assert_uint_eq(rate_bytes_at(&rate, -1), ULLONG_MAX);
 	ck_assert_uint_eq(rate_bytes_at(&rate, 0), ULLONG_MAX);
 	ck_assert_uint_eq(rate_bytes_at(&rate, 1), ULLONG_MAX);
+	ck_assert_int_eq(rate_ms_at(&rate, 0), -1);
+	ck_assert_int_eq(rate_ms_at(&rate, CD), -1);
 }
 
 START_TEST(test_rate_unknown)
@@ -78,6 +80,18 @@ START_TEST(test_rate_bytes_at)
 }
 END_TEST
 
+START_TEST(test_rate_ms_at)
+{
+	ck_assert_int_eq(rate_note_track(&rate, 1000001, 3000), RATE_CHANGED);
+	ck_assert_int_eq(rate_ms_at(&rate, 0), 0);
+	ck_assert_int_eq(rate_ms_at(&rate, 333), 1);
+	ck_assert_int_eq(rate_ms_at(&rate, 500), 1);
+	ck_assert_int_eq(rate_ms_at(&rate, 501), 2);
+	ck_assert_int_eq(rate_ms_at(&rate, 1000001), 3000);
+	ck_assert_int_eq(rate_ms_at(&rate, 3000003), 9000);
+}
+END_TEST
+
 START_TEST(test_rate_large)
 {
 	const unsigned long long	video = 1920ULL * 1080 * 3 / 2 * 60;
@@ -86,6 +100,8 @@ START_TEST(test_rate_large)
 	    RATE_CHANGED);
 	ck_assert_uint_eq(rate_per_second(&rate), video);
 	ck_assert_uint_eq(rate_bytes_at(&rate, 72000000), 72000 * video);
+	ck_assert_int_eq(rate_ms_at(&rate, 36000 * video), 36000000);
+	ck_assert_int_eq(rate_ms_at(&rate, 71999 * video), 71999000);
 }
 END_TEST
 
@@ -164,6 +180,7 @@ rate_suite(void)
 	tcase_add_test(tc_rate, test_rate_unknown);
 	tcase_add_test(tc_rate, test_rate_per_second);
 	tcase_add_test(tc_rate, test_rate_bytes_at);
+	tcase_add_test(tc_rate, test_rate_ms_at);
 	tcase_add_test(tc_rate, test_rate_large);
 	tcase_add_test(tc_rate, test_rate_longest_track);
 	tcase_add_loop_test(tc_rate, test_rate_mixed, 0, 2);

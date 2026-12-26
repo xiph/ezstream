@@ -39,5 +39,7 @@ unsigned long long
 	rate_per_second(const struct rate *);
 unsigned long long
 	rate_bytes_at(const struct rate *, long long);
+long long
+	rate_ms_at(const struct rate *, unsigned long long);
 
 #endif /* EZ_RATE_H */

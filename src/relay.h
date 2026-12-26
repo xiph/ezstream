@@ -26,9 +26,16 @@
  */
 #define RELAY_AHEAD_MAX	(8UL * 1024UL * 1024UL)
 
+/* Many decoders begin with a header, and few encoders do without it. */
+#define RELAY_HEAD_SIZE	4096
+
+/* Whole samples, for up to 8 channels and 32 bit. */
+#define RELAY_STEP	10080
+
 struct relay_encoder {
 	int	input;
-	size_t	left;
+	size_t	left;		/* with what is left of the head */
+	size_t	head;
 	int	has_all;
 };
 
@@ -39,6 +46,7 @@ struct relay {
 	size_t			 num;
 	size_t			 end;
 	char			*data;
+	char			 head[RELAY_HEAD_SIZE];
 	unsigned long long	 total;		/* since the start */
 	unsigned long long	 limit;
 };
@@ -53,6 +61,9 @@ void	relay_drop(struct relay *, size_t);
 int	relay_is_waiting(const struct relay *, size_t);
 int	relay_is_held_up(const struct relay *, size_t, size_t);
 int	relay_has_all(const struct relay *, size_t);
+int	relay_can_join(const struct relay *, unsigned long long);
+unsigned long long
+	relay_join(struct relay *, size_t, int, unsigned long long);
 void	relay_stop(struct relay *);
 
 #endif /* EZ_RELAY_H */

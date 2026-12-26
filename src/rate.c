@@ -84,3 +84,14 @@ rate_bytes_at(const struct rate *r, long long ms)
 
 	return (r->bytes / all * at + r->bytes % all * at / all);
 }
+
+/* -1 if it isn't known. */
+long long
+rate_ms_at(const struct rate *r, unsigned long long bytes)
+{
+	if (0 == r->ms || r->is_mixed)
+		return (-1);
+
+	return ((long long)((double)bytes * (double)r->ms /
+	    (double)r->bytes + 0.5));
+}
