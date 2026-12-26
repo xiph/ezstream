@@ -28,10 +28,14 @@ struct imsgbuf;
  * Every track that comes with a descriptor gets one answer: it has ended, the
  * server has refused its metadata, or the connection was lost. A track
  * without one goes on with the same data. The answer says when the next track
- * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0. The ID of
- * a track says for how many ms a connection may have had nothing to send until
- * then, or 0 for any time: after that, the server may have dropped it, which
- * libshout doesn't tell, so the stream process connects anew.
+ * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0.
+ *
+ * The ID of a track is 0 if the stream process has to keep its connection. It
+ * says otherwise for how many ms that may have had nothing to send until the
+ * track starts: after that, the server may have dropped it, which libshout
+ * doesn't tell. So the stream process connects anew then, and also if it was
+ * cut off within a WebM or Matroska file, because libshout takes the next one's
+ * beginning for the rest of a frame.
  *
  * Asked during a track, a stream process says once that it is on time, as soon
  * as no audio is waiting that is due, or that it is short, if none is waiting.

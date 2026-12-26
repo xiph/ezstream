@@ -63,6 +63,9 @@
 #define ANEW(ms, s)	#ms " log 5: nothing to send for " s " seconds;" \
 			    " connecting anew: http://localhost:8000/m\n" \
 			    RECONNECT(ms, "1")
+#define AFTER_CUT(ms)	#ms " log 5: the last file was cut in the middle;" \
+			    " connecting anew: http://localhost:8000/m\n" \
+			    RECONNECT(ms, "1")
 #define RECONNECT(ms, n) \
 			#ms " log 5: reconnect: localhost: attempt #" n " ...\n" \
 			    #ms " close\n"
@@ -1505,6 +1508,79 @@ START_TEST(test_sender_silent_metadata)
 }
 END_TEST
 
+static const struct {
+	const char	*format;
+	int		 has_sizes;
+} containers[] = {
+	{ "webm", 1 },
+	{ "matroska", 1 },
+	{ "ogg", 0 },
+	{ "mp3", 0 }
+};
+
+#define NUM_CONTAINERS	((int)(sizeof(containers) / sizeof(containers[0])))
+
+/*
+ * libshout takes the beginning of the next file for the rest of the frame that
+ * was cut.
+ */
+START_TEST(test_sender_cut_file)
+{
+	const struct script_step	cut[] = {
+		{ "connected", "limit 9000" },
+		{ "0", "play 5000" },
+		{ "500", "skip" },
+		{ "ended", "play 5000" },
+		{ "ended", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	alone[] = {
+		{ "connected", "play 5000" },
+		{ "500", "skip" },
+		{ "ended", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	unsent[] = {
+		{ "connected", "limit 9000" },
+		{ "0", "live 100" },
+		{ "500", "skip" },
+		{ "ended", "cut" },
+		{ "500", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost[] = {
+		{ "connected", "limit 9000" },
+		{ "0", "play 9000" },
+		{ "connected", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_format_(containers[_i].format);
+	tags[1] = NULL;
+	ck_assert_int_eq(run_with_(&other_end, cut), 0);
+	ck_assert_int_eq(num_opens, containers[_i].has_sizes ? 2 : 1);
+	if (containers[_i].has_sizes)
+		ck_assert_ptr_ne(strstr(script_trace(), "\n500 < ended\n"
+		    "500 > play 5000\n" AFTER_CUT(500) "500 open\n"
+		    "500 log 5: reconnect: localhost: success\n"
+		    "500 < connected\n500 send 4096 b\n"), NULL);
+	ck_assert_int_eq((int)num_sends, 4);
+
+	ck_assert_int_eq(run_with_(&other_end, alone), 0);
+	ck_assert_int_eq(num_opens, 1);
+	ck_assert_int_eq(run_with_(&other_end, unsent), 0);
+	ck_assert_int_eq(num_opens, 1);
+	fail_at = 2;
+	ck_assert_int_eq(run_with_(&other_end, lost), 0);
+	ck_assert_int_eq(num_opens, 2);
+	ck_assert_ptr_eq(strstr(script_trace(), "connecting anew"), NULL);
+}
+END_TEST
+
 START_TEST(test_sender_never_connects)
 {
 	const struct script_step	script[] = { { NULL, NULL } };
@@ -1875,6 +1951,8 @@ static struct {
 	int		 is_connected;
 	int		 num_opened;	/* that it hasn't told so far */
 	int		 must_open;
+	int		 is_cut;	/* a WebM file, until the next open */
+	int		 may_be_cut;	/* if its end hasn't been read */
 	long		 active_at;
 	int		 has_input;
 	int		 has_ended;	/* the input */
@@ -2001,7 +2079,7 @@ model_play_(void)
 	start = due;
 	most_silent = setups[pair_setup].has_file ? SILENCE_MS : 0;
 	model.must_open = setups[pair_setup].has_file &&
-	    SILENCE_MS <= model_silence_();
+	    (model.is_cut || SILENCE_MS <= model_silence_());
 	play_(is_live ? 0 : TRACK_SIZE, is_live);
 	script_int_eq(imsgbuf_flush(&peer), 0);
 	model.has_input = 1;
@@ -2057,6 +2135,10 @@ model_answer_(uint32_t answer)
 	if (SENDER_ENDED == answer && !model.must_skip)
 		model_expect_(model.has_ended && model.given == model.taken,
 		    "a track ended early");
+	if (SENDER_ENDED == answer && 0 < model.taken) {
+		model.is_cut = starts_over && model.given > model.taken;
+		model.may_be_cut = starts_over && model.must_skip;
+	}
 	if (SENDER_REFUSED == answer)
 		model_expect_(!setups[pair_setup].has_file,
 		    "a track refused");
@@ -2226,12 +2308,12 @@ model_open_(shout_t *shout)
 		model_expect_(!model.has_input || model.is_deaf,
 		    "a track without a connection");
 	} else
-		model_expect_(0 == num_opens || model.must_open,
-		    "it connects for nothing");
+		model_expect_(0 == num_opens || model.must_open ||
+		    model.may_be_cut, "it connects for nothing");
 	model_call_();
 	first_failure = script_now() < model.down_until ? 0 : INT_MAX;
 	ret = open_fake_(shout);
-	model.must_open = 0;
+	model.must_open = model.is_cut = model.may_be_cut = 0;
 	model.sent = 0;
 	model.active_at = script_now();
 	model.num_opened += SHOUTERR_SUCCESS == ret;
@@ -2432,6 +2514,8 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_silent_until_due);
 	tcase_add_test(tc_sender, test_sender_silent_in_vain);
 	tcase_add_test(tc_sender, test_sender_silent_metadata);
+	tcase_add_loop_test(tc_sender, test_sender_cut_file, 0,
+	    NUM_CONTAINERS);
 	tcase_add_test(tc_sender, test_sender_never_connects);
 	tcase_add_test(tc_sender, test_sender_long_names);
 	tcase_add_test(tc_sender, test_sender_invalid);

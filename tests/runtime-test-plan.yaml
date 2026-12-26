@@ -1608,6 +1608,24 @@ scenarios:
           exit: 0
           server: "both receive the start of the first track, and then exactly
             the second one, which is in sync"
+      - id: usr1-cuts-video
+        config:
+          more_streams: "the second one's format is Matroska"
+        files:
+          list.m3u: "{media:tone60.ogg}\n{media:tone4.ogg}\n{media:A.ogg}\n"
+          dec.sh: "prints its argument"
+          enc.sh: "writes the file that its input names, but for the second
+            stream {media:noise.mkv} in the first track and {media:clip4.mkv} in
+            the others"
+        run: {signals: "USR1 once both servers have data"}
+        expect:
+          exit: 0
+          log_count: {"the last file was cut in the middle; connecting anew": 1}
+          server: "the second one receives the start of {media:noise.mkv}, and
+            on another connection exactly {media:clip4.mkv}, twice. The second
+            track is in sync, and nobody gets the third one early"
+          notes: "libshout loses its place in a file with sizes that was cut, so
+            it would send the next tracks at once, or report an error"
       - id: usr2-refreshes
         config: {blocks: "as above, and a metadata program that prints the
           content of {dir}/song"}

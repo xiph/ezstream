@@ -62,6 +62,7 @@ struct sender {
 	struct imsgbuf	*worker;
 	char		*server;
 	int		 is_encoded;
+	int		 has_frame_sizes;	/* WebM and Matroska */
 
 	/* The track, unless input is -1. */
 	int		 input;
@@ -84,6 +85,7 @@ struct sender {
 	unsigned int	 attempts;
 	struct timespec  next_attempt;
 	long long	 active_at;	/* in ms: connected, or sent a piece */
+	int		 is_within_file;	/* that has frame sizes */
 
 	/* In ms: what libshout said last, when, and how far its time is off. */
 	int		 delay;
@@ -216,6 +218,8 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 {
 	const long long due = s->begun != s->due ? s->due : 0;
 
+	if (s->at_end && 0 == s->len)
+		s->is_within_file = 0;
 	(void)close(s->input);
 	s->input = -1;
 	s->first = 0;
@@ -252,8 +256,12 @@ sender_silence_(const struct sender *s, long long start)
 static void
 sender_connect_anew_(struct sender *s, long long start)
 {
-	log_notice("nothing to send for %.1f seconds; connecting anew: %s",
-	    (double)sender_silence_(s, start) / 1000, s->server);
+	if (s->is_within_file)
+		log_notice("the last file was cut in the middle; connecting anew: %s",
+		    s->server);
+	else
+		log_notice("nothing to send for %.1f seconds; connecting anew: %s",
+		    (double)sender_silence_(s, start) / 1000, s->server);
 	s->connected = 0;
 	s->attempts = 0;
 	s->begun = 0;
@@ -317,7 +325,8 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 	if (0 <= fd) {
 		s->input = fd;
 		most = imsg_get_id(msg);
-		if (0 < most && most <= sender_silence_(s, start))
+		if (0 < most && (s->is_within_file ||
+		    most <= sender_silence_(s, start)))
 			sender_connect_anew_(s, start);
 		else
 			sender_move_(s, start);
@@ -530,6 +539,7 @@ sender_send_piece_(struct sender *s)
 	}
 
 	s->active_at = sender_now_();
+	s->is_within_file = s->has_frame_sizes;
 	sender_ask_(s);
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
@@ -578,6 +588,7 @@ sender_reconnect_(struct sender *s)
 		log_notice("reconnect: %s: success", host);
 		s->connected = 1;
 		s->active_at = sender_now_();
+		s->is_within_file = 0;
 		child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
 		return (1);
 	}
@@ -744,6 +755,8 @@ sender_compose_metadata(struct imsgbuf *channel, mdata_t md)
 int
 sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 {
+	const enum cfg_stream_format	format = cfg_stream_get_format(
+					    stream_get_cfg_stream(stream));
 	struct sender	*s = xcalloc(1UL, sizeof(*s));
 	int		 ret = 1;
 
@@ -754,6 +767,8 @@ sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 	s->server = sender_name_server_(stream);
 	s->is_encoded = NULL !=
 	    cfg_stream_get_encoder(stream_get_cfg_stream(stream));
+	s->has_frame_sizes = CFG_STREAM_WEBM == format ||
+	    CFG_STREAM_MATROSKA == format;
 	s->input = -1;
 	s->size = s->is_encoded ? SENDER_AHEAD_MAX : SENDER_PIECE_SIZE;
 	s->ahead = xmalloc(s->size);
