@@ -764,6 +764,13 @@ A background process that has to outlive
 must run in a session of its own, see
 .Xr setsid 2 .
 .It
+A program in a process group of its own does not receive that signal, and has to
+end by itself.
+The
+.Xr timeout 1
+utility creates such a group, unless it is started with
+.Fl f .
+.It
 The program must not require arbitrary command line options to function.
 A wrapper script must be used if there is no other way.
 .El
