@@ -5191,7 +5191,7 @@ static const struct {
 	{ "2 busy", "2 free", 10000 },
 	{ "2 encoder crashes", "2 ended", 1500 },
 	{ "busy", "free", 10000 },
-	{ "2 lost", "2 connected, worker slow", 3000 }
+	{ "2 lost", "2 connected, worker slow", 1000 }
 };
 
 static const struct {
@@ -5222,13 +5222,14 @@ static const struct {
 #define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
 #define NUM_MOMENTS	9
 #define MOMENT_MS	500
-#define SETTLE_MS	15000
-#define AGAIN_MS	11000
+#define AGAIN_MS	1000	/* once both events are over */
+#define SETTLE_MS	4000	/* after that */
 #define ASK_MS		100
 #define SYNC_MS 	500
 #define LAG_MS		8000
 #define PAUSE_MS	8000
-#define FIRST_MS	10000	/* of a track that tells the byte rate */
+#define FIRST_MS	2000	/* a track that tells the byte rate */
+#define TOLD_MS 	10000	/* and that it lasts so long */
 #define MAX_STEPS	16
 
 static struct script_step	 pair[MAX_STEPS + 1];
@@ -5257,8 +5258,18 @@ model_is_waited_for_(size_t i)
 	    (model.streams[i].has_input || model.streams[i].must_play));
 }
 
+/* Once no encoder needs it, the intake doesn't read from the decoder. */
 static int
-model_has_track_(void)
+model_is_unread_(void)
+{
+	struct pollfd	fds = { raw_output, POLLOUT, 0 };
+
+	return (1 == poll(&fds, 1, 0) &&
+	    0 != (fds.revents & (POLLERR | POLLHUP)));
+}
+
+static int
+model_can_be_joined_(void)
 {
 	size_t	i;
 	int	ret = 0;
@@ -5266,7 +5277,7 @@ model_has_track_(void)
 	for (i = 0; i < num_streams; i++)
 		ret |= model_is_waited_for_(i);
 
-	return (ret && !model.is_skipped);
+	return (ret && !model.is_skipped && !model_is_unread_());
 }
 
 /* The first one that is through, or after USR1, that has nothing to play. */
@@ -5449,6 +5460,8 @@ model_end_track_(size_t i, uint32_t answer)
 	model.streams[i].is_left_out = 0;
 	if (SENDER_ENDED == answer && 1 < num_streams)
 		streams[i].due = CLOCK_MS + script_now() + 40 - 30 * (int)i;
+	if (setups[pair_setup].can_join && FIRST_MS == script_now())
+		streams[i].due += TOLD_MS - FIRST_MS;
 	send_(i, answer);
 	if (is_old)
 		return;
@@ -5636,7 +5649,7 @@ model_note_join_(size_t i)
 	else if (script_now() < model.streams[i].may_join_at - 1500)
 		model.mistake = "a stream joins too often";
 	model.streams[i].may_join_at = script_now() + PAUSE_MS;
-	if (!model_has_track_())
+	if (!model_can_be_joined_())
 		return;
 	model.streams[i].joined_at = script_now();
 	model.streams[i].must_play = model.streams[i].has_joined = 1;
@@ -5652,10 +5665,10 @@ model_check_joins_(void)
 
 	for (i = 0; i < num_streams; i++) {
 		if (!setups[pair_setup].can_join || !model.has_started ||
-		    !model_has_track_() || is_stopped ||
-		    !model.streams[i].is_away || model.streams[i].is_busy ||
+		    is_stopped || !model.streams[i].is_away ||
+		    model.streams[i].is_busy ||
 		    !model.streams[i].is_connected ||
-		    model.streams[i].is_left_out)
+		    model.streams[i].is_left_out || !model_can_be_joined_())
 			model.streams[i].could_join = -1;
 		else if (0 > model.streams[i].could_join)
 			model.streams[i].could_join = script_now();
@@ -5800,6 +5813,7 @@ add_step_(long at, const char *what)
 	pair_len++;
 }
 
+/* Returns when it is over. */
 static long
 add_event_(int moment, int event)
 {
@@ -5810,14 +5824,14 @@ add_event_(int moment, int event)
 	if (NULL != events[event].then)
 		add_step_(at + events[event].ms, events[event].then);
 
-	return (at);
+	return (at + events[event].ms);
 }
 
 static void
 try_pair_(int num, int first, int second, long late_ms)
 {
 	const int	num_joins = model.num_joins;
-	long		last;
+	long		over, other;
 	int		ret;
 
 	memset(pair, 0, sizeof(pair));
@@ -5826,16 +5840,22 @@ try_pair_(int num, int first, int second, long late_ms)
 	if (1 < num_streams)
 		add_step_(late_ms, "2 connected");
 	if (setups[pair_setup].can_join) {
-		add_step_(FIRST_MS - 1000, "decoder closes");
+		add_step_(FIRST_MS - 500, "decoder closes");
 		add_step_(FIRST_MS, "ended");
 		add_step_(FIRST_MS, "2 ended");
 	}
-	(void)add_event_(first / num, first % num);
-	last = add_event_(second / num, second % num);
+	over = add_event_(first / num, first % num);
+	other = add_event_(second / num, second % num);
+	if (over < other)
+		over = other;
+	if (over < late_ms)
+		over = late_ms;
+	if (setups[pair_setup].can_join)
+		over += PAUSE_MS / 2;
 	if (1 < num_streams)
-		add_step_(last + AGAIN_MS, "USR1");
-	add_step_(last + SETTLE_MS, "check");
-	add_step_(last + SETTLE_MS, "hang-up");
+		add_step_(over + AGAIN_MS, "USR1");
+	add_step_(over + AGAIN_MS + SETTLE_MS, "check");
+	add_step_(over + AGAIN_MS + SETTLE_MS, "hang-up");
 
 	memset(&model, 0, sizeof(model));
 	model.num_joins = num_joins;
@@ -5851,13 +5871,25 @@ try_pair_(int num, int first, int second, long late_ms)
 	ck_assert_int_eq(ret, 0);
 }
 
-/* How much raw audio there is only matters if a stream stops reading. */
+static int
+pair_has_(const char *what, int first, int second)
+{
+	return (NULL != strstr(events[first].what, what) ||
+	    NULL != strstr(events[second].what, what));
+}
+
+/*
+ * How much raw audio there is only matters if a stream stops reading, and a
+ * stream can only join if it was away.
+ */
 static int
 pair_matters_(int first, int second)
 {
-	return (!setups[pair_setup].is_much ||
-	    NULL != strstr(events[first].what, "busy") ||
-	    NULL != strstr(events[second].what, "busy"));
+	const int	is_busy = pair_has_("busy", first, second);
+
+	return ((is_busy || !setups[pair_setup].is_much) &&
+	    (is_busy || pair_has_("lost", first, second) ||
+	    !setups[pair_setup].can_join));
 }
 
 START_TEST(test_intake_event_pairs)
@@ -5882,7 +5914,7 @@ START_TEST(test_intake_event_pairs)
 		use_much_raw_audio_();
 	if (setups[_i].can_join) {
 		raw_ms = 0;
-		raw_burst = FIRST_MS / 1000;
+		raw_burst = TOLD_MS / 1000;
 	}
 	pick_ms = 700;
 	log_libc.vsyslog = model_log_;
