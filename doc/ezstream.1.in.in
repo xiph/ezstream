@@ -359,6 +359,11 @@ WebM media format
 .It Ar Matroska
 Matroska media format
 .El
+.Pp
+Data is sent in pieces of 4 KiB, so at very low bitrates, the server receives
+nothing for several seconds at a time.
+At 3 kbit/s, a piece lasts for 11 seconds, and the server may need a longer
+timeout for its sources.
 .It Sy \&<encoder\ /\&>
 Use the encoder configuration with the provided symbolic name
 .Pq see below ,
