@@ -251,6 +251,9 @@ static enum intake_result
 		intake_encode_(struct intake *, size_t);
 static enum intake_result
 		intake_reencode_(struct intake *);
+static int	intake_gets_raw_audio_(const struct intake_stream *);
+static enum intake_result
+		intake_open_file_(struct intake *, size_t, const char *);
 static enum intake_result
 		intake_open_(struct intake *, const char *);
 static enum intake_result
@@ -1278,23 +1281,44 @@ intake_reencode_(struct intake *s)
 	return (ret);
 }
 
-/* Only what a decoder writes can go to several streams. */
+static int
+intake_gets_raw_audio_(const struct intake_stream *stream)
+{
+	return (NULL != stream->encoder &&
+	    !cfg_encoder_reads_files(stream->encoder));
+}
+
+static enum intake_result
+intake_open_file_(struct intake *s, size_t i, const char *filename)
+{
+	struct intake_stream	*const stream = &s->streams[i];
+
+	if (NULL != stream->encoder)
+		return (intake_encode_(s, i));
+
+	intake_report_(s, "file ", filename);
+	stream->fd = open(filename, O_RDONLY);
+	if (0 > stream->fd)
+		log_error("%s: %s", filename, strerror(errno));
+	intake_report_(s, "", "");
+
+	return (INTAKE_OK);
+}
+
 static enum intake_result
 intake_open_(struct intake *s, const char *filename)
 {
-	struct intake_stream	*const first = &s->streams[0];
 	enum intake_result	 ret = INTAKE_OK;
+	int			 needs_decoder = 0;
 	size_t			 i;
 
-	if (NULL == first->encoder) {
-		intake_report_(s, "file ", filename);
-		first->fd = open(filename, O_RDONLY);
-		if (0 > first->fd)
-			log_error("%s: %s", filename, strerror(errno));
-		intake_report_(s, "", "");
-	} else if (cfg_encoder_reads_files(first->encoder))
-		ret = intake_encode_(s, 0);
-	else
+	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++) {
+		if (intake_gets_raw_audio_(&s->streams[i]))
+			needs_decoder = 1;
+		else
+			ret = intake_open_file_(s, i, filename);
+	}
+	if (needs_decoder)
 		ret = intake_reencode_(s);
 	s->has_failed = !intake_is_over_(s);
 	for (i = 0; i < s->num_streams; i++) {

@@ -1427,6 +1427,11 @@ START_TEST(test_intake_encoder_reads_files)
 		{ "track", "ended" },
 		{ NULL, NULL }
 	};
+	const struct script_step	errs[] = {
+		{ "0", "connected" },
+		{ "500", "worker errs" },
+		{ NULL, NULL }
+	};
 	cfg_encoder_list_t		encoders = cfg_get_encoders();
 
 	use_encoder_();
@@ -1436,6 +1441,11 @@ START_TEST(test_intake_encoder_reads_files)
 	expect_(steps, 0, START UNTAGGED(0, "a") ENCODE(0, PREFIX "a")
 	    NAMED(0, "a") "0 < track [   1/1   ] " PREFIX "a e\n"
 	    ENDED(0));
+
+	refuses = STREAMER_ENCODER;
+	is_silent = 1;
+	ck_assert_int_eq(run_(errs), 1);
+	ck_assert_ptr_eq(strstr(script_trace(), "streaming"), NULL);
 }
 END_TEST
 
