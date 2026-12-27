@@ -43,7 +43,6 @@ struct relay_libc	 relay_libc = {
 
 static void	relay_close_(int *);
 static int	relay_has_encoder_(const struct relay *);
-static void	relay_stop_unused_(struct relay *);
 static int	relay_needs_more_(const struct relay *);
 static size_t	relay_room_(const struct relay *);
 static void	relay_finish_encoder_(struct relay *, size_t);
@@ -95,13 +94,7 @@ relay_has_encoder_(const struct relay *r)
 	return (0);
 }
 
-static void
-relay_stop_unused_(struct relay *r)
-{
-	if (!relay_has_encoder_(r))
-		relay_close_(&r->from);
-}
-
+/* Without any encoder, what the decoder writes is for one that joins. */
 static int
 relay_needs_more_(const struct relay *r)
 {
@@ -112,7 +105,7 @@ relay_needs_more_(const struct relay *r)
 			return (1);
 	}
 
-	return (0);
+	return (!relay_has_encoder_(r));
 }
 
 static size_t
@@ -148,7 +141,6 @@ relay_start(struct relay *r, int from, const int *inputs)
 		r->encoders[i].has_all = 0;
 		(void)fcntl(inputs[i], F_SETFL, O_NONBLOCK);
 	}
-	relay_stop_unused_(r);
 }
 
 void
@@ -282,7 +274,14 @@ relay_drop(struct relay *r, size_t i)
 {
 	relay_close_(&r->encoders[i].input);
 	r->encoders[i].left = 0;
-	relay_stop_unused_(r);
+}
+
+/* Once no encoder joins any more. */
+void
+relay_stop_unused(struct relay *r)
+{
+	if (!relay_has_encoder_(r))
+		relay_close_(&r->from);
 }
 
 int
@@ -304,7 +303,6 @@ relay_has_all(const struct relay *r, size_t i)
 	return (r->encoders[i].has_all);
 }
 
-/* Without an encoder, the decoder's output is closed before its end. */
 int
 relay_can_join(const struct relay *r, unsigned long long position)
 {
@@ -348,4 +346,5 @@ relay_stop(struct relay *r)
 	r->has_ended = 0;
 	for (i = 0; i < r->num; i++)
 		relay_drop(r, i);
+	relay_stop_unused(r);
 }

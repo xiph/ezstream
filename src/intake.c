@@ -188,6 +188,8 @@ static void	intake_note_absence_(struct intake *, struct intake_stream *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
+static long long
+		intake_ms_played_(const struct intake *, long long);
 static unsigned long long
 		intake_raw_limit_(const struct intake *, long long);
 static void	intake_extend_lead_(struct intake *, size_t);
@@ -216,6 +218,7 @@ static void	intake_send_titles_(struct intake *);
 static const char *
 		intake_why_not_(const struct intake *,
 		    const struct intake_stream *, long long);
+static int	intake_awaits_return_(const struct intake *);
 static int	intake_can_join_(const struct intake *,
 		    struct intake_stream *, long long);
 static void	intake_join_(struct intake *, size_t, long long);
@@ -443,11 +446,16 @@ intake_take_signals_(struct intake *s)
 	return (INTAKE_OK);
 }
 
+static long long
+intake_ms_played_(const struct intake *s, long long now)
+{
+	return (0 == s->start ? 0 : now - s->start);
+}
+
 static unsigned long long
 intake_raw_limit_(const struct intake *s, long long now)
 {
-	return (rate_bytes_at(&s->rate, s->lead +
-	    (0 == s->start ? 0 : now - s->start)));
+	return (rate_bytes_at(&s->rate, s->lead + intake_ms_played_(s, now)));
 }
 
 /*
@@ -812,18 +820,31 @@ intake_why_not_(const struct intake *s, const struct intake_stream *stream,
 		return ("it gets no raw audio");
 	if (stream->has_no_encoder)
 		return ("its encoder has failed");
-	if (!relay_can_join(&s->relay, 0))
-		return ("no decoder is running");
 	if (s->rate.is_mixed)
 		return ("tracks have different byte rates");
 	if (0 == rate_per_second(&s->rate))
 		return ("no track has been played to its end yet");
 	if (INTAKE_RATE_MAX < rate_per_second(&s->rate))
 		return ("this one has more data than any audio");
-	if (ULLONG_MAX == rate_bytes_at(&s->rate, now - s->start))
+	if (ULLONG_MAX == rate_bytes_at(&s->rate, intake_ms_played_(s, now)))
 		return ("this one has played for more than twice as long as any before");
 
 	return (NULL);
+}
+
+/* A decoder that nobody else needs has to go on for it. */
+static int
+intake_awaits_return_(const struct intake *s)
+{
+	size_t	i;
+
+	for (i = 0; i < s->num_streams; i++) {
+		if (0 != s->streams[i].away_since &&
+		    NULL == intake_why_not_(s, &s->streams[i], intake_now_()))
+			return (1);
+	}
+
+	return (0);
 }
 
 /* An encoder for less than a second would only hold up the next track. */
@@ -837,6 +858,8 @@ intake_can_join_(const struct intake *s, struct intake_stream *stream,
 	    stream->has_track)
 		return (0);
 	why_not = intake_why_not_(s, stream, now);
+	if (NULL == why_not && !relay_can_join(&s->relay, 0))
+		why_not = "no decoder is running";
 	if (NULL == why_not)
 		return (relay_can_join(&s->relay, rate_bytes_at(&s->rate,
 		    now - s->start) + rate_per_second(&s->rate)));
@@ -912,6 +935,8 @@ intake_turn_(struct intake *s, int timeout)
 		intake_question_(s);
 	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++)
 		intake_move_join_on_(s, i);
+	if (!intake_awaits_return_(s))
+		relay_stop_unused(&s->relay);
 	if (INTAKE_OK == ret && 1 < s->num_streams && s->has_started)
 		intake_check_ended_(s, mdata_get_filename(s->md));
 
@@ -1341,7 +1366,7 @@ intake_open_(struct intake *s, const char *filename)
 		else
 			needs_decoder |= intake_gets_raw_audio_(&s->streams[i]);
 	}
-	if (needs_decoder)
+	if (needs_decoder || intake_awaits_return_(s))
 		ret = intake_reencode_(s);
 	for (i = 0; INTAKE_OK == ret && !intake_is_over_(s) &&
 	    i < s->num_streams; i++) {

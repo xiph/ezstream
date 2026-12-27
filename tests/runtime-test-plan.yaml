@@ -1572,6 +1572,17 @@ scenarios:
           exit: 0
           log_contains: ["stream: opus: back after ", "stream: mp3: back after "]
           server: "as above, for both streams of the second server"
+      - id: rejoin-next-to-copy
+        config: "a copy of the file, and one of the encoders from real-encoders,
+          at the second server"
+        files: {list.m3u: "{media:tone8.ogg}\n{media:rise20.ogg}\n"}
+        run: {second_server: "closes its connection 3 s into the second track,
+          and is back at once"}
+        expect:
+          exit: 0
+          log_contains: ["stream: vorbis: back after "]
+          server: "as in rejoin, for the second server, although nobody else
+            needs the decoder"
       - id: rejoin-8-khz
         config: "as real-encoders, with 8 kHz, mono, and two MP3 encoders"
         files: {list.m3u: "{media:rise8-8k.ogg}\n{media:rise20-8k.ogg}\n"}

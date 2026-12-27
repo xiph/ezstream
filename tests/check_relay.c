@@ -734,6 +734,7 @@ START_TEST(test_relay_encoder_ends)
 	decode_("f");
 	ck_assert_int_eq(pass_(), 1);
 	ck_assert_int_eq(pass_(), 1);
+	relay_stop_unused(&relay);
 	expect_all_closed_();
 	ck_assert_int_eq(write(decoder, "g", 1), -1);
 	ck_assert_int_eq(errno, EPIPE);
@@ -763,11 +764,15 @@ START_TEST(test_relay_drop)
 	ck_assert_int_eq(pass_(), 1);
 	expect_watched_("02");
 	relay_drop(&relay, 0);
+	relay_stop_unused(&relay);
 	expect_watched_("2");
 	expect_encoder_gets_(0, "abc");
 	expect_encoder_gets_(0, "");
 	relay_drop(&relay, 2);
+	expect_watched_("d");
+	relay_stop_unused(&relay);
 	expect_all_closed_();
+	relay_stop_unused(&relay);
 	for (i = 0; i < ENCODERS; i++)
 		relay_drop(&relay, (size_t)i);
 	expect_watched_("");
@@ -803,6 +808,8 @@ START_TEST(test_relay_start_without_any)
 	for (i = 0; i < ENCODERS; i++)
 		to[i] = -1;
 	relay_start(&relay, from, to);
+	expect_watched_("d");
+	relay_stop_unused(&relay);
 	expect_all_closed_();
 	ck_assert_int_eq(close(p[1]), 0);
 }
@@ -1049,7 +1056,37 @@ START_TEST(test_relay_can_join)
 	relay_drop(&relay, 0);
 	ck_assert_int_eq(relay_can_join(&relay, 0), 1);
 	relay_drop(&relay, 2);
+	ck_assert_int_eq(relay_can_join(&relay, 0), 1);
+	relay_stop_unused(&relay);
 	ck_assert_int_eq(relay_can_join(&relay, 0), 0);
+	close_programs_();
+}
+END_TEST
+
+/* For one that comes back. */
+START_TEST(test_relay_goes_on_without_encoders)
+{
+	const size_t	fed = STEP + HEAD_SIZE, more = 2 * PIECE_SIZE;
+	char		raw[2 * PIECE_SIZE];
+
+	start_with_("02");
+	feed_(fed, PIECE_SIZE);
+	relay_drop(&relay, 0);
+	relay_drop(&relay, 2);
+	fill_in_(raw, more, fed);
+	ck_assert_int_eq(write(decoder, raw, more), (ssize_t)more);
+	relay_limit(&relay, fed + 1);
+	pass_all_();
+	ck_assert_uint_eq(relay.total, fed + 1);
+	expect_watched_("");
+	relay_limit(&relay, ULLONG_MAX);
+	pass_all_();
+	ck_assert_uint_eq(relay.total, fed + more);
+	expect_watched_("d");
+	ck_assert_uint_eq(join_(STEP), STEP);
+	expect_joined_gets_(STEP, 0, HEAD_SIZE + more);
+	expect_watched_("d");
+	relay_stop(&relay);
 	close_programs_();
 }
 END_TEST
@@ -1138,6 +1175,7 @@ relay_suite(void)
 	tcase_add_test(tc_relay, test_relay_join_without_data);
 	tcase_add_test(tc_relay, test_relay_join_next_track);
 	tcase_add_test(tc_relay, test_relay_can_join);
+	tcase_add_test(tc_relay, test_relay_goes_on_without_encoders);
 	tcase_add_test(tc_relay, test_relay_step_holds_whole_samples);
 	tcase_add_test(tc_relay, test_relay_stop);
 	tcase_add_test(tc_relay, test_relay_destroy);

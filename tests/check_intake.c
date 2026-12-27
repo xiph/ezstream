@@ -4597,13 +4597,14 @@ START_TEST(test_intake_kinds_return)
 }
 END_TEST
 
-/* Nobody else needs one. */
+/* Its place in the track can't be known, so no decoder has to go on for it. */
 START_TEST(test_intake_kinds_no_decoder)
 {
 	const struct script_step	steps[] = {
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "1000", "2 lost" },
+		{ "1500", "decoder writes" },
 		{ "2000", "2 connected" },
 		{ "8000", "ended at 8000" },
 		{ "track 2", "2 lost" },
@@ -4618,11 +4619,12 @@ START_TEST(test_intake_kinds_no_decoder)
 	write_list_("abcd");
 	is_lasting = 1;
 	run_through_(steps);
-	expect_part_("\n2000 > 2 connected\n2000" WAITS
-	    "no decoder is running\n8000 > ended at 8000\n");
+	expect_part_("\n1500 > decoder writes\n1500 nobody reads from the"
+	    " decoder\n2000 > 2 connected\n2000" WAITS UNKNOWN
+	    "8000 > ended at 8000\n");
 	expect_part_("\n8000" BACK("7.0"));
-	expect_part_("\n14000 > 2 connected\n14000" WAITS
-	    "no decoder is running\n16000 > ended at 16000\n");
+	expect_part_("\n14000 > 2 connected\n14000" WAITS UNKNOWN
+	    "16000 > ended at 16000\n");
 	expect_part_("\n16000" BACK("8.0"));
 	expect_nowhere_("decode " PREFIX "c");
 	ck_assert_int_eq(count_("decode "), 3);
@@ -5085,15 +5087,21 @@ END_TEST
  * lasts longer.
  */
 static void
-use_steps_(void)
+use_steps_of_(const char *kinds)
 {
-	use_streams_(2);
+	use_kinds_(kinds);
 	write_list_("abcd");
 	is_lasting = 1;
 	raw_burst = 60;
 	is_quiet = 1;
 	relay_libc.read = read_step_;
 	relay_libc.write = write_much_;
+}
+
+static void
+use_steps_(void)
+{
+	use_steps_of_("ff");
 }
 
 static void
@@ -5610,8 +5618,9 @@ START_TEST(test_intake_streams_join_rest)
 	};
 	const struct script_step	unread[] = {
 		TOLD,
-		{ "31000", "2 lost" },
-		{ "32000", "encoder closes" },
+		{ "31000", "encoder closes" },
+		{ "31000", "2 encoder closes" },
+		{ "33000", "2 lost" },
 		{ "35000", "2 connected" },
 		{ "36000", "hang-up" },
 		{ NULL, NULL }
@@ -5626,6 +5635,127 @@ START_TEST(test_intake_streams_join_rest)
 	run_steps_(60, unread);
 	ck_assert_int_eq(count_("2 encode " PREFIX "b\n"), 1);
 	expect_part_("\n35000" WAITS "no decoder is running\n");
+}
+END_TEST
+
+/* Although only a copy plays on. */
+START_TEST(test_intake_streams_join_alone)
+{
+	const struct script_step	lost[] = {
+		TOLD,
+		{ "33000", "2 lost" },
+		{ "35200", "2 connected" },
+		{ "36000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	late[] = {
+		TOLD,
+		{ "33050", "2 stuck" },
+		{ "43300", "2 ended at 33000" },
+		{ "44000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	start[] = {
+		TOLD,
+		{ "59000", "2 lost" },
+		{ "59000", "decoder closes" },
+		{ "60000", "ended at 60000" },
+		{ "63000", "2 connected" },
+		{ "64000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	both[] = {
+		{ "0", "3 connected" },
+		TOLD,
+		{ "30000", "3 ended at 30000" },
+		{ "33000", "2 lost" },
+		{ "33000", "3 lost" },
+		{ "35200", "2 connected" },
+		{ "38200", "3 connected" },
+		{ "39000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_steps_of_("cf");
+	run_steps_(60, lost);
+	expect_part_("\n35200 > 2 connected\n"
+	    JOINS2(35200, "   2/4   ", "b", "2.2", 35000));
+	run_steps_(60, late);
+	expect_part_("\n43300 > 2 ended at 33000\n"
+	    JOINS2(43300, "   2/4   ", "b", "2.2", 43000));
+	run_steps_(60, start);
+	expect_part_("\n60000 decode " PREFIX "c\n");
+	expect_part_("\n63000 > 2 connected\n"
+	    JOINS2(63000, "   3/4   ", "c", "4.0", 63000));
+	expect_nowhere_(WAITS);
+
+	use_steps_of_("cff");
+	run_steps_(60, both);
+	expect_part_("\n35200 > 2 connected\n"
+	    JOINS2(35200, "   2/4   ", "b", "2.2", 35000));
+	expect_part_("\n38200 log 4: stream: third: back after 5.2 seconds\n");
+	ck_assert_int_eq(count_("decode "), 2);
+}
+END_TEST
+
+START_TEST(test_intake_streams_join_alone_first)
+{
+	const struct script_step	steps[] = {
+		TOLD,
+		{ "33000", "lost" },
+		{ "35200", "connected" },
+		{ "36000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_steps_of_("fc");
+	run_steps_(60, steps);
+	expect_part_("\n35200 log 4: stream: " CFG_DEFAULT
+	    ": back after 2.2 seconds\n"
+	    STARTS(35200, "", "   2/4   ", "b", 35000));
+}
+END_TEST
+
+/* As soon as it couldn't return any more, the decoder may end. */
+START_TEST(test_intake_streams_join_alone_not)
+{
+	const struct script_step	too_long[] = {
+		TOLD,
+		{ "33000", "2 lost" },
+		{ "89900", "decoder writes" },
+		{ "90200", "decoder writes" },
+		{ "91000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	crashes[] = {
+		TOLD,
+		{ "33000", "2 encoder closes" },
+		{ "34000", "decoder writes" },
+		{ "36000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	fails[] = {
+		TOLD,
+		{ "33000", "2 lost" },
+		{ "33000", "2 encoder fails" },
+		{ "34000", "decoder writes" },
+		{ "35200", "2 connected" },
+		{ "35300", "decoder writes" },
+		{ "36000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_steps_of_("cf");
+	run_steps_(60, too_long);
+	expect_part_("\n89900 > decoder writes\n90200 > decoder writes\n"
+	    "90200 nobody reads from the decoder\n");
+	run_steps_(60, crashes);
+	expect_part_("\n34000 > decoder writes\n34000 nobody reads from the"
+	    " decoder\n");
+	run_steps_(60, fails);
+	expect_part_("\n34000 > decoder writes\n35200 > 2 connected\n");
+	expect_part_("\n35200" WAITS "its encoder has failed\n35300 > decoder"
+	    " writes\n35300 nobody reads from the decoder\n");
 }
 END_TEST
 
@@ -6005,6 +6135,7 @@ static struct {
 	const char	*mistake;
 	int		 is_checked;
 	int		 num_joins;	/* in all runs */
+	int		 is_unread;	/* the decoder */
 } model;
 
 static const struct {
@@ -6053,6 +6184,7 @@ static const struct {
 	{ "playlist", LIST, 1, NULL, "ff", 14, 9000, 0, 0, 0 },
 	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 1, 0, 0 },
 	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 1, 0 },
+	{ "playlist", LIST, 1, NULL, "cf", 15, 0, 0, 1, 0 },
 	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0 },
 	{ "program", "/some/pick", 1, NULL, "ff", 14, 0, 0, 0, 4500 },
 	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 4500 },
@@ -6114,6 +6246,23 @@ model_is_unread_(void)
 
 	return (1 == poll(&fds, 1, 0) &&
 	    0 != (fds.revents & (POLLERR | POLLHUP)));
+}
+
+/* One that is away may need it, although nobody else does. */
+static void
+model_check_decoder_(void)
+{
+	const int	was_unread = model.is_unread;
+	size_t		i;
+
+	model.is_unread = model_is_unread_();
+	if (!setups[pair_setup].can_join || was_unread || !model.is_unread ||
+	    !model_plays_() || model.is_skipped)
+		return;
+	for (i = 0; i < num_streams; i++) {
+		if (model_is_fed_(i) && model.streams[i].is_away)
+			model.mistake = "the decoder doesn't go on";
+	}
 }
 
 static int
@@ -6279,6 +6428,10 @@ model_cut_(const char *name)
 	model.streams[i].must_skip = 1;
 	model.streams[i].skip_at = script_now();
 	model.is_cut = 1;
+	/* Its encoder doesn't wait for all of the raw audio. */
+	if (model_is_fed_(i) && 0 <= raw_output &&
+	    script_now() >= done_at[STREAMER_ENCODER + i])
+		model.num_early++;
 }
 
 static void
@@ -6313,8 +6466,12 @@ model_log_(int priority, const char *fmt, va_list ap)
 	if (0 == strncmp(fmt, "streaming: ", 11)) {
 		/* It can't have been skipped, so this is another one. */
 		if (1 < num_streams &&
-		    (model.is_announced || model.is_skipped))
+		    (model.is_announced || model.is_skipped)) {
 			model_begin_track_();
+			if (setups[pair_setup].can_join)
+				model.mistake =
+				    "no decoder for one that is away";
+		}
 		model.is_announced = 1;
 	}
 	if (NULL != strstr(fmt, "cutting the rest"))
@@ -6641,7 +6798,8 @@ model_check_joins_(void)
 	size_t	i;
 
 	for (i = 0; i < num_streams; i++) {
-		if (!setups[pair_setup].can_join || !model.has_started ||
+		if (!setups[pair_setup].can_join || !model_is_fed_(i) ||
+		    !model.has_started ||
 		    is_stopped || !model.streams[i].is_away ||
 		    model.streams[i].is_busy ||
 		    !model.streams[i].is_connected ||
@@ -6752,6 +6910,7 @@ model_look_(void)
 		model_look_at_stream_(i);
 	}
 	model_note_blocking_();
+	model_check_decoder_();
 	model_check_joins_();
 	model_check_picks_();
 	model_check_rest_();
@@ -6848,6 +7007,13 @@ pair_has_(const char *what, int first, int second)
 	    NULL != strstr(events[second].what, what));
 }
 
+static int
+pair_is_(const char *what, int first, int second)
+{
+	return (0 == strcmp(events[first].what, what) ||
+	    0 == strcmp(events[second].what, what));
+}
+
 /*
  * How much raw audio there is only matters if a stream stops reading, and a
  * stream can only join if it was away. What follows in a playlist is known
@@ -6858,8 +7024,10 @@ pair_matters_(int first, int second)
 {
 	const int	is_busy = pair_has_("busy", first, second);
 
-	if (1 < num_streams && !model_is_fed_(1) &&
-	    pair_has_("2 encoder", first, second))
+	if (1 < num_streams && ((!model_is_fed_(0) &&
+	    pair_is_("encoder crashes", first, second)) ||
+	    (!model_is_fed_(1) &&
+	    pair_is_("2 encoder crashes", first, second))))
 		return (0);
 	if (0 < setups[pair_setup].waits_at &&
 	    CFG_INTAKE_PROGRAM != cfg_intake_get_type(intake))
@@ -7032,6 +7200,9 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_join_dropped);
 	tcase_add_test(tc_intake, test_intake_streams_join_query);
 	tcase_add_test(tc_intake, test_intake_streams_join_rest);
+	tcase_add_test(tc_intake, test_intake_streams_join_alone);
+	tcase_add_test(tc_intake, test_intake_streams_join_alone_first);
+	tcase_add_test(tc_intake, test_intake_streams_join_alone_not);
 	tcase_add_test(tc_intake, test_intake_streams_join_ends);
 	tcase_add_test(tc_intake, test_intake_streams_join_next_track);
 	tcase_add_test(tc_intake, test_intake_streams_join_both);
