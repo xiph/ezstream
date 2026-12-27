@@ -126,6 +126,7 @@ struct intake_stream {
 
 	long long	 away_since;	/* in ms, or 0 */
 	long long	 may_join_at;	/* in ms */
+	int		 is_joining;	/* its encoder is being started */
 	int		 has_joined;	/* within the track */
 	int		 has_no_encoder;
 	int		 has_been_told;	/* why it can't join */
@@ -898,6 +899,7 @@ intake_join_(struct intake *s, size_t i, long long now)
 	unsigned long long	 position;
 
 	stream->join = -1;
+	stream->is_joining = 0;
 	intake_take_output_(s, i);
 	if (!intake_can_join_(s, stream, now)) {
 		(void)close(join);
@@ -922,7 +924,7 @@ intake_move_join_on_(struct intake *s, size_t i)
 	if (0 == stream->away_since)
 		return;
 	now = intake_now_();
-	if (0 <= stream->join) {
+	if (stream->is_joining) {
 		if (PROGRAM_ASKED !=
 		    s->programs.kinds[STREAMER_ENCODER + i].state)
 			intake_join_(s, i, now);
@@ -933,8 +935,10 @@ intake_move_join_on_(struct intake *s, size_t i)
 		return;
 	stream->may_join_at = now + INTAKE_PAUSE_MS;
 	stream->join = intake_open_input_(stream);
-	if (0 <= stream->join)
-		(void)intake_ask_for_encoder_(s, i);
+	if (0 > stream->join)
+		return;
+	stream->is_joining = 1;
+	(void)intake_ask_for_encoder_(s, i);
 }
 
 static enum intake_result
@@ -1753,6 +1757,7 @@ intake_play_(struct intake *s, const char *filename)
 	if (INTAKE_OK == ret)
 		ret = intake_wait_for_worker_(s);
 	for (i = 0; i < s->num_streams; i++) {
+		s->streams[i].is_joining = 0;
 		intake_close_(&s->streams[i].join);
 		intake_close_(&s->streams[i].fd);
 	}
