@@ -728,17 +728,17 @@ scenarios:
         # One file, then an empty line.
         sleep 30 >/dev/null 2>&1 &
         m="$(dirname "$0")/marker"
-        if [ -e "$m" ]; then echo ""; else touch "$m"; echo "{media:A.ogg}"; fi
+        if [ -e "$m" ]; then echo ""; else touch "$m"; echo "{media:tone10.ogg}"; fi
     variants:
       - id: after-term
         run: {signals: [{after_log: "streaming: ", signal: TERM}]}
         expect: {exit: 0, processes_left: none}
       - id: after-the-last-track
         config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"}
+        files: {prog.sh: "as above, but prints {media:tone4.ogg}"}
         expect: {exit: 0, processes_left: none}
       - id: after-giving-up
         config: {server_extra: "<reconnect_attempts>1</reconnect_attempts>"}
-        files: {prog.sh: "as above, but prints {media:tone10.ogg}"}
         run: {actions: [{after_log: "streaming: ", stop_server: true}]}
         expect:
           exit: 1
