@@ -27,6 +27,11 @@ struct progress_wait {
 	char		*what;		/* or NULL */
 	struct timespec  since;
 	int		 is_late;
+
+	/* The wait before, which goes on after this one. */
+	char		*held;		/* or NULL */
+	long long	 held_ms;
+	int		 is_held_late;
 };
 
 /*
@@ -39,6 +44,8 @@ struct progress {
 };
 
 void	progress_report(struct imsgbuf *, int, const char *, const char *);
+void	progress_report_meanwhile(struct imsgbuf *, const char *,
+	    const char *);
 
 void	progress_start(struct progress *, size_t);
 int	progress_receive(struct progress *, size_t, struct imsg *);

@@ -2831,6 +2831,14 @@ scenarios:
       - id: decoder-waits
         config: "a decoder that sleeps for 12 s first"
         expect: {log_contains: ["still waiting for decoder or encoder of "]}
+      - id: decoder-waits-refreshed
+        config: "as decoder-waits, with a metadata program that prints another
+          title every time, and <refresh_interval>2</refresh_interval>"
+        expect: {log_contains: ["still waiting for decoder or encoder of "]}
+      - id: stdin-waits-refreshed
+        config: "standard input that stalls for 14 s after a second of MP3, and
+          titles as above"
+        expect: {log_contains: ["still waiting for data from standard input"]}
       - id: one-encoder-waits
         config: "two streams that share an intake as in several-streams; the
           second one's encoder sleeps for 12 s first"

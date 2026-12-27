@@ -93,7 +93,6 @@ receive_(size_t who)
 	ck_assert_int_eq(imsgbuf_flush(&ends[0]), 0);
 	ck_assert_int_eq(imsgbuf_read(&ends[1]), 1);
 	ck_assert_int_eq((int)imsgbuf_get(&ends[1], &msg), 1);
-	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_WAITS);
 	ret = progress_receive(&progress, who, &msg);
 	imsg_free(&msg);
 
@@ -104,6 +103,13 @@ static void
 tell_(size_t who, int pause, const char *what)
 {
 	progress_report(&ends[0], pause, what, "");
+	ck_assert_int_eq(receive_(who), 1);
+}
+
+static void
+tell_meanwhile_(size_t who, const char *what)
+{
+	progress_report_meanwhile(&ends[0], what, "");
 	ck_assert_int_eq(receive_(who), 1);
 }
 
@@ -136,6 +142,16 @@ START_TEST(test_progress_report)
 	ck_assert_uint_eq(strlen(ibuf_data(&data)), PATH_MAX + 63);
 	imsg_free(&msg);
 	free(name);
+
+	progress_report_meanwhile(&ends[0], "server ", "x");
+	ck_assert_int_eq(imsgbuf_read(&ends[1]), 1);
+	ck_assert_int_eq((int)imsgbuf_get(&ends[1], &msg), 1);
+	ck_assert_uint_eq(imsg_get_type(&msg), STREAMER_MEANWHILE);
+	ck_assert_uint_eq(imsg_get_id(&msg), 0);
+	ck_assert_int_eq(imsg_get_ibuf(&msg, &data), 0);
+	ck_assert_uint_eq(ibuf_size(&data), 9);
+	ck_assert_str_eq(ibuf_data(&data), "server x");
+	imsg_free(&msg);
 }
 END_TEST
 
@@ -163,6 +179,100 @@ START_TEST(test_progress_late)
 	now_ms += 20000;
 	ck_assert_int_eq(progress_timeout(&progress), 0);
 	tell_(STREAMER_STREAM, 0, "data from y");
+	expect_logged_("");
+}
+END_TEST
+
+/* Each wait has its own clock, which stands still during the other one. */
+START_TEST(test_progress_meanwhile)
+{
+	tell_(STREAMER_STREAM, 0, "data from y");
+	now_ms += 4200;
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	now_ms += 1300;
+	tell_(STREAMER_STREAM, 0, "data from y");
+	ck_assert_int_eq(progress_timeout(&progress), 5800);
+	now_ms += 5799;
+	progress_check(&progress);
+	expect_logged_("");
+	now_ms++;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for data from y\n");
+
+	now_ms += 1000;
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	expect_logged_("");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	now_ms += 1300;
+	tell_(STREAMER_STREAM, 0, "data from y");
+	ck_assert_int_eq(progress_timeout(&progress), -1);
+	now_ms += 2700;
+	progress_check(&progress);
+	expect_logged_("");
+	tell_(STREAMER_STREAM, 0, "server x");
+	expect_logged_("4 waited 13 seconds for data from y\n");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+
+	/* It is a new wait after that. */
+	tell_(STREAMER_STREAM, 0, "data from y");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	expect_logged_("");
+}
+END_TEST
+
+START_TEST(test_progress_meanwhile_late)
+{
+	tell_(STREAMER_STREAM, 0, "data from y");
+	now_ms += 9000;
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	now_ms += 10000;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for server x\n");
+	now_ms += 5000;
+	tell_(STREAMER_STREAM, 0, "data from y");
+	expect_logged_("4 waited 15 seconds for server x\n");
+	ck_assert_int_eq(progress_timeout(&progress), 1000);
+	now_ms += 2000;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for data from y\n");
+
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	now_ms += 3000;
+	tell_(STREAMER_STREAM, 0, "data from z");
+	expect_logged_("4 waited 11 seconds for data from y\n");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+
+	now_ms += 10000;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for data from z\n");
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	now_ms += 1000;
+	progress_note_end(&progress, STREAMER_STREAM);
+	expect_logged_("4 waited 10 seconds for data from z\n");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+}
+END_TEST
+
+/* A report may be missing, because the worker was stopped. */
+START_TEST(test_progress_meanwhile_incomplete)
+{
+	tell_(STREAMER_STREAM, 0, "data from y");
+	now_ms += 3000;
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	now_ms += 1000;
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	now_ms += 1000;
+	tell_(STREAMER_STREAM, 0, "data from y");
+	ck_assert_int_eq(progress_timeout(&progress), 7000);
+
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	tell_(STREAMER_STREAM, 0, "");
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	now_ms += 1000;
+	tell_(STREAMER_STREAM, 0, "data from y");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
 	expect_logged_("");
 }
 END_TEST
@@ -261,8 +371,16 @@ START_TEST(test_progress_several)
 	    "4 waited 10 seconds for server y\n");
 	ck_assert_int_eq(progress_timeout(&progress), -1);
 
+	tell_(1, 0, "data from y");
+	now_ms += 5000;
+	tell_meanwhile_(1, "server y");
+	tell_(2, 0, "data from y");
+	expect_logged_("4 waited 19 seconds for server z\n");
+	tell_(1, 0, "data from y");
+	ck_assert_int_eq(progress_timeout(&progress), 5000);
+	tell_(1, 0, "");
 	progress_note_end(&progress, 2);
-	expect_logged_("4 waited 14 seconds for server z\n");
+	expect_logged_("");
 	now_ms += 10000;
 	progress_check(&progress);
 	expect_logged_("4 still waiting for the next track\n");
@@ -290,6 +408,7 @@ START_TEST(test_progress_stop)
 	now_ms += 10000;
 	progress_check(&progress);
 	expect_logged_("4 still waiting for file f\n");
+	tell_meanwhile_(STREAMER_INTAKE, "server x");
 	progress_stop(&progress);
 	expect_logged_("");
 	ck_assert_int_eq(progress_timeout(&progress), -1);
@@ -309,6 +428,9 @@ progress_suite(void)
 	    teardown_checked);
 	tcase_add_test(tc_progress, test_progress_report);
 	tcase_add_test(tc_progress, test_progress_late);
+	tcase_add_test(tc_progress, test_progress_meanwhile);
+	tcase_add_test(tc_progress, test_progress_meanwhile_late);
+	tcase_add_test(tc_progress, test_progress_meanwhile_incomplete);
 	tcase_add_test(tc_progress, test_progress_pause);
 	tcase_add_test(tc_progress, test_progress_both);
 	tcase_add_test(tc_progress, test_progress_nobody);

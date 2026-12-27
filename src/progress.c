@@ -44,13 +44,29 @@ struct progress_libc	 progress_libc = {
 	clock_gettime
 };
 
+static void	progress_compose_(struct imsgbuf *, enum streamer_msg, int,
+		    const char *, const char *);
 static long long
 		progress_elapsed_(const struct progress_wait *);
 static void	progress_set_(struct progress_wait *, const char *,
 		    const struct timespec *);
+static void	progress_hold_(struct progress_wait *);
+static void	progress_go_on_(struct progress_wait *);
 static int	progress_is_silent_(const struct progress *);
 static void	progress_note_(struct progress *, size_t, const char *,
 		    uint32_t);
+
+static void
+progress_compose_(struct imsgbuf *worker, enum streamer_msg type, int pause,
+    const char *kind, const char *name)
+{
+	char	text[PROGRESS_TEXT_SIZE];
+
+	(void)snprintf(text, sizeof(text), "%s%s", kind, name);
+	child_compose(worker, type, (uint32_t)pause, -1, text,
+	    strlen(text) + 1);
+	(void)imsgbuf_write(worker);
+}
 
 /*
  * Tells the worker what comes next: a wait for something outside ezstream, a
@@ -60,12 +76,15 @@ void
 progress_report(struct imsgbuf *worker, int pause, const char *kind,
     const char *name)
 {
-	char	text[PROGRESS_TEXT_SIZE];
+	progress_compose_(worker, STREAMER_WAITS, pause, kind, name);
+}
 
-	(void)snprintf(text, sizeof(text), "%s%s", kind, name);
-	child_compose(worker, STREAMER_WAITS, (uint32_t)pause, -1, text,
-	    strlen(text) + 1);
-	(void)imsgbuf_write(worker);
+/* The wait before isn't over: it goes on once it is reported again. */
+void
+progress_report_meanwhile(struct imsgbuf *worker, const char *kind,
+    const char *name)
+{
+	progress_compose_(worker, STREAMER_MEANWHILE, 0, kind, name);
 }
 
 /* In ms, and below 0 during a pause. */
@@ -91,6 +110,34 @@ progress_set_(struct progress_wait *w, const char *what,
 	w->what = NULL != what ? xstrdup(what) : NULL;
 	w->since = *since;
 	w->is_late = 0;
+}
+
+static void
+progress_hold_(struct progress_wait *w)
+{
+	if (NULL != w->held || NULL == w->what)
+		return;
+	w->held = w->what;
+	w->held_ms = progress_elapsed_(w);
+	w->is_held_late = w->is_late;
+	w->what = NULL;
+	w->is_late = 0;
+}
+
+static void
+progress_go_on_(struct progress_wait *w)
+{
+	if (NULL == w->held)
+		return;
+	if (NULL != w->what && 0 == strcmp(w->what, w->held)) {
+		w->since.tv_sec -= (time_t)(w->held_ms / 1000);
+		w->since.tv_nsec -= (long)(w->held_ms % 1000) * 1000000L;
+		w->is_late = w->is_held_late;
+	} else if (w->is_held_late)
+		log_warning("waited %ld seconds for %s",
+		    (long)(w->held_ms / 1000), w->held);
+	xfree(w->held);
+	w->held = NULL;
 }
 
 static int
@@ -139,8 +186,12 @@ progress_receive(struct progress *p, size_t who, struct imsg *msg)
 	what = ibuf_data(&data);
 	if ('\0' != what[ibuf_size(&data) - 1])
 		return (-1);
+	if (STREAMER_MEANWHILE == imsg_get_type(msg))
+		progress_hold_(&p->waits[who]);
 	progress_note_(p, who, '\0' != what[0] ? what : NULL,
 	    imsg_get_id(msg));
+	if (STREAMER_WAITS == imsg_get_type(msg))
+		progress_go_on_(&p->waits[who]);
 
 	return (1);
 }
@@ -149,6 +200,7 @@ void
 progress_note_end(struct progress *p, size_t who)
 {
 	progress_note_(p, who, NULL, 0);
+	progress_go_on_(&p->waits[who]);
 }
 
 int
@@ -189,8 +241,10 @@ progress_stop(struct progress *p)
 {
 	size_t	i;
 
-	for (i = 0; i < p->num; i++)
+	for (i = 0; i < p->num; i++) {
 		xfree(p->waits[i].what);
+		xfree(p->waits[i].held);
+	}
 	xfree(p->waits);
 	memset(p, 0, sizeof(*p));
 }

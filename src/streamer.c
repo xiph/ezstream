@@ -429,7 +429,8 @@ streamer_note_finish_(struct imsg *msg)
 static int
 streamer_obey_(struct imsgbuf *channel, size_t who, struct imsg *msg)
 {
-	if (STREAMER_WAITS == imsg_get_type(msg))
+	if (STREAMER_WAITS == imsg_get_type(msg) ||
+	    STREAMER_MEANWHILE == imsg_get_type(msg))
 		return (progress_receive(&streamer_progress, who, msg));
 	if (STREAMER_INTAKE != who)
 		return (-1);

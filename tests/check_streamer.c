@@ -678,9 +678,11 @@ obey_(enum streamer_role requested)
 		else if (0 == strcmp(order, "report")) {
 			report_programs_(reply);
 			continue;
-		} else if (0 == strncmp(order, "waits ", 6))
+		} else if (0 == strncmp(order, "waits ", 6)) {
 			progress_report(&worker, 0, &order[6], "");
-		else if (0 == strcmp(order, "finish"))
+			progress_report_meanwhile(&worker, "server", "");
+			progress_report(&worker, 0, &order[6], "");
+		} else if (0 == strcmp(order, "finish"))
 			child_send(&worker, STREAMER_FINISHED, 0, -1, NULL, 0);
 		else if (0 == strcmp(order, "decoder")) {
 			(void)snprintf(path, sizeof(path), DECODER_FIFO,

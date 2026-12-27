@@ -98,8 +98,10 @@ struct sender {
 	int		 is_next;
 };
 
+static int	sender_can_report_(struct sender *);
 static void	sender_report_(struct sender *, int, const char *,
 		    const char *);
+static void	sender_report_server_(struct sender *);
 static void	sender_report_wait_(struct sender *, int);
 static char *	sender_name_server_(stream_t);
 static char *	sender_pack_track_(long long, const char *, mdata_t, size_t *);
@@ -139,13 +141,32 @@ static int	sender_loop_(struct sender *);
  * The worker may be stopped, and the stream goes on nevertheless. While an
  * old report hasn't left yet, there is no new one.
  */
+static int
+sender_can_report_(struct sender *s)
+{
+	(void)imsgbuf_write(s->worker);
+
+	return (0 == imsgbuf_queuelen(s->worker));
+}
+
 static void
 sender_report_(struct sender *s, int pause, const char *kind,
     const char *name)
 {
-	(void)imsgbuf_write(s->worker);
-	if (0 == imsgbuf_queuelen(s->worker))
+	if (sender_can_report_(s))
 		progress_report(s->worker, pause, kind, name);
+}
+
+/* A new title may come while the input is waited for. */
+static void
+sender_report_server_(struct sender *s)
+{
+	if (!s->has_told_wait)
+		sender_report_(s, 0, "server ", s->server);
+	else if (sender_can_report_(s)) {
+		progress_report_meanwhile(s->worker, "server ", s->server);
+		s->has_told_wait = 0;
+	}
 }
 
 static void
@@ -368,7 +389,8 @@ sender_receive_metadata_(struct sender *s, struct imsg *msg)
 static int
 sender_obey_(struct sender *s, struct imsg *msg)
 {
-	if (SENDER_ASK != imsg_get_type(msg))
+	if (SENDER_ASK != imsg_get_type(msg) &&
+	    SENDER_METADATA != imsg_get_type(msg))
 		s->has_told_wait = 0;
 	switch (imsg_get_type(msg)) {
 	case SENDER_TRACK:
@@ -672,8 +694,7 @@ sender_answer_(struct sender *s, int timeout)
 static int
 sender_act_(struct sender *s)
 {
-	s->has_told_wait = 0;
-	sender_report_(s, 0, "server ", s->server);
+	sender_report_server_(s);
 	if (!s->connected)
 		return (sender_reconnect_(s));
 	if (NULL != s->metadata)

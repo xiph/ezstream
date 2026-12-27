@@ -110,6 +110,7 @@ static long			 first_time;
 static unsigned char		 last_heard;
 static const long		*told;
 static size_t			 num_sends;
+static int			 num_titles;
 static size_t			 stall_at;
 static size_t			 fail_at;
 static int			 num_opens;
@@ -130,17 +131,21 @@ hear_reports_(void)
 {
 	struct imsg	msg;
 	struct ibuf	data;
+	int		is_meanwhile;
 
 	script_int_eq(imsgbuf_read(&listener), 1);
 	while (1 == imsgbuf_get(&listener, &msg)) {
-		script_int_eq(imsg_get_type(&msg), STREAMER_WAITS);
+		is_meanwhile = STREAMER_MEANWHILE == imsg_get_type(&msg);
+		script_int_eq(is_meanwhile ||
+		    STREAMER_WAITS == imsg_get_type(&msg), 1);
 		script_int_eq(imsg_get_ibuf(&msg, &data), 0);
 		(void)snprintf(report, sizeof(report), "%s",
 		    (char *)ibuf_data(&data));
 		report_pause = (int)imsg_get_id(&msg);
 		num_reports++;
 		if (tells_reports)
-			script_note("waits for [%s]", report);
+			script_note("%swaits for [%s]",
+			    is_meanwhile ? "meanwhile " : "", report);
 		imsg_free(&msg);
 	}
 }
@@ -202,6 +207,7 @@ set_metadata_fake_(shout_t *shout, shout_metadata_t *md)
 	(void)shout;
 	(void)md;
 	expect_report_(0, SERVER);
+	num_titles++;
 	script_note("metadata");
 
 	return (metadata_error);
@@ -565,6 +571,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	feed = -1;
 	num_tracks = 0;
 	num_sends = 0;
+	num_titles = 0;
 	num_opens = 0;
 	num_read = 0;
 	start = 0;
@@ -1761,7 +1768,7 @@ END_TEST
 
 START_TEST(test_sender_worker_stopped)
 {
-	struct script_step	steps[NUM_TRACKS + 3];
+	struct script_step	steps[NUM_TRACKS + 4];
 	int			i, num_fds = open_fds_();
 
 	is_heard = 0;
@@ -1777,11 +1784,57 @@ START_TEST(test_sender_worker_stopped)
 	ck_assert_int_eq(run_with_(&other_end, steps), 0);
 	ck_assert_int_eq((int)num_sends, 3 * NUM_TRACKS);
 	ck_assert_int_lt(num_reports, 3 * NUM_TRACKS);
+
+	is_heard = 0;
+	steps[NUM_TRACKS - 1].what = "live 0";
+	steps[NUM_TRACKS].when = "2000000";
+	steps[NUM_TRACKS].what = "update x";
+	steps[NUM_TRACKS + 1].when = "2001000";
+	steps[NUM_TRACKS + 1].what = "hang-up";
+	steps[NUM_TRACKS + 2].when = NULL;
+	ck_assert_int_eq(run_with_(&other_end, steps), 0);
+	ck_assert_int_eq(num_titles, 1);
 	ck_assert_int_eq(open_fds_(), num_fds);
 }
 END_TEST
 
 /* The worker counts the time of a wait from its report. */
+#define TITLE(ms, t)	#ms " log 6: stream metadata: artist=\"Artist\"" \
+			    " title=\"" t "\"\n" \
+			    #ms " meanwhile waits for [" SERVER "]\n" \
+			    #ms " metadata\n" #ms " log 6: new metadata: Info\n"
+
+/* The input is still missing after that. Without a track, nobody needs it. */
+START_TEST(test_sender_title_while_waiting)
+{
+	const struct script_step	script[] = {
+		{ "connected", "update x" },
+		{ "1000", "live 0" },
+		{ "2000", "update x" },
+		{ "2000", "ask" },
+		{ "3000", "update y" },
+		{ "3500", "more 100" },
+		{ "4000", "more 3996" },
+		{ "4500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_encoder_();
+	tells_reports = 1;
+	expect_(script, 0, "0 waits for [" SERVER "]\n0 open\n"
+	    "0 log 5: connected: http://localhost:8000/m\n"
+	    "0 waits for []\n0 < connected\n0 > update x\n"
+	    "1000 > live 0\n" WAITS(1000)
+	    "2000 > update x\n2000 > ask\n" TITLE(2000, "x") WAITS(2000)
+	    "2000 < short\n3000 > update y\n" TITLE(3000, "y") WAITS(3000)
+	    "3500 > more 100\n" WAITS(3500)
+	    "4000 > more 3996\n4000 waits for [" SERVER "]\n"
+	    "4000 send 4096 a\n" WAITS(4000)
+	    "4500 > hang-up\n4500 waits for [" SERVER "]\n4500 close\n"
+	    "4500 log 6: exiting\n");
+}
+END_TEST
+
 START_TEST(test_sender_asked_while_waiting)
 {
 	const struct script_step	script[] = {
@@ -2523,6 +2576,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_read_fails);
 	tcase_add_test(tc_sender, test_sender_status);
 	tcase_add_test(tc_sender, test_sender_worker_stopped);
+	tcase_add_test(tc_sender, test_sender_title_while_waiting);
 	tcase_add_test(tc_sender, test_sender_asked_while_waiting);
 	tcase_add_test(tc_sender, test_sender_encoded);
 	tcase_add_test(tc_sender, test_sender_reads_ahead);
