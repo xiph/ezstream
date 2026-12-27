@@ -20,6 +20,7 @@
 
 #include "compat.h"
 
+#include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -269,6 +270,7 @@ relay_pass(struct relay *r, const struct pollfd *fds)
 			relay_write_(r, i);
 	}
 
+	assert(0 == fds[0].revents || 0 <= r->from);
 	if (0 != fds[0].revents && 0 > relay_read_(r))
 		return (-1);
 
