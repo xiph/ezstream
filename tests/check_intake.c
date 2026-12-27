@@ -1439,6 +1439,54 @@ START_TEST(test_intake_encoder_reads_files)
 }
 END_TEST
 
+/* It has read what it wants, so only its status tells that it has failed. */
+START_TEST(test_intake_encoder_reads_files_fails)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "1000", "ended" },
+		{ "2000", "USR1" },
+		{ "skip", "ended" },
+		{ "3000", "lost" },
+		{ "3000", "connected" },
+		{ "5000", "ended" },
+		{ NULL, NULL }
+	};
+	const char			*how[] = {
+		"exited with code 3", "ended by signal 9"
+	};
+	cfg_encoder_list_t		 encoders = cfg_get_encoders();
+	char				 expected[2048];
+	int				 i;
+
+	use_encoder_();
+	ck_assert_int_eq(cfg_encoder_add_match(cfg_encoder_list_get(encoders,
+	    "E"), encoders, ".raw", NULL), 0);
+	write_list_("abcd");
+	codec_ms[STREAMER_ENCODER] = 500;
+	for (i = 0; i < 2; i++) {
+		encoder_status = system(0 == i ? "exit 3" : "kill -9 $$");
+		(void)snprintf(expected, sizeof(expected), "%s%s%s%s%s%s%s",
+		    START UNTAGGED(0, "a") ENCODE(0, PREFIX "a") NAMED(0, "a")
+		    "0 < track [   1/4   ] " PREFIX "a e\n1000 > ended\n"
+		    "1000 log 4: encoder ", how[i], ": " PREFIX
+		    "a.raw: encoder\n",
+		    UNTAGGED(1000, "b") ENCODE(1000, PREFIX "b")
+		    NAMED(1000, "b") "1000 < track [   2/4   ] " PREFIX
+		    "b e\n2000 > USR1\n2000" SKIPPING "2000 < skip\n"
+		    "2000 > ended\n",
+		    UNTAGGED(2000, "c") ENCODE(2000, PREFIX "c")
+		    NAMED(2000, "c") "2000 < track [   3/4   ] " PREFIX
+		    "c e\n3000 > lost\n3000 > connected\n"
+		    UNTAGGED(3000, "d") ENCODE(3000, PREFIX "d")
+		    NAMED(3000, "d") "3000 < track [   4/4   ] " PREFIX
+		    "d e\n5000 > ended\n5000 log 4: encoder ", how[i],
+		    ": " PREFIX "d.raw: encoder\n");
+		expect_(steps, 0, expected);
+	}
+}
+END_TEST
+
 START_TEST(test_intake_encoder_not_started)
 {
 	const struct script_step	steps[] = {
@@ -6552,6 +6600,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_playlist_program_lost);
 	tcase_add_test(tc_intake, test_intake_encoder);
 	tcase_add_test(tc_intake, test_intake_encoder_reads_files);
+	tcase_add_test(tc_intake, test_intake_encoder_reads_files_fails);
 	tcase_add_test(tc_intake, test_intake_encoder_not_started);
 	tcase_add_test(tc_intake, test_intake_decoder_skipped);
 	tcase_add_test(tc_intake, test_intake_encoder_ends_first);

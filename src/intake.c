@@ -110,6 +110,7 @@ struct intake_stream {
 	int		 join;		/* the relay's end meanwhile, or -1 */
 	int		 fd;		/* of the track to send, or -1 */
 	int		 needs_raw_audio;
+	int		 was_lost;	/* within the track */
 	int		 is_waited_for;
 	int		 needs_title;
 	long long	 asked_at;	/* in ms, or 0 if it has answered */
@@ -487,6 +488,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	case SENDER_LOST:
 		stream->is_connected = 0;
 		stream->needs_raw_audio = 0;
+		stream->was_lost = 1;
 		intake_note_absence_(s, stream);
 		break;
 	default:
@@ -1020,21 +1022,31 @@ intake_let_go_(struct intake *s, size_t first, size_t last)
 	return (ret);
 }
 
+/* What an encoder has read is known only if it gets raw audio. */
 static void
 intake_check_encoder_(const struct intake *s, size_t i, const char *filename)
 {
-	const struct program	*const encoder =
+	const struct intake_stream	*const stream = &s->streams[i];
+	const struct program		*const encoder =
 				    &s->programs.kinds[STREAMER_ENCODER + i];
+	const char			*when = " before the end of ";
 
-	if (!s->streams[i].needs_raw_audio || s->skip || s->has_failed ||
-	    PROGRAM_ENDED != encoder->state)
+	if (s->skip || s->has_failed || PROGRAM_ENDED != encoder->state)
 		return;
+	if (!stream->needs_raw_audio) {
+		if (!cfg_encoder_reads_files(stream->encoder) ||
+		    stream->was_lost || 0 == encoder->status)
+			return;
+		when = ": ";
+	}
 	if (WIFSIGNALED(encoder->status))
-		log_warning("encoder ended by signal %d before the end of %s: %s",
-		    WTERMSIG(encoder->status), filename, encoder->command);
+		log_warning("encoder ended by signal %d%s%s: %s",
+		    WTERMSIG(encoder->status), when, filename,
+		    encoder->command);
 	else
-		log_warning("encoder exited with code %d before the end of %s: %s",
-		    WEXITSTATUS(encoder->status), filename, encoder->command);
+		log_warning("encoder exited with code %d%s%s: %s",
+		    WEXITSTATUS(encoder->status), when, filename,
+		    encoder->command);
 }
 
 static void
@@ -1596,6 +1608,7 @@ intake_play_(struct intake *s, const char *filename)
 	s->lead = INTAKE_LEAD_MS;
 	for (i = 0; i < s->num_streams; i++) {
 		s->streams[i].needs_raw_audio = 0;
+		s->streams[i].was_lost = 0;
 		s->streams[i].due = -1;
 		s->streams[i].has_joined = 0;
 		s->streams[i].has_no_encoder = 0;
