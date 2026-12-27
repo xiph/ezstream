@@ -2146,11 +2146,49 @@ scenarios:
           server: "all three receive exactly the track. The second one's
             connection is closed before the first server reads again"
           duration_s: "less than 1.5 after the first server reads again"
+      - id: copy-starts-late
+        config: "as copy-catches-up"
+        files: {list.m3u: "{media:noise3.mp3}\n{media:noise14.mp3}\n{media:noise3.mp3}\n"}
+        run:
+          server: "closes all connections and stops listening at second 1.5,
+            listens again at second 4.5"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 3, "late; going on without it": 0,
+            "stream: default: back after ": 1, "stream: three: back after ": 1,
+            "waiting for the next track": 0}
+          server: "the second one receives all three tracks. The first one
+            receives exactly the second and the third track on one new
+            connection per stream, which begins 1.5 to 8 s after the second
+            track has begun, and is within 0.5 s of the second one from three
+            quarters of that track on"
+      - id: copies-dropped-again-and-again
+        config: "as copy-catches-up"
+        files: {list.m3u: "{media:noise3.mp3}\n, seven times"}
+        run: {server: "from the first track on, closes every connection after the
+          first bytes", signal: "TERM in the seventh track"}
+        expect:
+          exit: 0
+          log_count: {"running command: cat ": "at most 10"}
+          server: "the second one receives every track"
+          processes: "between the third and the seventh track, ezstream's
+            processes have the same number of open descriptors, and don't grow,
+            except for the raw audio that the intake keeps"
+      - id: copies-stuck-for-long
+        config: "as copy-catches-up"
+        files: {list.m3u: "{media:noise3.mp3}\n, seven times"}
+        run: {server: "small_buffers; reads nothing from second 0.5 on",
+          signal: "TERM in the seventh track"}
+        expect:
+          exit: 0
+          log_count: {"running command: cat ": 1}
+          server: "the second one receives every track"
+          processes: "as in copies-dropped-again-and-again"
       - id: copy-stuck-alone
         config: "as copy-catches-up, with two only, which has no encoder"
         files: {list.m3u: "{media:noise14.mp3}\n{media:noise3.mp3}\n"}
         run:
-          server: "closes the first connection after 20000 bytes"
+          server: "closes the first connection 9 s into the track"
           second_server: "small_buffers; reads nothing from the moment when
             default waits for the next track until that has begun"
         expect:

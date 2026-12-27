@@ -371,7 +371,10 @@ have left of it.
 Then the rest is cut, if another track follows.
 .Pp
 A stream that has lost its connection returns within the track if it reencodes
-the output of a decoder, and with the next track otherwise.
+the output of a decoder.
+Any other stream returns with the next track.
+If the present one started less than 8 seconds ago, the stream plays that one
+from its beginning instead.
 .Pp
 If a server doesn't keep up for 8 seconds, a stream that reencodes the output of
 a decoder skips what it has missed.

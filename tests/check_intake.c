@@ -784,6 +784,8 @@ act_(const char *what)
 		write_list_(&what[5]);
 	else if (0 == strcmp(what, "no list"))
 		ck_assert_int_eq(unlink(LIST), 0);
+	else if (0 == strcmp(what, "no file a"))
+		ck_assert_int_eq(unlink(FILE_A), 0);
 	else if (0 == strcmp(what, "report"))
 		script_note("%s", report);
 	else if (0 == strcmp(what, "sleeps"))
@@ -2903,6 +2905,7 @@ END_TEST
 #define BACK(s)		" log 4: stream: second: back after " s " seconds\n"
 #define UNKNOWN 	"no track has been played to its end yet\n"
 #define WAITS		" log 4: stream: second: waiting for the next track: "
+#define NOT_FED 	"it gets no raw audio\n"
 #define MISSING(name)	" log 4: stream: " name ": not connected; starting" \
 			    " without it\n"
 
@@ -4596,13 +4599,13 @@ START_TEST(test_intake_kinds_return)
 		{ "0", "2 connected" },
 		{ "4000", "ended at 4000" },
 		{ "4000", "2 ended at 4000" },
-		{ "5000", "2 lost" },
-		{ "6000", "2 connected" },
-		{ "8000", "ended at 8000" },
-		{ "track 2", "2 lost" },
-		{ "12000", "ended at 12000" },
+		{ "13000", "2 lost" },
 		{ "14000", "2 connected" },
 		{ "16000", "ended at 16000" },
+		{ "track 2", "2 lost" },
+		{ "20000", "ended at 20000" },
+		{ "28001", "2 connected" },
+		{ "32000", "ended at 32000" },
 		{ "track 2", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -4611,14 +4614,292 @@ START_TEST(test_intake_kinds_return)
 	use_kinds_(kinds[_i]);
 	write_list_("abcde");
 	run_through_(steps);
-	expect_part_("\n6000 > 2 connected\n6000" WAITS
-	    "it gets no raw audio\n8000 > ended at 8000\n");
-	expect_part_("\n8000" BACK("3.0"));
-	expect_part_("\n14000 > 2 connected\n14000" WAITS
-	    "it gets no raw audio\n16000 > ended at 16000\n");
-	expect_part_("\n16000" BACK("8.0"));
+	expect_part_("\n14000 > 2 connected\n14000" WAITS NOT_FED
+	    "16000 > ended at 16000\n");
+	expect_part_("\n16000" BACK("3.0"));
+	expect_part_("\n28001 > 2 connected\n28001" WAITS NOT_FED
+	    "32000 > ended at 32000\n");
+	expect_part_("\n32000" BACK("16.0"));
 	expect_nowhere_("2 < track [   4/5   ]");
 	ck_assert_int_eq(count_("decode "), 'f' == kinds[_i][0] ? 5 : 0);
+}
+END_TEST
+
+/* It gets the whole track, so its end is as good as that of the others. */
+START_TEST(test_intake_kinds_start_late)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "3500", "2 lost" },
+		{ "4000", "ended at 4000" },
+		{ "12000", "2 connected" },
+		{ "20000", "ended at 20000" },
+		{ "20000", "2 ended at 20600" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	first[] = {
+		{ "0", "connected" },
+		{ "9000", "2 connected" },
+		{ "10000", "USR1" },
+		{ "skip 2", "ended at 10000" },
+		{ "10000", "2 ended at 10000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	stuck[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 stuck" },
+		{ "4000", "ended at 4000" },
+		{ "9000", "2 ended at 1000" },
+		{ "10000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char			*kinds[] = { "fc", "fr", "cr" };
+	const int			is_copy = 'c' == kinds[_i][1];
+
+	use_kinds_(kinds[_i]);
+	write_list_("abc");
+	run_through_(steps);
+	expect_part_("\n12000 > 2 connected\n12000 ");
+	expect_part_("\n12000" BACK("8.5"));
+	expect_nowhere_(WAITS);
+	if (is_copy)
+		expect_part_(PLAYS1(12000, "2 ", "   2/3   ", "b", "b", 4000));
+	else
+		expect_part_(PLAYS1(12000, "2 ", "   2/3   ", "b", "e", 4000));
+	/* More than 500 ms later than the first one. */
+	if (is_copy)
+		expect_part_(PLAYS1(20000, "2 ", "   3/3   ", "c", "c", 20600));
+	else
+		expect_part_(PLAYS1(20000, "2 ", "   3/3   ", "c", "e", 20600));
+
+	run_through_(first);
+	expect_part_("\n8000" MISSING("second"));
+	expect_part_("\n9000" BACK("1.0"));
+	expect_part_("< track [   1/3   ] " PREFIX "a ");
+	expect_part_("\n9000 2 < track [   1/3   ] ");
+	expect_part_("\n10000 2 < skip\n");
+
+	run_through_(stuck);
+	expect_part_("\n4000 2 < skip\n");
+	expect_part_("\n9000 > 2 ended at 1000\n9000");
+	expect_part_("\n9000" BACK("5.0"));
+	expect_part_("\n9000 2 < track [   2/3   ] ");
+}
+END_TEST
+
+/* At least 8 s lie between two attempts, also if the next track starts. */
+START_TEST(test_intake_kinds_start_late_pause)
+{
+	const struct script_step	again[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "2 connected" },
+		{ "3000", "2 lost" },
+		{ "4000", "2 connected" },
+		{ "20000", "ended at 20000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	next[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "2 connected" },
+		{ "3000", "2 lost" },
+		{ "4000", "ended at 4000" },
+		{ "5000", "2 connected" },
+		{ "11000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_(_i ? "cr" : "fc");
+	write_list_("ab");
+	run_through_(again);
+	expect_part_("\n2000" BACK("1.0"));
+	ck_assert_int_eq(count_(" 2 < track "), 3);
+	ck_assert_int_eq(count_(WAITS), 1);
+	expect_part_("\n8100" WAITS NOT_FED "20000 > ended at 20000\n");
+	run_through_(next);
+	expect_part_("\n10000" BACK("7.0"));
+	expect_part_("\n10000 2 < track [   2/2   ] ");
+	expect_nowhere_(WAITS);
+}
+END_TEST
+
+/* Listeners don't hear a track twice that a stream has had. */
+START_TEST(test_intake_kinds_start_late_through)
+{
+	const struct script_step	lost[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "3000", "2 ended at 3000" },
+		{ "3500", "2 lost" },
+		{ "4000", "2 connected" },
+		{ "8000", "ended at 8000" },
+		{ "track 2", "2 lost" },
+		{ "9000", "2 connected" },
+		{ "9500", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	left_out[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "2000", "2 stuck" },
+		{ "3000", "3 ended at 3000" },
+		{ "3500", "2 ended at 3000" },
+		{ "9000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_(_i ? "crc" : "fcc");
+	write_list_("ab");
+	num_streams = 2;
+	run_through_(lost);
+	expect_part_("\n4000" WAITS NOT_FED "8000 > ended at 8000\n");
+	ck_assert_int_eq(count_(" 2 < track [   1/2   ] "), 1);
+	expect_part_("\n9000 2 < track [   2/2   ] ");
+	num_streams = 3;
+	run_through_(left_out);
+	expect_part_("\n3000" LATE("second"));
+	expect_part_("\n3500" WAITS NOT_FED);
+	ck_assert_int_eq(count_(" 2 < track "), 1);
+}
+END_TEST
+
+START_TEST(test_intake_kinds_start_late_fails)
+{
+	const struct script_step	no_file[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "1000", "no file a" },
+		{ "2000", "2 connected" },
+		{ "9000", "ended at 9000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	no_encoder[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "1000", "2 encoder fails" },
+		{ "2000", "2 connected" },
+		{ "3000", "2 encoder works" },
+		{ "9000", "ended at 9000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	crashes[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "2 connected" },
+		{ "3000", "2 ended at 3000" },
+		{ "20000", "ended at 20000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cc");
+	write_list_("ab");
+	run_through_(no_file);
+	expect_part_("\n2000 log 3: " PREFIX "a.raw: ");
+	expect_part_("\n8100" WAITS NOT_FED);
+	ck_assert_int_eq(count_(" log 3: "), 1);
+	expect_part_("\n9000" BACK("8.0"));
+	write_file_(FILE_A, "a", 1);
+
+	use_kinds_("cr");
+	run_through_(no_encoder);
+	expect_part_("\n2000 2 encode " PREFIX "a\n2000" WAITS
+	    "its encoder has failed\n");
+	ck_assert_int_eq(count_(WAITS), 1);
+	ck_assert_int_eq(count_("2 encode "), 3);
+	expect_part_("\n9000" BACK("8.0"));
+
+	/* The first one ended only because nobody read from it anymore. */
+	encoder_status = 256;
+	codec_ms[STREAMER_ENCODER + 1] = 1000;
+	run_through_(crashes);
+	expect_part_("\n3000 log 4: encoder exited with code 1: " PREFIX
+	    "a.raw: 2 encoder\n");
+	ck_assert_int_eq(count_("encoder exited"), 1);
+	/* Such a stream doesn't make the others end. */
+	expect_nowhere_(CUT(CFG_DEFAULT));
+}
+END_TEST
+
+/* The worker answers about its encoder when it is of no use anymore. */
+START_TEST(test_intake_kinds_start_late_dropped)
+{
+	const struct script_step	too_late[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "stopped" },
+		{ "7000", "2 connected" },
+		{ "8001", "continues" },
+		{ "20000", "ended at 20000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	lost_again[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "stopped" },
+		{ "3000", "2 connected" },
+		{ "3500", "2 lost" },
+		{ "4000", "continues" },
+		{ "5000", "ended at 5000" },
+		{ "track", "2 connected" },
+		{ "12000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	skipped[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "stopped" },
+		{ "3000", "2 connected" },
+		{ "3500", "USR1" },
+		{ "skip", "ended at 3500" },
+		{ "4000", "continues" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	over[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "USR1" },
+		{ "2500", "2 connected" },
+		{ "3000", "ended at 2100" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cr");
+	write_list_("ab");
+	run_through_(too_late);
+	expect_part_("\n8001 2 encode " PREFIX "a\n8001 log 6: running command:"
+	    " 2 encoder\n8001" WAITS NOT_FED);
+	ck_assert_int_eq(count_(" 2 < track [   1/2   ] "), 1);
+	run_through_(lost_again);
+	expect_part_("\n11000" BACK("10.0"));
+	ck_assert_int_eq(count_(" 2 < track "), 2);
+	run_through_(skipped);
+	ck_assert_int_eq(count_(" 2 < track [   1/2   ] "), 1);
+	expect_part_("\n4000" BACK("3.0"));
+	run_through_(over);
+	ck_assert_int_eq(count_("2 encode " PREFIX "a"), 1);
+	expect_part_("\n3000" BACK("2.0"));
 }
 END_TEST
 
@@ -4641,8 +4922,7 @@ START_TEST(test_intake_kinds_late)
 		{ "1000", "2 stuck" },
 		{ "12000", "ended at 12000" },
 		{ "13000", "2 ended at 3000" },
-		{ "16000", "ended at 16000" },
-		{ "track 2", "hang-up" },
+		{ "16000", "hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	last[] = {
@@ -4665,7 +4945,7 @@ START_TEST(test_intake_kinds_late)
 	run_through_(too_late);
 	expect_part_("\n12000 > ended at 12000\n12000" LATE("second"));
 	expect_part_("\n12000 2 < skip\n");
-	expect_part_("\n16000" BACK("4.0"));
+	expect_part_("\n13000" BACK("1.0"));
 
 	write_list_("a");
 	run_through_(last);
@@ -4707,10 +4987,10 @@ START_TEST(test_intake_kinds_late_alone)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "1000", "2 lost" },
-		{ "2000", "2 connected" },
-		{ "3050", "stuck" },
-		{ "8000", "on time" },
-		{ "8050", "stuck" },
+		{ "8001", "2 connected" },
+		{ "11050", "stuck" },
+		{ "16000", "on time" },
+		{ "16050", "stuck" },
 		{ "track 2", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -4718,8 +4998,8 @@ START_TEST(test_intake_kinds_late_alone)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "1000", "2 lost" },
-		{ "2000", "2 connected" },
-		{ "3050", "stuck" },
+		{ "8001", "2 connected" },
+		{ "11050", "stuck" },
 		{ "60000", "ended at 60000" },
 		{ NULL, NULL }
 	};
@@ -4727,9 +5007,9 @@ START_TEST(test_intake_kinds_late_alone)
 	use_kinds_("cr");
 	write_list_("ab");
 	run_through_(stuck);
-	expect_part_("\n8050 > stuck\n8100 < ask\n16200" LATE(CFG_DEFAULT));
-	expect_part_("\n16200 < skip\n");
-	expect_part_("\n16200" BACK("15.2"));
+	expect_part_("\n16050 > stuck\n16100 < ask\n24200" LATE(CFG_DEFAULT));
+	expect_part_("\n24200 < skip\n");
+	expect_part_("\n24200" BACK("23.2"));
 	expect_nowhere_(CUT(CFG_DEFAULT));
 
 	/* In the last track, there is nothing to go on with. */
@@ -4744,8 +5024,8 @@ START_TEST(test_intake_kinds_late_alone)
 	ck_assert_int_eq(count_(" pick\n"), 2);
 	use_pick_("ab", 0);
 	run_through_(stuck);
-	expect_part_("\n16200 pick\n16200" LATE(CFG_DEFAULT));
-	expect_part_("\n16200 < skip\n");
+	expect_part_("\n24200 pick\n24200" LATE(CFG_DEFAULT));
+	expect_part_("\n24200 < skip\n");
 	ck_assert_int_eq(count_(" pick\n"), 2);
 }
 END_TEST
@@ -4779,7 +5059,7 @@ START_TEST(test_intake_kinds_late_next_to_another)
 		{ "0", "2 connected" },
 		{ "0", "3 connected" },
 		{ "1000", "2 lost" },
-		{ "2000", "2 connected" },
+		{ "8001", "2 connected" },
 		{ "3050", "stuck" },
 		{ "20000", "3 ended at 20000" },
 		{ "track 3", "hang-up" },
@@ -6335,6 +6615,8 @@ static struct {
 		int	 has_joined;	/* within the track */
 		long	 joined_at;
 		long	 may_join_at;
+		int	 is_through;	/* it has had all of the track */
+		int	 is_back;	/* the log says so */
 	}		 streams[NUM_STREAMS];
 	char		 letter;	/* of the last decoder */
 	int		 is_complete;	/* all have been connected */
@@ -6361,6 +6643,7 @@ static struct {
 	const char	*mistake;
 	int		 is_checked;
 	int		 num_joins;	/* in all runs */
+	int		 num_late_starts;
 	int		 is_unread;	/* the decoder */
 } model;
 
@@ -6492,7 +6775,7 @@ model_check_decoder_(void)
 }
 
 static int
-model_can_be_joined_(void)
+model_goes_on_(void)
 {
 	size_t	i;
 	int	ret = 0;
@@ -6500,7 +6783,13 @@ model_can_be_joined_(void)
 	for (i = 0; i < num_streams; i++)
 		ret |= model_is_waited_for_(i);
 
-	return (ret && !model.is_skipped && !model_is_unread_());
+	return (ret && !model.is_skipped && !model.is_cut);
+}
+
+static int
+model_can_be_joined_(void)
+{
+	return (model_goes_on_() && !model_is_unread_());
 }
 
 /* The first one that is through, or after USR1, that has nothing to play. */
@@ -6534,12 +6823,12 @@ static long
 model_late_ms_(size_t i)
 {
 	const long	busy = model.streams[i].busy_since;
-	const long	start = model.streams[i].has_joined ?
-			    model.streams[i].joined_at :
-			    (long)(model.decoded_at - CLOCK_MS);
+	long		start = (long)(model.decoded_at - CLOCK_MS);
 
 	if (!model.streams[i].is_busy || !model_is_waited_for_(i))
 		return (0);
+	if (start < model.streams[i].joined_at)
+		start = model.streams[i].joined_at;
 
 	return (script_now() - (busy < start ? start : busy));
 }
@@ -6714,12 +7003,52 @@ model_begin_track_(void)
 		model.streams[i].num_encoders = streams[i].num_encoders;
 		model.streams[i].has_joined = 0;
 		model.streams[i].has_answered = 0;
+		model.streams[i].is_through = 0;
 	}
+}
+
+static int
+model_starts_late_(size_t i)
+{
+	return (!model_is_fed_(i) && !model.streams[i].is_through &&
+	    model.has_started &&
+	    LAG_MS >= CLOCK_MS + script_now() - model.start);
+}
+
+static void
+model_note_late_start_(size_t i)
+{
+	model.streams[i].is_back = 0;
+	if (model.streams[i].must_play)
+		return;
+	if (!model.streams[i].is_away || !model_starts_late_(i))
+		model.mistake = "a track starts too late, or again";
+	else if (model.is_skipped || model.is_cut)
+		model.mistake = "a track starts that is over";
+	else if (script_now() < model.streams[i].may_join_at)
+		model.mistake = "a track starts late too often";
+	model.streams[i].may_join_at = script_now() + PAUSE_MS;
+	model.streams[i].joined_at = script_now();
+	model.streams[i].must_play = 1;
+	model.streams[i].is_away = model.streams[i].has_answered = 0;
+	model.num_late_starts++;
+}
+
+static void
+model_come_back_(const char *name)
+{
+	size_t	i = 0;
+
+	while (0 != strcmp(name, stream_names[i]))
+		i++;
+	model.streams[i].is_back = !model_is_fed_(i);
 }
 
 static void
 model_log_(int priority, const char *fmt, va_list ap)
 {
+	size_t	i;
+
 	(void)priority;
 	if (0 == strncmp(fmt, "streaming: ", 11)) {
 		/* It can't have been skipped, so this is another one. */
@@ -6731,7 +7060,14 @@ model_log_(int priority, const char *fmt, va_list ap)
 				    "no decoder for one that is away";
 		}
 		model.is_announced = 1;
+		for (i = 0; i < num_streams; i++) {
+			if (model.streams[i].is_back)
+				model.streams[i].must_play = 1;
+			model.streams[i].is_back = 0;
+		}
 	}
+	if (0 == strcmp(fmt, "stream: %s: back after %.1f seconds"))
+		model_come_back_(va_arg(ap, const char *));
 	if (NULL != strstr(fmt, "cutting the rest"))
 		model_cut_(va_arg(ap, const char *));
 	if (0 == strcmp(fmt, "stream: %s: late; going on without it"))
@@ -6914,8 +7250,11 @@ model_act_as_stream_(size_t i, const char *what)
 		if ('l' == what[0]) {
 			model.streams[i].is_connected = 0;
 			model.streams[i].is_away = 1;
-		} else if (!model.streams[i].is_left_out)
-			model_end_encoder_(i);
+		} else {
+			model.streams[i].is_through = 1;
+			if (!model.streams[i].is_left_out)
+				model_end_encoder_(i);
+		}
 		model_end_track_(i, 'l' == what[0] ? SENDER_LOST :
 		    SENDER_ENDED);
 	} else if (0 == strcmp(what, "busy")) {
@@ -7056,12 +7395,13 @@ model_check_joins_(void)
 	size_t	i;
 
 	for (i = 0; i < num_streams; i++) {
-		if (!setups[pair_setup].can_join || !model_is_fed_(i) ||
-		    !model.has_started ||
+		if (!(model_is_fed_(i) ? setups[pair_setup].can_join &&
+		    model_can_be_joined_() : model_starts_late_(i) &&
+		    model_goes_on_()) || !model.has_started ||
 		    is_stopped || !model.streams[i].is_away ||
 		    model.streams[i].is_busy ||
 		    !model.streams[i].is_connected ||
-		    model.streams[i].is_left_out || !model_can_be_joined_())
+		    model.streams[i].is_left_out)
 			model.streams[i].could_join = -1;
 		else if (0 > model.streams[i].could_join)
 			model.streams[i].could_join = script_now();
@@ -7164,6 +7504,8 @@ model_look_(void)
 		model_begin_track_();
 	}
 	for (i = 0; i < num_streams; i++) {
+		if (model.streams[i].is_back)
+			model_note_late_start_(i);
 		model_note_join_(i);
 		model_look_at_stream_(i);
 	}
@@ -7214,6 +7556,7 @@ static void
 try_pair_(int num, int first, int second, long late_ms)
 {
 	const int	num_joins = model.num_joins;
+	const int	num_late_starts = model.num_late_starts;
 	long		over, other;
 	int		ret;
 
@@ -7244,6 +7587,7 @@ try_pair_(int num, int first, int second, long late_ms)
 
 	memset(&model, 0, sizeof(model));
 	model.num_joins = num_joins;
+	model.num_late_starts = num_late_starts;
 	model.waits_since = model.picked_at = -1;
 	model.streams[0].blocks_since = model.streams[1].blocks_since = -1;
 	model.letter = '`';
@@ -7334,6 +7678,8 @@ START_TEST(test_intake_event_pairs)
 	}
 	ck_assert_int_eq(open_fds_(), num_fds);
 	ck_assert(0 < model.num_joins || !setups[_i].can_join);
+	ck_assert(0 < model.num_late_starts || NULL == setups[_i].kinds ||
+	    NULL == strchr(setups[_i].kinds, 'c'));
 }
 END_TEST
 
@@ -7402,6 +7748,13 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_kinds);
 	tcase_add_loop_test(tc_intake, test_intake_kinds_three_lengths, 0, 2);
 	tcase_add_loop_test(tc_intake, test_intake_kinds_return, 0, 3);
+	tcase_add_loop_test(tc_intake, test_intake_kinds_start_late, 0, 3);
+	tcase_add_loop_test(tc_intake, test_intake_kinds_start_late_pause, 0,
+	    2);
+	tcase_add_loop_test(tc_intake, test_intake_kinds_start_late_through, 0,
+	    2);
+	tcase_add_test(tc_intake, test_intake_kinds_start_late_fails);
+	tcase_add_test(tc_intake, test_intake_kinds_start_late_dropped);
 	tcase_add_loop_test(tc_intake, test_intake_kinds_late, 0, 2);
 	tcase_add_test(tc_intake, test_intake_kinds_all_late);
 	tcase_add_test(tc_intake, test_intake_kinds_late_alone);
