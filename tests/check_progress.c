@@ -351,6 +351,62 @@ START_TEST(test_progress_nobody)
 }
 END_TEST
 
+/* What the intake waits for itself doesn't bring the next track. */
+START_TEST(test_progress_nobody_but_the_intake)
+{
+	tell_(STREAMER_STREAM, 0, "");
+	now_ms += 4200;
+	tell_(STREAMER_INTAKE, 0, "program p");
+	now_ms += 700;
+	tell_(STREAMER_INTAKE, 0, "program q");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	now_ms += 600;
+	tell_(STREAMER_INTAKE, 0, "");
+	tell_(STREAMER_INTAKE, 0, "");
+	ck_assert_int_eq(progress_timeout(&progress), 5800);
+	now_ms += 5799;
+	progress_check(&progress);
+	expect_logged_("");
+	now_ms++;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for the next track\n");
+
+	now_ms += 1000;
+	tell_(STREAMER_INTAKE, 0, "program p");
+	now_ms += 500;
+	tell_(STREAMER_INTAKE, 0, "");
+	ck_assert_int_eq(progress_timeout(&progress), -1);
+	expect_logged_("");
+	now_ms += 2000;
+	tell_(STREAMER_INTAKE, 0, "program p");
+	tell_(STREAMER_STREAM, 0, "data from y");
+	expect_logged_("4 waited 13 seconds for the next track\n");
+
+	/* A stream has got on, so it is a new wait. */
+	tell_(STREAMER_STREAM, 0, "");
+	tell_(STREAMER_INTAKE, 0, "");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	now_ms += 9000;
+	tell_(STREAMER_STREAM, 0, "data from y");
+	tell_(STREAMER_STREAM, 0, "");
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	expect_logged_("");
+
+	/* Once the intake has ended, no track comes any more. */
+	now_ms += 4000;
+	tell_(STREAMER_INTAKE, 0, "program p");
+	progress_note_end(&progress, STREAMER_INTAKE);
+	ck_assert_int_eq(progress_timeout(&progress), 10000);
+	now_ms += 10000;
+	progress_check(&progress);
+	expect_logged_("4 still waiting for the next track\n");
+	tell_(STREAMER_INTAKE, 0, "program p");
+	expect_logged_("");
+	progress_note_end(&progress, STREAMER_INTAKE);
+	expect_logged_("4 waited 10 seconds for the next track\n");
+}
+END_TEST
+
 START_TEST(test_progress_several)
 {
 	progress_stop(&progress);
@@ -434,6 +490,7 @@ progress_suite(void)
 	tcase_add_test(tc_progress, test_progress_pause);
 	tcase_add_test(tc_progress, test_progress_both);
 	tcase_add_test(tc_progress, test_progress_nobody);
+	tcase_add_test(tc_progress, test_progress_nobody_but_the_intake);
 	tcase_add_test(tc_progress, test_progress_several);
 	tcase_add_test(tc_progress, test_progress_invalid);
 	tcase_add_test(tc_progress, test_progress_stop);

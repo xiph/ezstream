@@ -3046,6 +3046,12 @@ scenarios:
       - id: intake-stopped
         run: {signals: "STOP to the intake process during a track, then CONT"}
         expect: {log_contains: ["still waiting for the next track"]}
+      - id: stream-stopped-refreshed
+        config: "a playlist program that takes 2 s for the second track, and
+          refreshes as above"
+        run: {signals: "USR1 in the first track, STOP to the stream process
+          while the program runs, then CONT"}
+        expect: {log_contains: ["still waiting for the next track"]}
   - id: signals-while-stuck
     title: USR1 and USR2 act while ezstream waits for input, a server or a
       program

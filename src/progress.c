@@ -178,8 +178,9 @@ progress_start(struct progress *p, size_t num)
 int
 progress_receive(struct progress *p, size_t who, struct imsg *msg)
 {
-	struct ibuf	 data;
-	const char	*what;
+	struct progress_wait	*const next = &p->waits[p->num - 1];
+	struct ibuf		 data;
+	const char		*what;
 
 	if (0 > imsg_get_ibuf(msg, &data))
 		return (-1);
@@ -188,10 +189,14 @@ progress_receive(struct progress *p, size_t who, struct imsg *msg)
 		return (-1);
 	if (STREAMER_MEANWHILE == imsg_get_type(msg))
 		progress_hold_(&p->waits[who]);
+	if (STREAMER_INTAKE == who)
+		progress_hold_(next);
 	progress_note_(p, who, '\0' != what[0] ? what : NULL,
 	    imsg_get_id(msg));
 	if (STREAMER_WAITS == imsg_get_type(msg))
 		progress_go_on_(&p->waits[who]);
+	if (STREAMER_INTAKE != who || NULL != next->what)
+		progress_go_on_(next);
 
 	return (1);
 }
@@ -199,6 +204,7 @@ progress_receive(struct progress *p, size_t who, struct imsg *msg)
 void
 progress_note_end(struct progress *p, size_t who)
 {
+	progress_go_on_(&p->waits[p->num - 1]);
 	progress_note_(p, who, NULL, 0);
 	progress_go_on_(&p->waits[who]);
 }

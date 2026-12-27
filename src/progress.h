@@ -36,7 +36,8 @@ struct progress_wait {
 
 /*
  * What the processes wait for, as far as they have told the worker. If none
- * of them says anything, they wait for each other, which is the last one.
+ * of them says anything, they wait for each other, which is the last one. What
+ * the intake waits for itself meanwhile only interrupts that.
  */
 struct progress {
 	struct progress_wait	*waits;
