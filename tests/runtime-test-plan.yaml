@@ -1998,6 +1998,15 @@ scenarios:
             second one 8 to 9.5 s after the first. The second server receives a
             part of {media:tone14.ogg}, and then all of it"
           notes: "nobody waits for the rest of the last track, so it isn't cut"
+      - id: shorter-stream
+        files:
+          list.m3u: "{media:A.ogg}, twice"
+          dec.sh: "as in longer-stream"
+          enc.sh: "as in longer-stream, but {media:tone4.ogg}"
+        expect:
+          exit: 0
+          server: "both start the second track 4 s after the first one, and
+            nothing is sent early"
       - id: longer-stream-program
         config:
           intake: "<type>program</type><filename>{dir}/pick.sh</filename><stream_once>Yes</stream_once>"

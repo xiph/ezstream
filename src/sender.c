@@ -251,7 +251,8 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 				log_warning("%s: no playing time found",
 				    s->filename);
 		}
-	}
+	} else if (s->is_within_file)
+		due = 0;
 	(void)close(s->input);
 	s->input = -1;
 	s->first = 0;

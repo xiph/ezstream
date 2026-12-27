@@ -1612,13 +1612,17 @@ START_TEST(test_sender_cut_file)
 
 	use_format_(containers[_i].format);
 	tags[1] = NULL;
+	tells_due = 1;
 	ck_assert_int_eq(run_with_(&other_end, cut), 0);
 	ck_assert_int_eq(num_opens, containers[_i].has_sizes ? 2 : 1);
 	if (containers[_i].has_sizes)
 		ck_assert_ptr_ne(strstr(script_trace(), "\n500 < ended\n"
-		    "500 > play 5000\n" AFTER_CUT(500) "500 open\n"
+		    "500 due 0\n500 > play 5000\n" AFTER_CUT(500) "500 open\n"
 		    "500 log 5: reconnect: localhost: success\n"
 		    "500 < connected\n500 send 4096 b\n"), NULL);
+	else
+		ck_assert_ptr_ne(strstr(script_trace(), "\n500 < ended\n"
+		    "500 due 1000\n"), NULL);
 	ck_assert_int_eq((int)num_sends, 4);
 
 	ck_assert_int_eq(run_with_(&other_end, alone), 0);

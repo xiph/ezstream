@@ -3355,7 +3355,7 @@ START_TEST(test_intake_streams_on_time)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "4000", "ended at 4090" },
-		{ "12000", "2 ended at 12600" },
+		{ "5600", "2 ended at 5900" },
 		{ "track 2", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -3363,7 +3363,7 @@ START_TEST(test_intake_streams_on_time)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "4000", "ended at 4090" },
-		{ "4600", "2 ended at 4600" },
+		{ "4600", "2 ended at 4590" },
 		{ "track 2", "2 ended at 6000" },
 		{ "5950", "stuck" },
 		{ "end 2", "2 hang-up" },
@@ -3408,11 +3408,11 @@ START_TEST(test_intake_streams_on_time)
 	use_streams_(2);
 	write_list_("ab");
 	expect_(steps, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
-	    "4000 > ended at 4090\n12000 > 2 ended at 12600\n"
-	    RATE(12000, "1", "4.1")
-	    TRACK2(12000, "   2/2   ", "b", 4090) "12000 > hang-up\n");
+	    "4000 > ended at 4090\n5600 > 2 ended at 5900\n"
+	    RATE(5600, "1", "5.9")
+	    TRACK2(5600, "   2/2   ", "b", 5900) "5600 > hang-up\n");
 	expect_(then_late, 0, START2 TRACK2(0, "   1/2   ", "a", 0)
-	    "4000 > ended at 4090\n4600 > 2 ended at 4600\n"
+	    "4000 > ended at 4090\n4600 > 2 ended at 4590\n"
 	    RATE(4600, "1", "4.1")
 	    TRACK2(4600, "   2/2   ", "b", 4090) "4600 > 2 ended at 6000\n"
 	    "5950 > stuck\n6000 < ask\n6500" LATE(CFG_DEFAULT) "6500 2 < end\n"
@@ -3736,8 +3736,8 @@ START_TEST(test_intake_streams_late_three)
 	    "4010 > 2 stuck\n4100 2 < ask\n4300 > ended at 4900\n4600"
 	    LATE("second")), NULL);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n4600 < track [   2/2   ] "
-	    PREFIX "b e at 4050\n4600 3 < track [   2/2   ] " PREFIX
-	    "b e at 4050\n4600 > hang-up\n"), NULL);
+	    PREFIX "b e at 4900\n4600 3 < track [   2/2   ] " PREFIX
+	    "b e at 4900\n4600 > hang-up\n"), NULL);
 	ck_assert_int_eq(run_(two), 0);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n4600" LATE(CFG_DEFAULT)
 	    "4600" LATE("second")), NULL);
@@ -4030,6 +4030,50 @@ expect_part_(const char *expected)
 		ck_abort_msg("no\n%s\nin\n%s", expected, script_trace());
 }
 
+/*
+ * A file may have less for one of them, such as sound that ends before the
+ * picture, or no time at all.
+ */
+START_TEST(test_intake_streams_shorter)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "4000", "ended at 4000" },
+		{ "4000", "2 ended at 6000" },
+		{ "track 2", "nothing" },
+		{ "9000", "ended at 10500" },
+		{ "9000", "2 ended at 10000" },
+		{ "track 2", "nothing" },
+		{ "14000", "2 ended at 14000" },
+		{ "14000", "ended at 14501" },
+		{ "15000", "USR1" },
+		{ "skip 2", "2 ended at -100000" },
+		{ "15000", "ended at 15400" },
+		{ "16000", "USR1" },
+		{ "skip 2", "2 ended at -100000" },
+		{ "16000", "ended at -100000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char			*starts[] = {
+		"\n4000 < track [   2/6   ] " PREFIX "b e at 6000\n",
+		"\n9000 < track [   3/6   ] " PREFIX "c e at 10000\n",
+		"\n14000 < track [   4/6   ] " PREFIX "d e at 14501\n",
+		"\n15000 < track [   5/6   ] " PREFIX "e e at 15400\n",
+		"\n16000 < track [   6/6   ] " PREFIX "f e at 16000\n"
+	};
+	size_t				i;
+
+	use_streams_(2);
+	write_list_("abcdef");
+	run_through_(steps);
+	for (i = 0; i < sizeof(starts) / sizeof(starts[0]); i++)
+		expect_part_(starts[i]);
+	expect_part_(RATE(4000, "1", "6.0"));
+}
+END_TEST
+
 static int
 count_(const char *part)
 {
@@ -4084,8 +4128,7 @@ START_TEST(test_intake_streams_rest)
 	    "25000" CUT("second") "25000 2 < skip\n");
 	expect_part_("25000 2 < skip\n25000 > 2 ended at 17010\n"
 	    TRACK2(25000, "   3/3   ", "c", 25000) "25000 > ended at 26000\n"
-	    "60000 > 2 ended at 60000\n" RATE(60000, "3", "1.0")
-	    "62000" LET_GO("2 encoder"));
+	    "60000 > 2 ended at 60000\n62000" LET_GO("2 encoder"));
 	ck_assert_int_eq(finished, 0);
 }
 END_TEST
@@ -6025,10 +6068,33 @@ model_log_(int priority, const char *fmt, va_list ap)
  * Once all of them have answered. An encoder that ended early doesn't count,
  * and one that has joined only without the others, but USR1 ends them all.
  */
+/* Who has had much less to play than another one doesn't count. */
+static long long
+model_first_due_(int has_joined)
+{
+	long long	first = LLONG_MAX, last = 0;
+	size_t		i, n;
+
+	for (n = 0; n < 2 * num_streams; n++) {
+		i = n % num_streams;
+		if (!model.streams[i].has_answered ||
+		    model.streams[i].is_early || 0 >= streams[i].due ||
+		    has_joined != model.streams[i].has_joined)
+			continue;
+		if (last < streams[i].due)
+			last = streams[i].due;
+		if (n >= num_streams && first > streams[i].due &&
+		    last <= streams[i].due + 500)
+			first = streams[i].due;
+	}
+
+	return (first);
+}
+
 static void
 model_note_next_(void)
 {
-	long long	first = LLONG_MAX, joined = LLONG_MAX, last = 0;
+	long long	first, last = 0;
 	size_t		i;
 
 	for (i = 0; i < num_streams; i++) {
@@ -6038,15 +6104,10 @@ model_note_next_(void)
 			continue;
 		if (last < streams[i].due)
 			last = streams[i].due;
-		if (0 >= streams[i].due || model.streams[i].is_early)
-			continue;
-		if (!model.streams[i].has_joined && first > streams[i].due)
-			first = streams[i].due;
-		else if (joined > streams[i].due)
-			joined = streams[i].due;
 	}
+	first = model_first_due_(0);
 	if (LLONG_MAX == first)
-		first = joined;
+		first = model_first_due_(1);
 	model.next = model.is_skipped || model.is_cut || LLONG_MAX == first ?
 	    last : first;
 	if (model.is_cut && model.next < CLOCK_MS + script_now())
@@ -6641,6 +6702,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_worker_gone);
 	tcase_add_test(tc_intake, test_intake_worker_errs);
 	tcase_add_test(tc_intake, test_intake_streams);
+	tcase_add_test(tc_intake, test_intake_streams_shorter);
 	tcase_add_test(tc_intake, test_intake_streams_start);
 	tcase_add_test(tc_intake, test_intake_streams_usr1);
 	tcase_add_test(tc_intake, test_intake_streams_lost);

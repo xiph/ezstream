@@ -275,6 +275,8 @@ static enum intake_result
 static enum intake_result
 		intake_stream_(struct intake *, const char *);
 static void	intake_note_rate_(struct intake *, const char *, long long);
+static long long
+		intake_first_due_(const struct intake *, int);
 static void	intake_note_next_(struct intake *, const char *);
 static void	intake_close_(int *);
 static enum intake_result
@@ -1544,31 +1546,54 @@ intake_note_rate_(struct intake *s, const char *filename, long long end)
 }
 
 /*
- * An encoder that hasn't got everything has ended early, and the place of a
- * stream that has joined is only nearly right.
+ * When the first of them is through with the track, unless another one has had
+ * more to play. An encoder that hasn't got everything has ended early.
  */
+static long long
+intake_first_due_(const struct intake *s, int has_joined)
+{
+	const struct intake_stream	*stream;
+	long long			 first, last = 0;
+	size_t				 i;
+
+	for (i = 0; i < s->num_streams; i++) {
+		stream = &s->streams[i];
+		if (has_joined == stream->has_joined &&
+		    !stream->needs_raw_audio && last < stream->due)
+			last = stream->due;
+	}
+	first = last;
+	for (i = 0; i < s->num_streams; i++) {
+		stream = &s->streams[i];
+		if (has_joined == stream->has_joined &&
+		    !stream->needs_raw_audio && first > stream->due &&
+		    last - INTAKE_SYNC_MS <= stream->due)
+			first = stream->due;
+	}
+
+	return (first);
+}
+
+/* The place of a stream that has joined is only nearly right. */
 static void
 intake_note_next_(struct intake *s, const char *filename)
 {
-	const int	is_whole = !s->skip && !s->is_cut;
-	long long	first[2] = { 0, 0 }, last = -1, due, *earliest;
+	long long	first = 0, last = -1;
 	size_t		i;
 
 	for (i = 0; i < s->num_streams; i++) {
-		due = s->streams[i].due;
-		if (last < due)
-			last = due;
-		earliest = &first[s->streams[i].has_joined];
-		if (0 < due && !s->streams[i].needs_raw_audio &&
-		    (0 == *earliest || due < *earliest))
-			*earliest = due;
+		if (last < s->streams[i].due)
+			last = s->streams[i].due;
 	}
-	if (0 < first[0] && is_whole)
-		intake_note_rate_(s, filename, first[0]);
-	else
-		first[0] = first[1];
+	if (!s->skip && !s->is_cut) {
+		first = intake_first_due_(s, 0);
+		if (0 < first)
+			intake_note_rate_(s, filename, first);
+		else
+			first = intake_first_due_(s, 1);
+	}
 	if (0 <= last)
-		s->next = 0 < first[0] && is_whole ? first[0] : last;
+		s->next = 0 < first ? first : last;
 	if (s->is_cut && s->next < intake_now_())
 		s->next = 0;
 }
