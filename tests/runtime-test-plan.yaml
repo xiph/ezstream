@@ -867,6 +867,15 @@ scenarios:
           symlink named ezstream--cfgmigrate"
         expect: {exit: 0, log_contains: ["streaming: A"]}
 
+  - id: cfgmigrate-fields
+    title: ezstream-cfgmigrate keeps what a 0.x file says about server and stream
+    refs: ["review, 2026-12-27"]
+    status: expected
+    run: "ezstream-cfgmigrate -0 on a 0.x file with <sourceuser>,
+      <metadata_progname>, <metadata_format> and all <svrinfo...> elements, each
+      with a value of its own"
+    expect: {exit: 0, stderr: "", stdout: "every value in its 1.x element"}
+
   - id: cfgmigrate-decoders
     title: ezstream-cfgmigrate keeps the decoder of every file extension
     refs: ["found 2026-12-21"]
