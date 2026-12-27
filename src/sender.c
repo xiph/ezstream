@@ -46,6 +46,7 @@
 #define SENDER_PIECE_SIZE	4096
 #define SENDER_RETRY_S		5
 #define SENDER_STEP_MS		100
+#define SENDER_REPEAT_MS	1000
 
 /* Two clocks are read one after the other. */
 #define SENDER_BLUR_MS		10
@@ -139,6 +140,7 @@ static int	sender_timeout_(struct sender *);
 static int	sender_is_on_time_(struct pollfd *, int);
 static void	sender_answer_(struct sender *, int);
 static int	sender_act_(struct sender *);
+static int	sender_wait_(struct sender *, struct pollfd *, int);
 static int	sender_loop_(struct sender *);
 
 /*
@@ -178,7 +180,7 @@ sender_report_wait_(struct sender *s, int timeout)
 {
 	if (0 < timeout)
 		sender_report_(s, timeout, "the stream process", "");
-	if (0 <= timeout || s->has_told_wait)
+	if (0 <= timeout || !sender_can_report_(s) || s->has_told_wait)
 		return;
 	s->has_told_wait = 1;
 	if (0 > s->input)
@@ -719,6 +721,23 @@ sender_act_(struct sender *s)
 }
 
 /*
+ * As poll(), but interrupted every now and then while the worker hasn't taken
+ * the last report, so that it doesn't believe an old one for good.
+ */
+static int
+sender_wait_(struct sender *s, struct pollfd *fds, int timeout)
+{
+	int	num;
+
+	if (0 == imsgbuf_queuelen(s->worker) ||
+	    (0 <= timeout && SENDER_REPEAT_MS >= timeout))
+		return (sender_libc.poll(fds, 2, timeout));
+	num = sender_libc.poll(fds, 2, SENDER_REPEAT_MS);
+
+	return (0 == num ? -1 : num);
+}
+
+/*
  * libshout may block for as long as the server does. What has arrived in the
  * meantime comes first, so there is only one call at a time.
  */
@@ -737,7 +756,7 @@ sender_loop_(struct sender *s)
 		if (s->is_asked && sender_is_on_time_(fds, timeout))
 			sender_answer_(s, timeout);
 		sender_report_wait_(s, timeout);
-		num = sender_libc.poll(fds, 2, timeout);
+		num = sender_wait_(s, fds, timeout);
 		if (0 > num)
 			continue;
 		if (0 == num || (0 == timeout && 0 == fds[0].revents)) {

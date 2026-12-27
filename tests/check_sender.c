@@ -86,6 +86,7 @@ static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
 static struct imsgbuf		 peer;
 static struct imsgbuf		 listener;
+static int			 reporter;	/* the other end */
 static int			 is_heard;
 static int			 num_reports;
 static char			 report[128];
@@ -149,6 +150,32 @@ hear_reports_(void)
 			    is_meanwhile ? "meanwhile " : "", report);
 		imsg_free(&msg);
 	}
+}
+
+/* How much the channel holds depends on the system, so nothing more fits. */
+static void
+stop_hearing_(void)
+{
+	static const char	filler[65536];
+	size_t			len = sizeof(filler);
+
+	is_heard = 0;
+	while (0 < len) {
+		if (0 >= send(reporter, filler, len, MSG_DONTWAIT))
+			len /= 2;
+	}
+}
+
+/* The worker reads on, and believes what it was told last. */
+static void
+hear_all_(void)
+{
+	struct pollfd	fds;
+
+	fds.fd = listener.fd;
+	fds.events = POLLIN;
+	while (1 == poll(&fds, 1, 0))
+		hear_reports_();
 }
 
 static void
@@ -376,6 +403,10 @@ act_(const char *what)
 		wall += atol(arg);
 	else if (0 == strcmp(command, "bad"))
 		bad_(arg);
+	else if (0 == strcmp(command, "deafen"))
+		stop_hearing_();
+	else if (0 == strcmp(command, "hear"))
+		hear_all_();
 	else if (0 == strcmp(command, "count"))
 		script_note("has read %u", (unsigned int)num_read);
 	else if (0 == strcmp(command, "hang-up"))
@@ -587,6 +618,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	ck_assert_int_eq(fcntl(workers[0], F_SETFL, O_NONBLOCK), 0);
 	ck_assert_int_eq(imsgbuf_init(&listener, workers[0]), 0);
 	ck_assert_int_eq(imsgbuf_init(&worker, workers[1]), 0);
+	reporter = workers[1];
 	stream = stream_create(CFG_DEFAULT);
 
 	ret = sender_run(stream, &channel, &worker);
@@ -1819,6 +1851,13 @@ END_TEST
 START_TEST(test_sender_worker_stopped)
 {
 	struct script_step	steps[NUM_TRACKS + 4];
+	const struct script_step	waits[] = {
+		{ "connected", "deafen" },
+		{ "0", "live 0" },
+		{ "1500", "update x" },
+		{ "3000", "hang-up" },
+		{ NULL, NULL }
+	};
 	int			i, num_fds = open_fds_();
 
 	is_heard = 0;
@@ -1844,7 +1883,46 @@ START_TEST(test_sender_worker_stopped)
 	steps[NUM_TRACKS + 2].when = NULL;
 	ck_assert_int_eq(run_with_(&other_end, steps), 0);
 	ck_assert_int_eq(num_titles, 1);
+	ck_assert_int_eq(run_with_(&other_end, waits), 0);
+	ck_assert_int_eq(num_titles, 1);
 	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
+/* A report that the worker had no room for doesn't get lost. */
+START_TEST(test_sender_worker_goes_on)
+{
+	struct script_step	steps[NUM_TRACKS + 5];
+	static const struct {
+		const char	*start;
+		const char	*what;
+		const char	*believed;
+		int		 has_pause;
+	}			cases[] = {
+		{ "start 600000", "play 100", "the stream process", 1 },
+		{ "start 0", "skip", "", 0 }
+	};
+	int			i;
+
+	is_heard = 0;
+	for (i = 0; i < NUM_TRACKS - 1; i++) {
+		steps[i].when = 0 == i ? "connected" : "ended";
+		steps[i].what = "play 100";
+	}
+	steps[i].when = "ended";
+	steps[i++].what = cases[_i].start;
+	steps[i].when = "0";
+	steps[i++].what = cases[_i].what;
+	steps[i].when = "300000";
+	steps[i++].what = "hear";
+	steps[i].when = "302000";
+	steps[i++].what = "hear";
+	steps[i].when = "302000";
+	steps[i].what = "hang-up";
+	steps[i + 1].when = NULL;
+	ck_assert_int_eq(run_with_(&other_end, steps), 0);
+	ck_assert_str_eq(report, cases[_i].believed);
+	ck_assert_int_eq(0 < report_pause, cases[_i].has_pause);
 }
 END_TEST
 
@@ -2628,6 +2706,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_read_fails);
 	tcase_add_test(tc_sender, test_sender_status);
 	tcase_add_test(tc_sender, test_sender_worker_stopped);
+	tcase_add_loop_test(tc_sender, test_sender_worker_goes_on, 0, 2);
 	tcase_add_test(tc_sender, test_sender_title_while_waiting);
 	tcase_add_test(tc_sender, test_sender_asked_while_waiting);
 	tcase_add_test(tc_sender, test_sender_encoded);
