@@ -90,8 +90,7 @@
         Identifying name (default: "default")
 
         NB: Other streams are started together with the "default" stream if
-            they have the same intake, and if all of them use a decoder and an
-            encoder.
+            they have the same intake, unless that reads standard input.
         -->
       <!-- <name>default</name> -->
 

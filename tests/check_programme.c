@@ -38,9 +38,9 @@
 #define OTHER_INTAKE(name, first)					\
 	"4: stream: " name ": not started: stream " first		\
 	" has another intake\n"
-#define CANNOT_SHARE(name)						\
-	"4: stream: " name ": not started: only streams that reencode "	\
-	"the output of a decoder can share an intake\n"
+#define ONLY_ONE(name)							\
+	"4: stream: " name ": not started: only one stream can use "	\
+	"standard input\n"
 #define TAKEN(name, mountpoint, by)					\
 	"3: stream: " name ": mountpoint: " mountpoint " is already "	\
 	"used by stream " by " on the same server\n"
@@ -177,21 +177,21 @@ START_TEST(test_programme_intakes)
 }
 END_TEST
 
-START_TEST(test_programme_cannot_share)
+START_TEST(test_programme_kinds)
 {
 	cfg_stream_t	a = stream_("a"), b = stream_("b");
 
 	(void)stream_("c");
 
 	set_encoder_(b, NULL);
-	expect_("a c ", CANNOT_SHARE("b"));
+	expect_("a b c ", "");
 	set_encoder_(b, "file");
-	expect_("a c ", CANNOT_SHARE("b"));
-	set_encoder_(b, "raw");
+	expect_("a b c ", "");
 	set_encoder_(a, NULL);
-	expect_("a ", CANNOT_SHARE("b") CANNOT_SHARE("c"));
+	expect_("a b c ", "");
 	set_encoder_(a, "file");
-	expect_("a ", CANNOT_SHARE("b") CANNOT_SHARE("c"));
+	set_encoder_(b, "raw");
+	expect_("a b c ", "");
 }
 END_TEST
 
@@ -207,7 +207,9 @@ START_TEST(test_programme_stdin)
 	    0);
 	expect_("a b ", "");
 	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "stdin", NULL), 0);
-	expect_("a ", CANNOT_SHARE("b"));
+	expect_("a ", ONLY_ONE("b"));
+	set_intake_(stream_("c"), "I");
+	expect_("a ", ONLY_ONE("b") OTHER_INTAKE("c", "a"));
 }
 END_TEST
 
@@ -237,9 +239,6 @@ END_TEST
 START_TEST(test_programme_incomplete)
 {
 	(void)stream_("a");
-	set_encoder_(stream_("b"), "unknown");
-	expect_("a b ", "");
-
 	server_(CFG_DEFAULT, "localhost", "8000");
 	(void)stream_at_("b", CFG_DEFAULT, "/s");
 	expect_("a b ", "");
@@ -262,7 +261,7 @@ programme_suite(void)
 	tcase_add_test(tc_programme, test_programme_no_stream);
 	tcase_add_test(tc_programme, test_programme_default);
 	tcase_add_test(tc_programme, test_programme_intakes);
-	tcase_add_test(tc_programme, test_programme_cannot_share);
+	tcase_add_test(tc_programme, test_programme_kinds);
 	tcase_add_test(tc_programme, test_programme_stdin);
 	tcase_add_test(tc_programme, test_programme_mountpoints);
 	tcase_add_test(tc_programme, test_programme_incomplete);

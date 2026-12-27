@@ -151,7 +151,11 @@ media:
     note: "ffmpeg writes an ID3v2 tag at the start of each file"
   clip4.mp4 / clip4.mkv:
     make: "ffmpeg -f lavfi -i testsrc=duration=4:size=320x240:rate=25
-      -f lavfi -i sine=duration=4 -c:v mpeg4 -c:a aac -shortest {out}"
+      -f lavfi -i sine=duration=4 -c:v mpeg4 -c:a aac {out}"
+  clip4-sound1.mkv:
+    make: "as clip4.mkv, with sine=duration=1"
+  tone4-at-1h.webm:
+    make: "as tone4.webm, with -output_ts_offset 3600"
   A.ogg ... E.ogg:
     make: "five 1 s Vorbis files, distinct names; any content"
     note: "two copies of one concatenated make a chained stdin input. As the
@@ -1463,8 +1467,7 @@ scenarios:
             {dir}/long.ogg, the second exactly {media:A.ogg}"
 
   - id: several-streams
-    title: Streams that reencode the same intake play the same tracks at the
-      same time
+    title: Streams with the same intake play the same tracks at the same time
     refs: ["multi-output story 5, part 5c", "multi-output story 6",
       "multi-output story 7", "multi-output story 8"]
     status: expected
@@ -2055,17 +2058,64 @@ scenarios:
           notes: "nobody can tell that the last piece is complete, so the second
             stream has been silent for more than 9 s"
           processes_left: none
-      - id: others-not-started
+      - id: all-kinds
+        config:
+          format: Matroska
+          stream_extra: "<name>default</name>, without an encoder"
+          more_streams: "two in Ogg, whose encoder has no <file_ext>, and three
+            in Matroska, whose encoder has one"
+          blocks: "the decoder takes .mkv, and Reads runs cat @T@"
+        files:
+          list.m3u: "{media:clip4.mkv}\n{media:clip4.mkv}\n"
+          dec.sh: "prints its argument"
+          enc.sh: "writes {media:tone4.ogg}"
+        expect:
+          exit: 0
+          log_count: {"not started": 0}
+          server: "one connection for each stream, which receives exactly both
+            tracks. All of them begin each track within 0.5 s, the second one 4 s
+            after the first, and keep to its schedule"
+      - id: all-kinds-less-sound
+        config: "as all-kinds"
+        files:
+          list.m3u: "{media:clip4-sound1.mkv}\n{media:clip4.mkv}\n"
+          dec.sh: "as all-kinds"
+          enc.sh: "writes {media:A.ogg} in the first track, and {media:tone4.ogg}
+            in the second one"
+        expect: "as all-kinds, although two is through after 1 s"
+      - id: copy-begins-at-1h
+        config: "as all-kinds in WebM, with two only"
+        files:
+          list.m3u: "{media:tone4-at-1h.webm}\n{media:tone4.webm}\n"
+          enc.sh: "writes {media:A.ogg}"
+        run: {both_servers: "drop sources that send nothing for 10 s"}
+        expect:
+          exit: 0
+          log_count: {"stream: default: not done 8 seconds after another one; cutting the rest of its track": 1}
+          server: "two receives both tracks on one connection, the second one 8
+            to 9.5 s after the first. The copy sends only the beginning of the
+            first file, and on another connection exactly the second one, which
+            begins together with two's"
+      - id: file-reader-fails
+        config:
+          more_streams: "as above, but two's encoder reads the file itself"
+          blocks: "that encoder writes {media:A.ogg} for each track, and ends
+            with 3 in the first one"
+        files: {list.m3u: "{media:tone14.ogg}\n{media:A.ogg}\n"}
+        expect:
+          exit: 0
+          log_count: {"encoder exited with code 3: .*/tone14.ogg: ": 1,
+            "not done 8 seconds after": 0}
+          server: "the first receives exactly both tracks, the second one the
+            second track, in sync"
+      - id: other-intake
         config:
           intake: "as above, with <name>default</name>"
-          more_streams: "one with another intake, one without an encoder, one
-            whose encoder has a <file_ext>"
+          more_streams: "one with another intake"
         expect:
           exit: 0
           log_contains:
             - "stream: elsewhere: not started: stream default has another intake"
-            - "stream: copy: not started: only streams that reencode the output of a decoder can share an intake"
-            - "stream: file: not started: only streams that reencode the output of a decoder can share an intake"
           server: "the first receives all three tracks, the second one no
             connection"
       - id: same-mountpoint
@@ -2156,7 +2206,7 @@ scenarios:
       exit: 0
       server: "one connection receives exactly both tracks"
   - id: encoder-reads-files
-    title: An encoder with <file_ext> reads the files itself, without a decoder
+    title: Encoders with <file_ext> read the files themselves, without a decoder
     refs: ["GH#45"]
     status: expected
     config: "examples/ezstream-video.xml, with <port>{port}</port> added to the
@@ -2167,10 +2217,9 @@ scenarios:
       exit: 0
       log_contains: ["running command: ffmpeg -nostdin .* -i
         file:'.*clip4.mp4'"]
-      log_count: {"running command: ": 2}
-      server: {bytes: "> 0, starts with OggS, Theora and Vorbis headers in
-        each chain"}
-      duration_s: "about the playing time of both clips"
+      log_count: {"running command: ": 4}
+      server: "one connection for /high.mkv and one for /low.mkv, with H.264 of
+        720 and 360 lines and AAC, 8 s each. Both begin each track within 0.5 s"
     variants:
       - id: encoder-fails
         config:

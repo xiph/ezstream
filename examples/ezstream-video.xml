@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <!--
-  EXAMPLE: A valid configuration for video streaming with Ogg Theora
+  EXAMPLE: A valid configuration for streaming the same videos at two bitrates,
+           with H.264 and AAC in Matroska
   -->
 
 <ezstream>
@@ -15,9 +16,16 @@
 
   <streams>
     <stream>
-      <mountpoint>/video.ogg</mountpoint>
-      <format>Ogg</format>
-      <encoder>Theora-192x128</encoder>
+      <name>high</name>
+      <mountpoint>/high.mkv</mountpoint>
+      <format>Matroska</format>
+      <encoder>x264-720p</encoder>
+    </stream>
+    <stream>
+      <name>low</name>
+      <mountpoint>/low.mkv</mountpoint>
+      <format>Matroska</format>
+      <encoder>x264-360p</encoder>
     </stream>
   </streams>
 
@@ -27,15 +35,30 @@
     </intake>
   </intakes>
 
+  <!--
+    These encoders read the listed media files themselves, so that no decoders
+    are needed.
+
+    With "-tune zerolatency", x264 writes its first output sooner, which
+    shortens the gap between two tracks, but the picture gets a little worse.
+    With "-g 50", new viewers wait for at most 50 frames until they see
+    something.
+    -->
   <encoders>
     <encoder>
-      <name>Theora-192x128</name>
-      <format>Ogg</format>
-      <!--
-        Reads the listed media files itself and encodes them into Ogg Theora
-        video with Vorbis audio, so that no decoders are needed.
-        -->
-      <program>ffmpeg -nostdin -loglevel error -i file:@T@ -s 192x128 -c:v libtheora -q:v 4 -c:a libvorbis -q:a 0 -metadata title=@M@ -f ogg -</program>
+      <name>x264-720p</name>
+      <format>Matroska</format>
+      <program>ffmpeg -nostdin -loglevel error -i file:@T@ -vf scale=-2:720 -c:v libx264 -preset veryfast -tune zerolatency -g 50 -b:v 2500k -maxrate 2500k -bufsize 2500k -c:a aac -ac 2 -b:a 128k -metadata title=@M@ -f matroska -</program>
+      <file_ext>.avi</file_ext>
+      <file_ext>.mkv</file_ext>
+      <file_ext>.mp4</file_ext>
+      <file_ext>.mpg</file_ext>
+      <file_ext>.webm</file_ext>
+    </encoder>
+    <encoder>
+      <name>x264-360p</name>
+      <format>Matroska</format>
+      <program>ffmpeg -nostdin -loglevel error -i file:@T@ -vf scale=-2:360 -c:v libx264 -preset veryfast -tune zerolatency -g 50 -b:v 600k -maxrate 600k -bufsize 600k -c:a aac -ac 2 -b:a 96k -metadata title=@M@ -f matroska -</program>
       <file_ext>.avi</file_ext>
       <file_ext>.mkv</file_ext>
       <file_ext>.mp4</file_ext>

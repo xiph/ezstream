@@ -37,7 +37,7 @@ static const char *
 		programme_intake_(cfg_stream_t);
 static cfg_server_t
 		programme_server_(cfg_stream_t);
-static int	programme_can_share_(cfg_stream_t);
+static int	programme_reads_stdin_(cfg_stream_t);
 static void	programme_find_first_(cfg_stream_t, void *);
 static void	programme_add_(cfg_stream_t, void *);
 static int	programme_is_same_target_(cfg_stream_t, cfg_stream_t);
@@ -63,19 +63,12 @@ programme_server_(cfg_stream_t s)
 }
 
 static int
-programme_can_share_(cfg_stream_t s)
+programme_reads_stdin_(cfg_stream_t s)
 {
-	const char		*name = cfg_stream_get_encoder(s);
-	const cfg_intake_t	 intake = cfg_intake_list_find(
-				     cfg_get_intakes(), programme_intake_(s));
-	cfg_encoder_t		 encoder;
+	const cfg_intake_t	intake = cfg_intake_list_find(
+				    cfg_get_intakes(), programme_intake_(s));
 
-	if (NULL == name ||
-	    (NULL != intake && cfg_intake_reads_stdin(intake)))
-		return (0);
-	encoder = cfg_encoder_list_find(cfg_get_encoders(), name);
-
-	return (NULL == encoder || !cfg_encoder_reads_files(encoder));
+	return (NULL != intake && cfg_intake_reads_stdin(intake));
 }
 
 static void
@@ -99,10 +92,9 @@ programme_add_(cfg_stream_t s, void *arg)
 		log_warning("stream: %s: not started: stream %s has another "
 		    "intake", cfg_stream_get_name(s),
 		    cfg_stream_get_name(first));
-	else if (!programme_can_share_(first) || !programme_can_share_(s))
-		log_warning("stream: %s: not started: only streams that "
-		    "reencode the output of a decoder can share an intake",
-		    cfg_stream_get_name(s));
+	else if (programme_reads_stdin_(first))
+		log_warning("stream: %s: not started: only one stream can use "
+		    "standard input", cfg_stream_get_name(s));
 	else
 		p->streams[p->num++] = s;
 }

@@ -320,10 +320,9 @@ The main stream is the one with the name
 or the first one if none has that name.
 .Pp
 All streams with the same intake as the main one are started together with it,
-and stream the same tracks at the same time, each with its own encoder and to
-its own server or mountpoint.
-This requires that the main stream and the others reencode the output of a
-decoder.
+and stream the same tracks at the same time, each to its own server or
+mountpoint.
+Only one stream can use standard input.
 All other stream configurations are ignored with a warning.
 .El
 .Ss Stream block
@@ -370,6 +369,9 @@ Streams that use the same intake play the same tracks at the same time.
 Once one of them is through with a track, the others get 8 seconds for what they
 have left of it.
 Then the rest is cut, if another track follows.
+.Pp
+A stream that has lost its connection or fallen behind returns within the track
+if it reencodes the output of a decoder, and with the next track otherwise.
 .Pp
 Default:
 .Ar default
@@ -665,8 +667,8 @@ audio with a specific signedness, bitrate, and samplerate that can be
 consumed by encoders.
 .Pp
 If several streams share an intake, it must be the same for all of them.
-A stream that has lost its connection or fallen behind returns within a track,
-and ezstream finds the place by how many bytes a second the decoders write.
+When a stream returns within a track, ezstream finds the place by how many
+bytes a second the decoders write.
 Its encoder is started again, and reads the first 4 KiB of the decoder's output,
 which may contain a header, before the output for the present moment.
 .Pp
@@ -735,6 +737,16 @@ Metadata placeholders may be used here.
 .Pp
 Example:
 .Dl \&<program\&>oggenc -r -q 1.5 -t @M@ -\&</program\&>
+.Pp
+For video, encoders should read the files themselves, one encoder for each
+bitrate.
+The output of a video decoder is so much data that a stream would fall behind
+as soon as its server is slow for a moment.
+With x264,
+.Fl tune Cm zerolatency
+shortens the gap between two tracks.
+See
+.Pa !!EXAMPLES_DIR!!/ezstream-video.xml .
 .It Sy \&<file_ext\ /\&>
 Set a filename extension of media files that this encoder reads itself,
 without a decoder.

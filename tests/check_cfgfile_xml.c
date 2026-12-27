@@ -363,7 +363,10 @@ START_TEST(test_reload)
 	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-video.xml");
 	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-video.xml"), 0);
-	test_stream = stream_create(CFG_DEFAULT);
+	test_stream = stream_create("high");
+	ck_assert_int_eq(stream_configure(test_stream), 0);
+	stream_destroy(&test_stream);
+	test_stream = stream_create("low");
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
 	ck_assert_int_eq(reload_file_(SRCDIR "/config-bad.xml"), -1);
