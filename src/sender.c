@@ -47,6 +47,9 @@
 #define SENDER_RETRY_S		5
 #define SENDER_STEP_MS		100
 
+/* Two clocks are read one after the other. */
+#define SENDER_BLUR_MS		10
+
 #ifndef EZ_TEST_HOOKS
 static const
 #endif
@@ -95,6 +98,7 @@ struct sender {
 	/* When the audio's time was 0, and when the next piece is due. */
 	long long	 begun;
 	long long	 due;
+	long long	 from;		/* as due, for the first piece */
 	int		 is_next;
 };
 
@@ -237,10 +241,17 @@ sender_forget_(struct sender *s)
 static void
 sender_end_track_(struct sender *s, enum sender_msg answer)
 {
-	const long long due = s->begun != s->due ? s->due : 0;
+	long long	due = s->begun != s->due ? s->due : 0;
 
-	if (s->at_end && 0 == s->len)
+	if (s->at_end && 0 == s->len) {
 		s->is_within_file = 0;
+		if (SENDER_BLUR_MS > s->due - s->from) {
+			due = 0;
+			if (NULL != s->filename)
+				log_warning("%s: no playing time found",
+				    s->filename);
+		}
+	}
 	(void)close(s->input);
 	s->input = -1;
 	s->first = 0;
@@ -301,6 +312,7 @@ sender_start_track_(struct sender *s, const char *position, mdata_t md)
 	status_start(&s->status, position,
 	    NULL != md ? mdata_get_length(md) : 0, &now);
 	s->is_next = 0 != s->begun;
+	s->from = s->due;
 	if (NULL == md)
 		return;
 	if (NULL != mdata_get_filename(md))
@@ -535,7 +547,7 @@ sender_begin_(struct sender *s)
 
 	if (0 == s->due)
 		s->due = now;
-	s->begun = s->due;
+	s->begun = s->from = s->due;
 	s->offset = s->due - now;
 }
 

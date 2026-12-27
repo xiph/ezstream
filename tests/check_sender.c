@@ -66,6 +66,7 @@
 #define AFTER_CUT(ms)	#ms " log 5: the last file was cut in the middle;" \
 			    " connecting anew: http://localhost:8000/m\n" \
 			    RECONNECT(ms, "1")
+#define NO_TIME(ms)	#ms " log 4: /dir/file.ogg: no playing time found\n"
 #define RECONNECT(ms, n) \
 			#ms " log 5: reconnect: localhost: attempt #" n " ...\n" \
 			    #ms " close\n"
@@ -653,7 +654,7 @@ START_TEST(test_sender_tracks)
 	    "0 > play 10000\n0 send 4096 a\n1000 send 4096 a\n"
 	    "2000 send 1808 a\n2000 < ended\n"
 	    "2000 > play 100\n2441 send 100 b\n2441 < ended\n"
-	    "2441 > play 0\n2441 < ended\n"
+	    "2441 > play 0\n" NO_TIME(2441) "2441 < ended\n"
 	    "2441 > play 4096\n2465 send 4096 d\n2465 < ended\n"
 	    "2465 > hang-up\n2465 close\n"
 	    "2465 log 6: exiting\n";
@@ -860,7 +861,8 @@ START_TEST(test_sender_on_time)
 	    "100 < short\n100 > more 4096\n100 send 4096 a\n500 > ask\n"
 	    "500 < short for 600\n500 > cut\n500 < ended\n"
 	    "500 > start 6500\n1000 > live 0\n2000 > ask\n"
-	    "2000 < short for 4500\n2000 > cut\n2000 < ended\n"
+	    "2000 < short for 4500\n2000 > cut\n" NO_TIME(2000)
+	    "2000 < ended\n"
 	    "2000 > hang-up\n2000 close\n2000 log 6: exiting\n");
 	expect_(unread, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
 	    "2500 > more 8192\n2500 > ask\n2500 send 4096 a\n"
@@ -868,8 +870,8 @@ START_TEST(test_sender_on_time)
 	    "2500 < ended\n2500 > hang-up\n2500 close\n"
 	    "2500 log 6: exiting\n");
 	expect_(without_track, 0, CONNECTED "0 > ask\n10 > live 0\n"
-	    "500 > cut\n500 < ended\n500 > hang-up\n500 close\n"
-	    "500 log 6: exiting\n");
+	    "500 > cut\n" NO_TIME(500) "500 < ended\n500 > hang-up\n"
+	    "500 close\n500 log 6: exiting\n");
 	stall_at = 2;
 	expect_(late, 0, CONNECTED "0 > play 8192\n0 send 4096 a\n"
 	    "1000 send 4096 a\n3000 > ask\n8000 goes on\n8000 < ended\n"
@@ -1088,6 +1090,46 @@ START_TEST(test_sender_time_starts_over)
 }
 END_TEST
 
+/* Nobody knows then when it is through with the file. */
+START_TEST(test_sender_no_time)
+{
+	const struct script_step	files[] = {
+		{ "connected", "play 8192" },
+		{ "ended", "play 8192" },
+		{ "ended", "play 4096" },
+		{ "ended", "play 4096" },
+		{ "ended", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	live[] = {
+		{ "connected", "play 8192" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const long			none[] = {
+		0, 0, 1000, 5000, 5009, 5019, 4900
+	};
+
+	told = none;
+	tells_due = 1;
+	expect_(files, 0, CONNECTED "0 > play 8192\n0 send 4096 a\n"
+	    "0 send 4096 a\n" NO_TIME(0) "0 < ended\n0 due 0\n"
+	    "0 > play 8192\n0 send 4096 b\n1000 send 4096 b\n"
+	    "1000 < ended\n1000 due 5000\n1000 > play 4096\n"
+	    "5000 send 4096 c\n" NO_TIME(5000) "5000 < ended\n5000 due 0\n"
+	    "5000 > play 4096\n5009 send 4096 d\n5009 < ended\n"
+	    "5009 due 5019\n5009 > play 4096\n5019 send 4096 e\n"
+	    NO_TIME(5019) "5019 < ended\n5019 due 0\n5019 > hang-up\n"
+	    "5019 close\n5019 log 6: exiting\n");
+	tags[0] = NULL;
+	expect_(live, 0, CONNECTED "0 > play 8192\n"
+	    "0 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
+	    "0 metadata\n0 send 4096 a\n0 send 4096 a\n0 < ended\n"
+	    "0 due 0\n0 > hang-up\n0 close\n0 log 6: exiting\n");
+}
+END_TEST
+
 START_TEST(test_sender_start)
 {
 	const struct script_step	later[] = {
@@ -1161,10 +1203,12 @@ START_TEST(test_sender_start)
 	    "300 > skip\n300 < ended\n300 due 700\n300 > hang-up\n"
 	    "300 close\n300 log 6: exiting\n");
 	num_silent = 2;
-	expect_(unknown, 0, CONNECTED "0 > play 0\n0 < ended\n0 due 0\n"
-	    "0 > play 100\n0 send 100 b\n0 < ended\n0 due 0\n"
-	    "0 > start 700\n0 > play 100\n700 send 100 c\n700 < ended\n"
-	    "700 due 0\n700 > hang-up\n700 close\n700 log 6: exiting\n");
+	expect_(unknown, 0, CONNECTED "0 > play 0\n" NO_TIME(0)
+	    "0 < ended\n0 due 0\n"
+	    "0 > play 100\n0 send 100 b\n" NO_TIME(0) "0 < ended\n0 due 0\n"
+	    "0 > start 700\n0 > play 100\n700 send 100 c\n" NO_TIME(700)
+	    "700 < ended\n700 due 0\n700 > hang-up\n700 close\n"
+	    "700 log 6: exiting\n");
 	num_silent = 0;
 	expect_(again, 0, CONNECTED "0 > play 8192\n0 send 4096 a\n"
 	    "500 > start 300\n500 > again\n1000 send 4096 a\n"
@@ -1698,14 +1742,16 @@ START_TEST(test_sender_read_fails)
 	char		expected[1024];
 
 	(void)snprintf(expected, sizeof(expected), CONNECTED "0 > directory\n"
-	    "0 log 3: /dir/file.ogg: %s\n0 < ended\n0 > hang-up\n0 close\n"
+	    "0 log 3: /dir/file.ogg: %s\n" NO_TIME(0) "0 < ended\n"
+	    "0 > hang-up\n0 close\n"
 	    "0 log 6: exiting\n",
 	    strerror(EISDIR));
 	expect_(script, 0, expected);
 
 	script[0].what = "write-only";
 	(void)snprintf(expected, sizeof(expected), CONNECTED "0 > write-only\n"
-	    "0 log 3: /dir/file.ogg: %s\n0 < ended\n0 > hang-up\n0 close\n"
+	    "0 log 3: /dir/file.ogg: %s\n" NO_TIME(0) "0 < ended\n"
+	    "0 > hang-up\n0 close\n"
 	    "0 log 6: exiting\n",
 	    strerror(EBADF));
 	expect_(script, 0, expected);
@@ -1861,7 +1907,8 @@ START_TEST(test_sender_asked_while_waiting)
 	    "4500 send 4096 a\n" WAITS(4500)
 	    "5000 > skip\n5000 waits for []\n5000 < ended\n"
 	    "5000 > cut\n5000 > live 0\n5000 > ask\n" WAITS(5000)
-	    "5000 < short for 500\n6000 > cut\n6000 waits for []\n6000 < ended\n"
+	    "5000 < short for 500\n6000 > cut\n" NO_TIME(6000)
+	    "6000 waits for []\n6000 < ended\n"
 	    "6000 > hang-up\n6000 waits for [" SERVER "]\n6000 close\n"
 	    "6000 log 6: exiting\n";
 
@@ -2558,6 +2605,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_late_audio);
 	tcase_add_test(tc_sender, test_sender_clock_steps);
 	tcase_add_test(tc_sender, test_sender_time_starts_over);
+	tcase_add_test(tc_sender, test_sender_no_time);
 	tcase_add_test(tc_sender, test_sender_start);
 	tcase_add_test(tc_sender, test_sender_metadata);
 	tcase_add_test(tc_sender, test_sender_stdin);

@@ -140,6 +140,8 @@ media:
       -metadata title=... -cluster_time_limit 500"
     note: "clusters of at most 0.5 s give enough time stamps to measure the
       pace exactly"
+  tone4-flac.ogg:
+    make: "a sine tone of 4 s, FLAC in Ogg, made with ffmpeg -c:a flac -f ogg"
   tone4.opus / tone4.webm / tone4.mka:
     make: "as tone20.*, from a 4 s sine"
   a44.mp3 / b48.mp3:
@@ -2180,6 +2182,20 @@ scenarios:
             "streaming: ": 2
             "encoder exited with code 3: .*/[AB].ogg: .*/enc.sh": 2
           server: "receives exactly {media:A.ogg} and {media:B.ogg}"
+
+  - id: no-playing-time
+    title: A file in which libshout finds no playing time gets a warning
+    status: expected
+    config:
+      intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+    files: {list.m3u: "{media:A.ogg}\n{media:tone4-flac.ogg}\n{media:B.ogg}\n"}
+    expect:
+      exit: 0
+      log_count:
+        "no playing time found": 1
+        ".*/tone4-flac.ogg: no playing time found": 1
+      server: "receives exactly the three files"
+      duration_s: "about 2: the second one is sent at once"
 
   - id: encoder-format-mismatch
     title: An encoder whose format differs from the stream's is refused at startup

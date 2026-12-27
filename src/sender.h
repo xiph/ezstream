@@ -28,7 +28,8 @@ struct imsgbuf;
  * Every track that comes with a descriptor gets one answer: it has ended, the
  * server has refused its metadata, or the connection was lost. A track
  * without one goes on with the same data. The answer says when the next track
- * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0.
+ * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0 if that
+ * isn't known, as after a file without a playing time.
  *
  * The ID of a track is 0 if the stream process has to keep its connection. It
  * says otherwise for how many ms that may have had nothing to send until the
