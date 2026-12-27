@@ -3116,6 +3116,19 @@ scenarios:
       - id: missing-config
         run: "{ezstream} -c {dir}/none.xml"
         expect: {exit: 1, log_contains: ["{dir}/none.xml: No such file or directory"]}
+      - id: worker-of-another-version
+        run: "{ezstream} -W 0.0 x 0 0"
+        expect: {exit: 1, log_contains: ["ezstream 0.0 started it; use the full
+          path to start ezstream"]}
+      - id: intake-by-hand
+        run: "{ezstream} -I 0 0, with /dev/null as descriptor 3"
+        expect: {exit: 1, log_contains: ["-I: only ezstream itself uses this
+          option"], notes: "without that, descriptor 3 may be the socket to
+          syslog"}
+      - id: stream-by-hand
+        run: "{ezstream} -S 0, as in intake-by-hand"
+        expect: {exit: 1, log_contains: ["-S: only ezstream itself uses this
+          option"]}
       - id: malformed-config
         files: {bad.xml: "<ezstream><servers>\n"}
         run: "{ezstream} -c {dir}/bad.xml"
