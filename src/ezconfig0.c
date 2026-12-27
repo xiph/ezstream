@@ -68,7 +68,7 @@ parseConfig(const char *fileName)
 	cur = xmlDocGetRootElement(doc);
 
 	if (cur == NULL) {
-		log_error("%s: Parse error (empty XML document.)\n", fileName);
+		log_error("%s: Parse error (empty XML document.)", fileName);
 		xmlFreeDoc(doc);
 		return (0);
 	}
@@ -87,7 +87,7 @@ parseConfig(const char *fileName)
 	for (cur = cur->xmlChildrenNode; cur != NULL; cur = cur->next) {
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"url")) {
 			if (ezConfig.URL != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <url> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <url> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -100,7 +100,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"sourceuser")) {
 			if (ezConfig.username != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <sourceuser> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <sourceuser> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -113,7 +113,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"sourcepassword")) {
 			if (ezConfig.password != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <sourcepassword> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <sourcepassword> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -126,7 +126,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"format")) {
 			if (ezConfig.format != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <format> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <format> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -143,7 +143,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"filename")) {
 			if (ezConfig.fileName != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <filename> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <filename> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -151,7 +151,7 @@ parseConfig(const char *fileName)
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				if (strlen(STD_CHAR(ls_xmlContentPtr)) > PATH_MAX - 1) {
-					log_error("%s[%ld]: Error: Path or filename in <filename> is too long\n",
+					log_error("%s[%ld]: Error: Path or filename in <filename> is too long",
 					    fileName, xmlGetLineNo(cur));
 					config_error++;
 					continue;
@@ -162,7 +162,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"metadata_progname")) {
 			if (ezConfig.metadataProgram != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <metadata_progname> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <metadata_progname> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -170,7 +170,7 @@ parseConfig(const char *fileName)
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				if (strlen(STD_CHAR(ls_xmlContentPtr)) > PATH_MAX - 1) {
-					log_error("%s[%ld]: Error: Path or filename in <metadata_progname> is too long\n",
+					log_error("%s[%ld]: Error: Path or filename in <metadata_progname> is too long",
 					    fileName, xmlGetLineNo(cur));
 					config_error++;
 					continue;
@@ -181,7 +181,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"metadata_format")) {
 			if (ezConfig.metadataFormat != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <metadata_format> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <metadata_format> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -202,7 +202,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"metadata_refreshinterval")) {
 			if (refresh_set) {
-				log_error("%s[%ld]: Error: Cannot have multiple <metadata_refreshinterval> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <metadata_refreshinterval> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -212,7 +212,7 @@ parseConfig(const char *fileName)
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				ezConfig.metadataRefreshInterval = (int)strtonum(STD_CHAR(ls_xmlContentPtr), -1LL, (long long)INT_MAX, &errstr);
 				if (errstr) {
-					log_error("%s[%ld]: Error: In <metadata_refreshinterval>: '%s' is %s\n",
+					log_error("%s[%ld]: Error: In <metadata_refreshinterval>: '%s' is %s",
 					    fileName, xmlGetLineNo(cur), STD_CHAR(ls_xmlContentPtr), errstr);
 					config_error++;
 					continue;
@@ -223,7 +223,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"playlist_program")) {
 			if (program_set) {
-				log_error("%s[%ld]: Error: Cannot have multiple <playlist_program> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <playlist_program> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -234,7 +234,7 @@ parseConfig(const char *fileName)
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				ezConfig.fileNameIsProgram = (int)strtonum(STD_CHAR(ls_xmlContentPtr), 0LL, 1LL, &errstr);
 				if (errstr) {
-					log_error("%s[%ld]: Error: <playlist_program> may only contain 1 or 0\n",
+					log_error("%s[%ld]: Error: <playlist_program> may only contain 1 or 0",
 					    fileName, xmlGetLineNo(cur));
 					config_error++;
 					continue;
@@ -245,7 +245,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"shuffle")) {
 			if (shuffle_set) {
-				log_error("%s[%ld]: Error: Cannot have multiple <shuffle> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <shuffle> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -256,7 +256,7 @@ parseConfig(const char *fileName)
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				ezConfig.shuffle = (int)strtonum(STD_CHAR(ls_xmlContentPtr), 0LL, 1LL, &errstr);
 				if (errstr) {
-					log_error("%s[%ld]: Error: <shuffle> may only contain 1 or 0\n",
+					log_error("%s[%ld]: Error: <shuffle> may only contain 1 or 0",
 					    fileName, xmlGetLineNo(cur));
 					config_error++;
 					continue;
@@ -267,7 +267,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"stream_once")) {
 			if (streamOnce_set) {
-				log_error("%s[%ld]: Error: Cannot have multiple <stream_once> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <stream_once> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -278,7 +278,7 @@ parseConfig(const char *fileName)
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				ezConfig.streamOnce = (int)strtonum(STD_CHAR(ls_xmlContentPtr), 0LL, 1LL, &errstr);
 				if (errstr) {
-					log_error("%s[%ld]: Error: <stream_once> may only contain 1 or 0\n",
+					log_error("%s[%ld]: Error: <stream_once> may only contain 1 or 0",
 					    fileName, xmlGetLineNo(cur));
 					config_error++;
 					continue;
@@ -289,7 +289,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"reconnect_tries")) {
 			if (reconnect_set) {
-				log_error("%s[%ld]: Error: Cannot have multiple <reconnect_tries> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <reconnect_tries> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -300,7 +300,7 @@ parseConfig(const char *fileName)
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				ezConfig.reconnectAttempts = (unsigned int)strtonum(STD_CHAR(ls_xmlContentPtr), 0LL, (long long)UINT_MAX, &errstr);
 				if (errstr) {
-					log_error("%s[%ld]: Error: In <reconnect_tries>: '%s' is %s\n",
+					log_error("%s[%ld]: Error: In <reconnect_tries>: '%s' is %s",
 					    fileName, xmlGetLineNo(cur), STD_CHAR(ls_xmlContentPtr), errstr);
 					config_error++;
 					continue;
@@ -311,7 +311,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfoname")) {
 			if (ezConfig.serverName != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfoname> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfoname> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -324,7 +324,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfourl")) {
 			if (ezConfig.serverURL != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfourl> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfourl> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -337,7 +337,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfogenre")) {
 			if (ezConfig.serverGenre != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfogenre> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfogenre> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -350,7 +350,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfodescription")) {
 			if (ezConfig.serverDescription != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfodescription> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfodescription> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -363,7 +363,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfobitrate")) {
 			if (ezConfig.serverBitrate != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfobitrate> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfobitrate> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -377,7 +377,7 @@ parseConfig(const char *fileName)
 
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfochannels")) {
 			if (ezConfig.serverChannels != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfochannels> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfochannels> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -390,7 +390,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfosamplerate")) {
 			if (ezConfig.serverSamplerate != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfosamplerate> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfosamplerate> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -403,7 +403,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfoquality")) {
 			if (ezConfig.serverQuality != NULL) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfoquality> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfoquality> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -416,7 +416,7 @@ parseConfig(const char *fileName)
 		}
 		if (!xmlStrcmp(cur->name, (const xmlChar *)"svrinfopublic")) {
 			if (svrinfopublic_set) {
-				log_error("%s[%ld]: Error: Cannot have multiple <svrinfopublic> elements\n",
+				log_error("%s[%ld]: Error: Cannot have multiple <svrinfopublic> elements",
 				    fileName, xmlGetLineNo(cur));
 				config_error++;
 				continue;
@@ -427,7 +427,7 @@ parseConfig(const char *fileName)
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
 				ezConfig.serverPublic = (int)strtonum(STD_CHAR(ls_xmlContentPtr), 0LL, 1LL, &errstr);
 				if (errstr) {
-					log_error("%s[%ld]: Error: <svrinfopublic> may only contain 1 or 0\n",
+					log_error("%s[%ld]: Error: <svrinfopublic> may only contain 1 or 0",
 					    fileName, xmlGetLineNo(cur));
 					config_error++;
 					continue;
@@ -445,7 +445,7 @@ parseConfig(const char *fileName)
 			     cur2 = cur2->next) {
 				if (!xmlStrcmp(cur2->name, (const xmlChar *)"enable")) {
 					if (enable_set) {
-						log_error("%s[%ld]: Error: Cannot have multiple <enable> elements\n",
+						log_error("%s[%ld]: Error: Cannot have multiple <enable> elements",
 						    fileName, xmlGetLineNo(cur));
 						config_error++;
 						continue;
@@ -456,7 +456,7 @@ parseConfig(const char *fileName)
 						ls_xmlContentPtr = xmlNodeListGetString(doc, cur2->xmlChildrenNode, 1);
 						ezConfig.reencode = (int)strtonum(STD_CHAR(ls_xmlContentPtr), 0LL, 1LL, &errstr);
 						if (errstr) {
-							log_error("%s[%ld]: Error: <enable> may only contain 1 or 0\n",
+							log_error("%s[%ld]: Error: <enable> may only contain 1 or 0",
 							    fileName, xmlGetLineNo(cur));
 							config_error++;
 							continue;
@@ -470,7 +470,7 @@ parseConfig(const char *fileName)
 					FORMAT_ENCDEC	*pformatEncDec;
 
 					if (MAX_FORMAT_ENCDEC <= ezConfig.numEncoderDecoders) {
-						log_error("%s[%ld]: Error: Cannot have more than %d <encdec> elements\n",
+						log_error("%s[%ld]: Error: Cannot have more than %d <encdec> elements",
 						    fileName, xmlGetLineNo(cur2), MAX_FORMAT_ENCDEC);
 						config_error++;
 						break;
@@ -481,7 +481,7 @@ parseConfig(const char *fileName)
 					     cur3 != NULL; cur3 = cur3->next) {
 						if (!xmlStrcmp(cur3->name, (const xmlChar *)"format")) {
 							if (pformatEncDec->format != NULL) {
-								log_error("%s[%ld]: Error: Cannot have multiple <format> elements\n",
+								log_error("%s[%ld]: Error: Cannot have multiple <format> elements",
 								    fileName, xmlGetLineNo(cur3));
 								config_error++;
 								continue;
@@ -498,7 +498,7 @@ parseConfig(const char *fileName)
 						}
 						if (!xmlStrcmp(cur3->name, (const xmlChar *)"match")) {
 							if (pformatEncDec->match != NULL) {
-								log_error("%s[%ld]: Error: Cannot have multiple <match> elements\n",
+								log_error("%s[%ld]: Error: Cannot have multiple <match> elements",
 								    fileName, xmlGetLineNo(cur3));
 								config_error++;
 								continue;
@@ -515,7 +515,7 @@ parseConfig(const char *fileName)
 						}
 						if (!xmlStrcmp(cur3->name, (const xmlChar *)"decode")) {
 							if (pformatEncDec->decoder != NULL) {
-								log_error("%s[%ld]: Error: Cannot have multiple <decode> elements\n",
+								log_error("%s[%ld]: Error: Cannot have multiple <decode> elements",
 								    fileName, xmlGetLineNo(cur3));
 								config_error++;
 								continue;
@@ -536,7 +536,7 @@ parseConfig(const char *fileName)
 						}
 						if (!xmlStrcmp(cur3->name, (const xmlChar *)"encode")) {
 							if (pformatEncDec->encoder != NULL) {
-								log_error("%s[%ld]: Error: Cannot have multiple <encode> elements\n",
+								log_error("%s[%ld]: Error: Cannot have multiple <encode> elements",
 								    fileName, xmlGetLineNo(cur3));
 								config_error++;
 								continue;
@@ -569,7 +569,7 @@ parseConfig(const char *fileName)
 		return (1);
 
 	freeConfig(&ezConfig);
-	log_error("%u configuration error(s) in %s\n",
+	log_error("%u configuration error(s) in %s",
 	    config_error, fileName);
 
 	return (0);
@@ -620,14 +620,14 @@ checkDecoderLine(const char *str, const char *file, long line)
 
 	errors = 0;
 	if ((p = strstr(str, STRING_PLACEHOLDER)) != NULL) {
-		log_error("%s[%ld]: Error: `%s' placeholder not allowed in decoder command\n",
+		log_error("%s[%ld]: Error: `%s' placeholder not allowed in decoder command",
 		    file, line, STRING_PLACEHOLDER);
 		errors++;
 	}
 	if ((p = strstr(str, TRACK_PLACEHOLDER)) != NULL) {
 		p += strlen(TRACK_PLACEHOLDER);
 		if ((p = strstr(p, TRACK_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command",
 			    file, line, TRACK_PLACEHOLDER);
 			errors++;
 		} else
@@ -636,7 +636,7 @@ checkDecoderLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, METADATA_PLACEHOLDER)) != NULL) {
 		p += strlen(METADATA_PLACEHOLDER);
 		if ((p = strstr(p, METADATA_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command",
 			    file, line, METADATA_PLACEHOLDER);
 			errors++;
 		}
@@ -644,7 +644,7 @@ checkDecoderLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, ARTIST_PLACEHOLDER)) != NULL) {
 		p += strlen(ARTIST_PLACEHOLDER);
 		if ((p = strstr(p, ARTIST_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command",
 			    file, line, ARTIST_PLACEHOLDER);
 			errors++;
 		}
@@ -652,14 +652,14 @@ checkDecoderLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, TITLE_PLACEHOLDER)) != NULL) {
 		p += strlen(TITLE_PLACEHOLDER);
 		if ((p = strstr(p, TITLE_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in decoder command",
 			    file, line, TITLE_PLACEHOLDER);
 			errors++;
 		}
 	}
 
 	if (!have_track) {
-		log_error("%s[%ld]: Error: The decoder command requires the '%s' track placeholder\n",
+		log_error("%s[%ld]: Error: The decoder command requires the '%s' track placeholder",
 		    file, line, TRACK_PLACEHOLDER);
 		errors++;
 	}
@@ -675,19 +675,19 @@ checkEncoderLine(const char *str, const char *file, long line)
 
 	errors = 0;
 	if ((p = strstr(str, TRACK_PLACEHOLDER)) != NULL) {
-		log_error("%s[%ld]: Error: `%s' placeholder not allowed in encoder command\n",
+		log_error("%s[%ld]: Error: `%s' placeholder not allowed in encoder command",
 		    file, line, TRACK_PLACEHOLDER);
 		errors++;
 	}
 	if ((p = strstr(str, STRING_PLACEHOLDER)) != NULL) {
-		log_error("%s[%ld]: Error: `%s' placeholder not allowed in encoder command\n",
+		log_error("%s[%ld]: Error: `%s' placeholder not allowed in encoder command",
 		    file, line, STRING_PLACEHOLDER);
 		errors++;
 	}
 	if ((p = strstr(str, METADATA_PLACEHOLDER)) != NULL) {
 		p += strlen(METADATA_PLACEHOLDER);
 		if ((p = strstr(p, METADATA_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in encoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in encoder command",
 			    file, line, METADATA_PLACEHOLDER);
 			errors++;
 		}
@@ -695,7 +695,7 @@ checkEncoderLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, ARTIST_PLACEHOLDER)) != NULL) {
 		p += strlen(ARTIST_PLACEHOLDER);
 		if ((p = strstr(p, ARTIST_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in encoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in encoder command",
 			    file, line, ARTIST_PLACEHOLDER);
 			errors++;
 		}
@@ -703,7 +703,7 @@ checkEncoderLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, TITLE_PLACEHOLDER)) != NULL) {
 		p += strlen(TITLE_PLACEHOLDER);
 		if ((p = strstr(p, TITLE_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in encoder command\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in encoder command",
 			    file, line, TITLE_PLACEHOLDER);
 			errors++;
 		}
@@ -720,14 +720,14 @@ checkFormatLine(const char *str, const char *file, long line)
 
 	errors = 0;
 	if ((p = strstr(str, METADATA_PLACEHOLDER)) != NULL) {
-		log_error("%s[%ld]: Error: `%s' placeholder not allowed in <metadata_format>\n",
+		log_error("%s[%ld]: Error: `%s' placeholder not allowed in <metadata_format>",
 		    file, line, METADATA_PLACEHOLDER);
 		errors++;
 	}
 	if ((p = strstr(str, TRACK_PLACEHOLDER)) != NULL) {
 		p += strlen(TRACK_PLACEHOLDER);
 		if ((p = strstr(p, TRACK_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>",
 			    file, line, TRACK_PLACEHOLDER);
 			errors++;
 		}
@@ -735,7 +735,7 @@ checkFormatLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, STRING_PLACEHOLDER)) != NULL) {
 		p += strlen(STRING_PLACEHOLDER);
 		if ((p = strstr(p, STRING_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>",
 			    file, line, STRING_PLACEHOLDER);
 			errors++;
 		}
@@ -743,7 +743,7 @@ checkFormatLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, ARTIST_PLACEHOLDER)) != NULL) {
 		p += strlen(ARTIST_PLACEHOLDER);
 		if ((p = strstr(p, ARTIST_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>",
 			    file, line, ARTIST_PLACEHOLDER);
 			errors++;
 		}
@@ -751,7 +751,7 @@ checkFormatLine(const char *str, const char *file, long line)
 	if ((p = strstr(str, TITLE_PLACEHOLDER)) != NULL) {
 		p += strlen(TITLE_PLACEHOLDER);
 		if ((p = strstr(p, TITLE_PLACEHOLDER)) != NULL) {
-			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>\n",
+			log_error("%s[%ld]: Error: Multiple `%s' placeholders in <metadata_format>",
 			    file, line, TITLE_PLACEHOLDER);
 			errors++;
 		}
