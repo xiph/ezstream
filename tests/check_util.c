@@ -553,6 +553,53 @@ START_TEST(test_util_charset_conversion)
 END_TEST
 
 #ifdef HAVE_ICONV
+static int	num_conversions;
+
+/* It says what is wrong with the next character even if nothing has room. */
+static size_t
+copy_iconv_(iconv_t cd, ICONV_CONST char **in, size_t *in_left, char **out,
+    size_t *out_left)
+{
+	(void)cd;
+	num_conversions++;
+	if (NULL == in)
+		return (0);
+	for (; 0 < *in_left && '!' != **in; (*in)++, (*in_left)--) {
+		if (0 == *out_left) {
+			errno = E2BIG;
+			return ((size_t)-1);
+		}
+		*(*out)++ = **in;
+		(*out_left)--;
+	}
+	if (0 == *in_left)
+		return (0);
+	errno = EILSEQ;
+
+	return ((size_t)-1);
+}
+
+START_TEST(test_util_charset_conversion_invalid_when_full)
+{
+	char	 in[BUFSIZ + 2] = "", expected[BUFSIZ + 2] = "";
+	char	*str;
+
+	hooks_codeset("UTF-8");
+	util_libc.iconv = copy_iconv_;
+	memset(in, 'a', BUFSIZ - 1);
+	memset(expected, 'a', BUFSIZ - 1);
+	memcpy(&in[BUFSIZ - 1], "!b", 2);
+	memcpy(&expected[BUFSIZ - 1], "?b", 2);
+	num_conversions = 0;
+	str = util_char2utf8(in);
+	ck_assert_uint_eq(strlen(str), strlen(expected));
+	ck_assert(0 == strcmp(str, expected));
+	/* The first one was full, so the second one replaces the character. */
+	ck_assert_int_eq(num_conversions, 4);
+	xfree(str);
+}
+END_TEST
+
 /* A stateful conversion keeps a character until it knows the next one. */
 static size_t
 hold_back_iconv_(iconv_t cd, ICONV_CONST char **in, size_t *in_left,
@@ -972,6 +1019,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_charset_conversion);
 #ifdef HAVE_ICONV
 	tcase_add_test(tc_util, test_util_charset_conversion_holds_back);
+	tcase_add_test(tc_util, test_util_charset_conversion_invalid_when_full);
 #endif
 	tcase_add_test(tc_util, test_util_charset_conversion_long);
 	tcase_add_test(tc_util, test_util_expand_words);

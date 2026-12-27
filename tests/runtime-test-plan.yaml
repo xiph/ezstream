@@ -2466,6 +2466,15 @@ scenarios:
         file: "a valid 0.x file named '-', while standard input contains
           another one"
         expect: "the file is migrated, not standard input"
+      - id: unusable-values
+        file: "a 0.x file whose <url> isn't http://, or has no port, mountpoint
+          or hostname; or whose <metadata_format> has a placeholder twice"
+        expect: "exit 1, the reason exactly once in the log, no configuration
+          on standard output"
+      - id: port-out-of-range
+        file: "a 0.x file whose <url> has the port 0, 99999 or 123456789"
+        expect: "exit 0, exactly one warning, which names <url> and the port,
+          their number, and a configuration without a port"
 
   - id: cfgmigrate-encoder
     title: ezstream-cfgmigrate picks the encoder ezstream 0.x used

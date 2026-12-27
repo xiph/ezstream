@@ -377,16 +377,22 @@ START_TEST(test_configure_tls)
 		{ "http", "required", SHOUT_TLS_AUTO_NO_PLAIN },
 		{ "https", "none", SHOUT_TLS_RFC2818 }
 	};
+	const int	 has_tls = shout_has_tls_();
 	size_t		 i;
 
-	if (!shout_has_tls_())
-		return;
 	for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
 		ck_assert_int_eq(cfg_server_set_protocol(conf_server,
 		    cfg_get_servers(), modes[i].protocol, NULL), 0);
 		ck_assert_int_eq(cfg_server_set_tls(conf_server,
 		    cfg_get_servers(), modes[i].tls, NULL), 0);
-		ck_assert_int_eq(shout_get_tls(configure_()), modes[i].mode);
+		if (!has_tls && SHOUT_TLS_DISABLED != modes[i].mode &&
+		    SHOUT_TLS_AUTO != modes[i].mode) {
+			ck_assert_int_eq(stream_configure(conf_stream), -1);
+			expect_logged_prefix_(LOG_ERR, "tls: ");
+			continue;
+		}
+		ck_assert_int_eq(shout_get_tls(configure_()),
+		    has_tls ? modes[i].mode : SHOUT_TLS_DISABLED);
 	}
 }
 END_TEST
