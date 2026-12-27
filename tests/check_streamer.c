@@ -716,6 +716,7 @@ obey_(enum streamer_role requested)
 static int
 stand_in_(int argc, char *argv[])
 {
+	static struct streamer_peer	 unset;
 	const enum streamer_role requested = streamer_requested(argc, argv);
 	const char		*what = getenv(ROLE_ENV);
 	char			 old[] = "0.0";
@@ -733,9 +734,13 @@ stand_in_(int argc, char *argv[])
 		(void)raise(SIGKILL);
 	if (0 == strcmp(what, "old"))
 		argv[2] = old;
+	peers = &unset;
 	num_peers = streamer_init(argv, &worker, &peers);
-	if (1 > num_peers)
+	if (1 > num_peers) {
+		peers = NULL;
+		memset(&worker, 0, sizeof(worker));
 		return (-1 == num_peers ? 5 : 6);
+	}
 	if (STREAMER_STREAM == requested &&
 	    0 == strcmp(peers[0].stream, stream_names[1]))
 		what = getenv(SECOND_ENV);
@@ -2487,6 +2492,7 @@ setup_checked(void)
 	    control[0]);
 	if (1 != worker_init(&argc, &args, &path, &cfg_fd))
 		ck_abort_msg("setup_checked failed");
+	xfree(args);
 	hooks_trust_environment();
 	hooks_capture_log();
 	log_libc.vsyslog = report_log_;

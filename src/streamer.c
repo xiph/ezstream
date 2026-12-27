@@ -115,6 +115,7 @@ static int	streamer_next_(struct imsgbuf *, struct imsg *);
 static int	streamer_receive_settings_(struct imsgbuf *);
 static int	streamer_receive_peer_(struct imsgbuf *,
 		    struct streamer_peer **, int);
+static void	streamer_forget_peers_(struct streamer_peer *, int);
 static int	streamer_receive_peers_(struct imsgbuf *,
 		    struct streamer_peer **);
 
@@ -653,13 +654,29 @@ streamer_receive_peer_(struct imsgbuf *worker, struct streamer_peer **peers,
 	return (num);
 }
 
+static void
+streamer_forget_peers_(struct streamer_peer *peers, int num)
+{
+	int	i;
+
+	for (i = 0; i < num; i++) {
+		imsgbuf_clear(&peers[i].channel);
+		xfree(peers[i].stream);
+	}
+	xfree(peers);
+}
+
 static int
 streamer_receive_peers_(struct imsgbuf *worker, struct streamer_peer **peers)
 {
 	int	i, num = 1;
 
-	for (i = 0; i < num; i++)
+	*peers = NULL;
+	for (i = 0; i < num; i++) {
 		num = streamer_receive_peer_(worker, peers, i);
+		if (0 > num)
+			streamer_forget_peers_(*peers, i);
+	}
 
 	return (num);
 }
@@ -746,11 +763,13 @@ streamer_init(char *argv[], struct imsgbuf *worker,
 	    0 > worker_take_signals(argv[3])) {
 		log_error("%s: only ezstream itself uses this option",
 		    argv[1]);
+		imsgbuf_clear(worker);
 		return (-1);
 	}
 	if (0 > streamer_receive_settings_(worker) ||
 	    0 > (num = streamer_receive_peers_(worker, peers))) {
 		log_error("cannot read the settings");
+		imsgbuf_clear(worker);
 		return (-1);
 	}
 
@@ -760,12 +779,6 @@ streamer_init(char *argv[], struct imsgbuf *worker,
 void
 streamer_exit(struct imsgbuf *worker, struct streamer_peer *peers, int num)
 {
-	int	i;
-
-	for (i = 0; i < num; i++) {
-		imsgbuf_clear(&peers[i].channel);
-		xfree(peers[i].stream);
-	}
-	xfree(peers);
+	streamer_forget_peers_(peers, num);
 	imsgbuf_clear(worker);
 }
