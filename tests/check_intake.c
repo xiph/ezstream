@@ -4563,6 +4563,31 @@ START_TEST(test_intake_kinds)
 }
 END_TEST
 
+/* The 500 ms are measured from the last stream, in either order. */
+START_TEST(test_intake_kinds_three_lengths)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "track 3", "nothing" },
+		{ "4000", _i ? "ended at 4000" : "ended at 4800" },
+		{ "4000", "2 ended at 4400" },
+		{ "4000", _i ? "3 ended at 4800" : "3 ended at 4000" },
+		{ "track 3", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_(_i ? "rcf" : "fcr");
+	write_list_("ab");
+	run_through_(steps);
+	expect_part_(RATE(4000, "1", "4.8"));
+	expect_part_(PLAYS1(4000, "", "   2/2   ", "b", "e", 4400)
+	    PLAYS1(4000, "2 ", "   2/2   ", "b", "b", 4400)
+	    PLAYS1(4000, "3 ", "   2/2   ", "b", "e", 4400));
+}
+END_TEST
+
 /* A copy, and an encoder that reads, can't go on within a track. */
 START_TEST(test_intake_kinds_return)
 {
@@ -7141,6 +7166,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams);
 	tcase_add_test(tc_intake, test_intake_streams_shorter);
 	tcase_add_test(tc_intake, test_intake_kinds);
+	tcase_add_loop_test(tc_intake, test_intake_kinds_three_lengths, 0, 2);
 	tcase_add_loop_test(tc_intake, test_intake_kinds_return, 0, 3);
 	tcase_add_test(tc_intake, test_intake_kinds_no_decoder);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails);
