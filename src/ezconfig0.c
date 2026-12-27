@@ -42,8 +42,7 @@
 #define XML_CHAR(s)	(const xmlChar *)(s)
 #define STD_CHAR(s)	(const char *)(s)
 
-static EZCONFIG		 ezConfig;
-static const char	*blankString = "";
+static EZCONFIG	 ezConfig;
 
 unsigned int	checkDecoderLine(const char *, const char *, long);
 unsigned int	checkEncoderLine(const char *, const char *, long);
@@ -53,44 +52,6 @@ EZCONFIG *
 getEZConfig(void)
 {
 	return (&ezConfig);
-}
-
-const char *
-getFormatEncoder(const char *format)
-{
-	int	i;
-
-	for (i = 0; i < ezConfig.numEncoderDecoders; i++) {
-		if (ezConfig.encoderDecoders[i] != NULL &&
-		    ezConfig.encoderDecoders[i]->format != NULL &&
-		    strcmp(ezConfig.encoderDecoders[i]->format, format) == 0) {
-			if (ezConfig.encoderDecoders[i]->encoder != NULL)
-				return (ezConfig.encoderDecoders[i]->encoder);
-			else
-				return (blankString);
-		}
-	}
-
-	return (blankString);
-}
-
-const char *
-getFormatDecoder(const char *match)
-{
-	int	i;
-
-	for (i = 0; i < ezConfig.numEncoderDecoders; i++) {
-		if (ezConfig.encoderDecoders[i] != NULL &&
-		    ezConfig.encoderDecoders[i]->match != NULL &&
-		    strcmp(ezConfig.encoderDecoders[i]->match, match) == 0) {
-			if (ezConfig.encoderDecoders[i]->decoder != NULL)
-				return (ezConfig.encoderDecoders[i]->decoder);
-			else
-				return (blankString);
-		}
-	}
-
-	return (blankString);
 }
 
 int

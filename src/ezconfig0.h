@@ -67,8 +67,6 @@ typedef struct tag_EZCONFIG {
 } EZCONFIG;
 
 EZCONFIG *	getEZConfig(void);
-const char *	getFormatEncoder(const char *format);
-const char *	getFormatDecoder(const char *match);
 int		parseConfig(const char *fileName);
 void		freeConfig(EZCONFIG *);
 
