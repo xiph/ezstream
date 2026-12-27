@@ -35,10 +35,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef HAVE_ICONV
-# include <iconv.h>
-#endif
-
 #include "log.h"
 #include "util.h"
 #include "util_private.h"
@@ -60,7 +56,10 @@ struct util_libc	 util_libc = {
 	pclose,
 	popen,
 	nl_langinfo,
-	open
+	open,
+#ifdef HAVE_ICONV
+	iconv
+#endif
 };
 
 static char		*pidfile_path;
@@ -88,6 +87,7 @@ util_iconvert_(const char *in_str, const char *from, const char *to)
 	size_t			 bufavail;
 	size_t			 out_pos;
 	char			*tocode;
+	int			 at_end;
 
 	if (NULL == in_str)
 		return (xstrdup(""));
@@ -107,7 +107,7 @@ util_iconvert_(const char *in_str, const char *from, const char *to)
 	output = xcalloc(output_size, sizeof(char));
 	out_pos = 0;
 	output[out_pos] = '\0';
-	while (input_len > 0) {
+	do {
 		char	*op;
 		size_t	 count;
 
@@ -115,7 +115,11 @@ util_iconvert_(const char *in_str, const char *from, const char *to)
 		bp = buf;
 		bufavail = sizeof(buf) - 1;
 
-		if (iconv(cd, &ip, &input_len, &bp, &bufavail) == (size_t)-1 &&
+		at_end = 0 == input_len;
+		if (at_end)
+			(void)util_libc.iconv(cd, NULL, NULL, &bp, &bufavail);
+		else if (util_libc.iconv(cd, &ip, &input_len, &bp, &bufavail) ==
+		    (size_t)-1 &&
 		    errno != E2BIG && 0 < bufavail) {
 			*bp++ = '?';
 			ip++;
@@ -133,7 +137,7 @@ util_iconvert_(const char *in_str, const char *from, const char *to)
 		out_pos += count;
 		op += count;
 		*op = '\0';
-	}
+	} while (!at_end);
 
 	if (iconv_close(cd) == -1) {
 		log_syserr(ERROR, errno, "iconv_close");

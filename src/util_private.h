@@ -22,6 +22,9 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 
+#ifdef HAVE_ICONV
+# include <iconv.h>
+#endif
 #include <langinfo.h>
 #include <stdio.h>
 
@@ -41,6 +44,10 @@ struct util_libc {
 	FILE *	(*popen)(const char *, const char *);
 	char *	(*nl_langinfo)(nl_item);
 	int	(*open)(const char *, int, ...);
+#ifdef HAVE_ICONV
+	size_t	(*iconv)(iconv_t, ICONV_CONST char **, size_t *, char **,
+		    size_t *);
+#endif
 };
 
 #ifdef EZ_TEST_HOOKS

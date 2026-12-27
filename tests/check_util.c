@@ -508,6 +508,60 @@ START_TEST(test_util_charset_conversion)
 }
 END_TEST
 
+#ifdef HAVE_ICONV
+/* A stateful conversion keeps a character until it knows the next one. */
+static size_t
+hold_back_iconv_(iconv_t cd, ICONV_CONST char **in, size_t *in_left,
+    char **out, size_t *out_left)
+{
+	static char	held;
+
+	(void)cd;
+	if (NULL == in) {
+		if ('\0' != held) {
+			*(*out)++ = held;
+			(*out_left)--;
+		}
+		held = '\0';
+		return (0);
+	}
+	for (; 0 < *in_left; (*in)++, (*in_left)--) {
+		if ('\0' != held) {
+			if (0 == *out_left) {
+				errno = E2BIG;
+				return ((size_t)-1);
+			}
+			*(*out)++ = held;
+			(*out_left)--;
+		}
+		held = **in;
+	}
+
+	return (0);
+}
+
+START_TEST(test_util_charset_conversion_holds_back)
+{
+	const size_t	 lengths[] = {
+				0, 1, 2, BUFSIZ - 1, BUFSIZ, BUFSIZ + 1
+			 };
+	char		 in[BUFSIZ + 2] = "";
+	char		*str;
+	size_t		 i;
+
+	hooks_codeset("UTF-8");
+	util_libc.iconv = hold_back_iconv_;
+	for (i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+		memset(in, 'a', lengths[i]);
+		str = util_char2utf8(in);
+		ck_assert_uint_eq(strlen(str), lengths[i]);
+		ck_assert(0 == strcmp(str, in));
+		xfree(str);
+	}
+}
+END_TEST
+#endif /* HAVE_ICONV */
+
 START_TEST(test_util_charset_conversion_long)
 {
 	char		 latin1[2 * BUFSIZ + 1];
@@ -911,6 +965,9 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_charset_unknown);
 	tcase_add_test(tc_util, test_util_utf82char_chunk_boundary);
 	tcase_add_test(tc_util, test_util_charset_conversion);
+#ifdef HAVE_ICONV
+	tcase_add_test(tc_util, test_util_charset_conversion_holds_back);
+#endif
 	tcase_add_test(tc_util, test_util_charset_conversion_long);
 	tcase_add_test(tc_util, test_util_expand_words);
 	tcase_add_test(tc_util, test_util_shellquote);
