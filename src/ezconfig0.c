@@ -632,6 +632,7 @@ freeConfig(EZCONFIG *cfg)
 		return;
 
 	free(cfg->URL);
+	free(cfg->username);
 	free(cfg->password);
 	free(cfg->format);
 	free(cfg->fileName);
