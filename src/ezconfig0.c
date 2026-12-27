@@ -32,6 +32,7 @@
 #include "ezconfig0.h"
 #include "log.h"
 #include "util.h"
+#include "xalloc.h"
 
 #include <libxml/parser.h>
 
@@ -132,7 +133,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.URL = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.URL = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -145,7 +146,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.username = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.username = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -158,7 +159,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.password = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.password = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -173,7 +174,7 @@ parseConfig(const char *fileName)
 				unsigned char *p;
 
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.format = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.format = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 				for (p = (unsigned char *)ezConfig.format; *p != '\0'; p++)
 					*p = (unsigned char)toupper(*p);
@@ -194,7 +195,7 @@ parseConfig(const char *fileName)
 					config_error++;
 					continue;
 				}
-				ezConfig.fileName = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.fileName = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -213,7 +214,7 @@ parseConfig(const char *fileName)
 					config_error++;
 					continue;
 				}
-				ezConfig.metadataProgram = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.metadataProgram = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -228,7 +229,7 @@ parseConfig(const char *fileName)
 				unsigned int	ret;
 
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.metadataFormat = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.metadataFormat = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 				if ((ret = checkFormatLine(ezConfig.metadataFormat,
 							   fileName, xmlGetLineNo(cur)))
@@ -356,7 +357,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverName = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverName = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -369,7 +370,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverURL = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverURL = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -382,7 +383,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverGenre = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverGenre = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -395,7 +396,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverDescription = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverDescription = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -408,7 +409,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverBitrate = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverBitrate = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -422,7 +423,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverChannels = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverChannels = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -435,7 +436,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverSamplerate = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverSamplerate = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -448,7 +449,7 @@ parseConfig(const char *fileName)
 			}
 			if (cur->xmlChildrenNode != NULL) {
 				ls_xmlContentPtr = xmlNodeListGetString(doc, cur->xmlChildrenNode, 1);
-				ezConfig.serverQuality = strdup(STD_CHAR(ls_xmlContentPtr));
+				ezConfig.serverQuality = xstrdup(STD_CHAR(ls_xmlContentPtr));
 				xmlFree(ls_xmlContentPtr);
 			}
 		}
@@ -507,7 +508,13 @@ parseConfig(const char *fileName)
 					xmlNodePtr	 cur3;
 					FORMAT_ENCDEC	*pformatEncDec;
 
-					pformatEncDec = calloc(1UL, sizeof(FORMAT_ENCDEC));
+					if (MAX_FORMAT_ENCDEC <= ezConfig.numEncoderDecoders) {
+						log_error("%s[%ld]: Error: Cannot have more than %d <encdec> elements\n",
+						    fileName, xmlGetLineNo(cur2), MAX_FORMAT_ENCDEC);
+						config_error++;
+						break;
+					}
+					pformatEncDec = xcalloc(1UL, sizeof(FORMAT_ENCDEC));
 
 					for (cur3 = cur2->xmlChildrenNode;
 					     cur3 != NULL; cur3 = cur3->next) {
@@ -522,7 +529,7 @@ parseConfig(const char *fileName)
 								unsigned char *p;
 
 								ls_xmlContentPtr = xmlNodeListGetString(doc, cur3->xmlChildrenNode, 1);
-								pformatEncDec->format = strdup(STD_CHAR(ls_xmlContentPtr));
+								pformatEncDec->format = xstrdup(STD_CHAR(ls_xmlContentPtr));
 								xmlFree(ls_xmlContentPtr);
 								for (p = (unsigned char *)pformatEncDec->format; *p != '\0'; p++)
 									*p = (unsigned char)toupper(*p);
@@ -539,7 +546,7 @@ parseConfig(const char *fileName)
 								unsigned char *p;
 
 								ls_xmlContentPtr = xmlNodeListGetString(doc, cur3->xmlChildrenNode, 1);
-								pformatEncDec->match = strdup(STD_CHAR(ls_xmlContentPtr));
+								pformatEncDec->match = xstrdup(STD_CHAR(ls_xmlContentPtr));
 								xmlFree(ls_xmlContentPtr);
 								for (p = (unsigned char *)pformatEncDec->match; *p != '\0'; p++)
 									*p = (unsigned char)tolower(*p);
@@ -556,7 +563,7 @@ parseConfig(const char *fileName)
 								unsigned int	ret;
 
 								ls_xmlContentPtr = xmlNodeListGetString(doc, cur3->xmlChildrenNode, 1);
-								pformatEncDec->decoder = strdup(STD_CHAR(ls_xmlContentPtr));
+								pformatEncDec->decoder = xstrdup(STD_CHAR(ls_xmlContentPtr));
 								xmlFree(ls_xmlContentPtr);
 								if ((ret = checkDecoderLine(pformatEncDec->decoder,
 											    fileName, xmlGetLineNo(cur3)))
@@ -577,7 +584,7 @@ parseConfig(const char *fileName)
 								unsigned int	ret;
 
 								ls_xmlContentPtr = xmlNodeListGetString(doc, cur3->xmlChildrenNode, 1);
-								pformatEncDec->encoder = strdup(STD_CHAR(ls_xmlContentPtr));
+								pformatEncDec->encoder = xstrdup(STD_CHAR(ls_xmlContentPtr));
 								xmlFree(ls_xmlContentPtr);
 								if ((ret = checkEncoderLine(pformatEncDec->encoder,
 											    fileName, xmlGetLineNo(cur3)))

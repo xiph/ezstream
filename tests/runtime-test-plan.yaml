@@ -957,6 +957,17 @@ scenarios:
         entries: ["VORBIS/.ogg/d1/e1"]
         run: "with <enable>0</enable>"
         expect: "the stream has no encoder; e1 is kept; no warning"
+      - id: most-entries
+        format: VORBIS
+        entries: "15, from VORBIS/.x1/d1/e1 to VORBIS/.x15/d15/e15"
+        expect: "the stream uses e1; all 15 encoders are kept"
+      - id: too-many-entries
+        format: VORBIS
+        entries: "16, as in most-entries"
+        expect:
+          exit: 1
+          stdout: ""
+          log_count: {"Cannot have more than 15 <encdec> elements": 1}
       - id: stream-format-missing
         format: "-"
         entries: ["VORBIS/.ogg/d1/e1"]
