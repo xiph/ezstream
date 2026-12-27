@@ -5718,6 +5718,17 @@ START_TEST(test_intake_streams_join_dropped)
 		{ "track 2", "hang-up" },
 		{ NULL, NULL }
 	};
+	const struct script_step	lost_again[] = {
+		TOLD,
+		{ "33000", "2 lost" },
+		{ "34000", "stopped" },
+		{ "35200", "2 connected" },
+		{ "36000", "2 lost" },
+		{ "37000", "continues" },
+		{ "38000", "2 connected" },
+		{ "44000", "hang-up" },
+		{ NULL, NULL }
+	};
 
 	use_steps_();
 	run_steps_(60, skipped);
@@ -5732,6 +5743,8 @@ START_TEST(test_intake_streams_join_dropped)
 	run_steps_(60, too_late);
 	ck_assert_int_eq(count_("2 encode " PREFIX "b\n"), 1);
 	expect_part_("\n36400" BACK("3.4"));
+	run_steps_(60, lost_again);
+	expect_part_("\n43200" BACK("10.2"));
 }
 END_TEST
 

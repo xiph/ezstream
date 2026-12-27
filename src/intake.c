@@ -902,6 +902,7 @@ intake_join_(struct intake *s, size_t i, long long now)
 	stream->is_joining = 0;
 	intake_take_output_(s, i);
 	if (!intake_can_join_(s, stream, now)) {
+		intake_close_(&stream->fd);
 		(void)close(join);
 		program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
 		return;
