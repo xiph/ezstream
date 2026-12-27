@@ -750,8 +750,9 @@ stand_in_(int argc, char *argv[])
 			report_peers_();
 		else
 			(void)stream_stand_in_(what);
-		streamer_exit(peers, num_peers);
+		streamer_exit(&worker, peers, num_peers);
 		peers = NULL;
+		memset(&worker, 0, sizeof(worker));
 		return (0);
 	}
 	if (STREAMER_STREAM == requested)

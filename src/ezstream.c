@@ -114,7 +114,7 @@ run_intake(char *argv[])
 	log_set_verbosity(cfg_get_program_verbosity());
 
 	ret = intake_run(streams, num, &worker);
-	streamer_exit(streams, num);
+	streamer_exit(&worker, streams, num);
 
 	return (ez_shutdown(ret));
 }
@@ -137,7 +137,7 @@ run_stream(char *argv[])
 		ret = sender_run(stream, &intake->channel, &worker);
 	stream_destroy(&stream);
 	stream_exit();
-	streamer_exit(intake, num);
+	streamer_exit(&worker, intake, num);
 
 	return (ez_shutdown(ret));
 }
@@ -174,5 +174,10 @@ main(int argc, char *argv[])
 	    0 > cmdline_parse(argc, argv, &ret))
 		return (ez_shutdown(ret));
 
-	return (is_worker ? run_worker(path, cfg_fd) : run_control(argv));
+	if (!is_worker)
+		return (run_control(argv));
+	ret = run_worker(path, cfg_fd);
+	xfree(argv);
+
+	return (ret);
 }

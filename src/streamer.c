@@ -758,7 +758,7 @@ streamer_init(char *argv[], struct imsgbuf *worker,
 }
 
 void
-streamer_exit(struct streamer_peer *peers, int num)
+streamer_exit(struct imsgbuf *worker, struct streamer_peer *peers, int num)
 {
 	int	i;
 
@@ -767,4 +767,5 @@ streamer_exit(struct streamer_peer *peers, int num)
 		xfree(peers[i].stream);
 	}
 	xfree(peers);
+	imsgbuf_clear(worker);
 }

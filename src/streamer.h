@@ -72,6 +72,6 @@ int	streamer_run(const char *, const char *const *, size_t);
 enum streamer_role
 	streamer_requested(int, char *[]);
 int	streamer_init(char *[], struct imsgbuf *, struct streamer_peer **);
-void	streamer_exit(struct streamer_peer *, int);
+void	streamer_exit(struct imsgbuf *, struct streamer_peer *, int);
 
 #endif /* EZ_STREAMER_H */
