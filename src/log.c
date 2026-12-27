@@ -22,6 +22,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
 
@@ -32,17 +33,93 @@
 static const
 #endif
 struct log_libc	 log_libc = {
-	vsyslog
+	vsyslog,
+	calloc
 };
 
 static unsigned int	log_verbosity_;
 
+static size_t	log_control_(const char *);
+static char *	log_escape_(const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 1, 0);
+static void	log_send_(int, const char *, ...)
+    ATTRIBUTE_FORMAT(printf, 2, 3);
 static int	log_(enum log_levels, const char *, ...)
     ATTRIBUTE_NONNULL(2)
     ATTRIBUTE_FORMAT(printf, 2, 3);
 static int	vlog_(enum log_levels, const char *, va_list)
     ATTRIBUTE_NONNULL(2)
     ATTRIBUTE_FORMAT(printf, 2, 0);
+
+/*
+ * How many bytes a control character has that begins there, or 0. The locale
+ * can't tell, because terminals use UTF-8 in the C locale, too.
+ */
+static size_t
+log_control_(const char *text)
+{
+	const unsigned char	c = (unsigned char)text[0];
+
+	if (0x20 > c || 0x7f == c)
+		return (1);
+	if (0xc2 == c && 0x80 == (0xe0 & (unsigned char)text[1]))
+		return (2);
+
+	return (0);
+}
+
+/* NULL if there is nothing to escape. */
+static char *
+log_escape_(const char *fmt, va_list ap)
+{
+	va_list 	 ap2;
+	char		*text, *in, *out;
+	size_t		 size, left = 0;
+	int		 len;
+
+	va_copy(ap2, ap);
+	len = vsnprintf(NULL, 0, fmt, ap2);
+	va_end(ap2);
+	if (0 > len)
+		return (NULL);
+	size = (size_t)len + 1;
+	text = log_libc.calloc(size, 5);
+	if (NULL == text) {
+		/* xcalloc() would log this, and end up here again. */
+		log_send_(LOG_ALERT, "out of memory");
+		exit(1);
+	}
+
+	/* A byte becomes four at most, so what is written never gets there. */
+	in = &text[4 * size];
+	(void)vsnprintf(in, size, fmt, ap);
+	for (out = text; '\0' != *in; in++) {
+		if (0 == left)
+			left = log_control_(in);
+		if (0 == left)
+			*out++ = *in;
+		else {
+			out += snprintf(out, 5, "\\%03o", (unsigned char)*in);
+			left--;
+		}
+	}
+	*out = '\0';
+	if (len < out - text)
+		return (text);
+	free(text);
+
+	return (NULL);
+}
+
+static void
+log_send_(int priority, const char *fmt, ...)
+{
+	va_list	ap;
+
+	va_start(ap, fmt);
+	log_libc.vsyslog(priority, fmt, ap);
+	va_end(ap);
+}
 
 static int
 log_(enum log_levels lvl, const char *fmt, ...)
@@ -61,6 +138,7 @@ static int
 vlog_(enum log_levels lvl, const char *fmt, va_list ap)
 {
 	va_list ap2;
+	char	*text;
 	int	p;
 
 	switch (lvl) {
@@ -92,8 +170,13 @@ vlog_(enum log_levels lvl, const char *fmt, va_list ap)
 	};
 
 	va_copy(ap2, ap);
-	log_libc.vsyslog(p, fmt, ap2);
+	text = log_escape_(fmt, ap2);
 	va_end(ap2);
+	if (NULL != text)
+		log_send_(p, "%s", text);
+	else
+		log_libc.vsyslog(p, fmt, ap);
+	free(text);
 
 	return (1);
 }

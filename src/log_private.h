@@ -18,12 +18,14 @@
 #define EZ_LOG_PRIVATE_H
 
 #include <stdarg.h>
+#include <stddef.h>
 
 #include "attributes.h"
 
 struct log_libc {
 	void	(*vsyslog)(int, const char *, va_list)
 		    ATTRIBUTE_FORMAT(printf, 2, 0);
+	void *	(*calloc)(size_t, size_t);
 };
 
 #ifdef EZ_TEST_HOOKS

@@ -1,13 +1,21 @@
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <unistd.h>
+#include <wchar.h>
 
 #include <check.h>
 
+#include "attributes.h"
 #include "log.h"
+#include "log_private.h"
 
 #include "hooks.h"
+
+static void	note_out_of_memory_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
 
 Suite * log_suite(void);
 void	setup_checked(void);
@@ -97,6 +105,114 @@ START_TEST(test_log_messages)
 }
 END_TEST
 
+/* What it shows can't control the terminal, and everything else stays. */
+START_TEST(test_log_control_characters)
+{
+	const struct {
+		const char	*text;
+		const char	*logged;
+	}		 texts[] = {
+		{ "\033[31mred\033]0;title\007",
+		    "\\033[31mred\\033]0;title\\007" },
+		{ "one\ntwo\tthree\r", "one\\012two\\011three\\015" },
+		{ "\001\037 ~\177", "\\001\\037 ~\\177" },
+		{ "\302\200\302\233\302\237",
+		    "\\302\\200\\302\\233\\302\\237" },
+		{ "\302\177", "\302\\177" },
+		{ "\302\240", "\302\240" },
+		{ "\303\204\303\233 \342\200\223",
+		    "\303\204\303\233 \342\200\223" },
+		{ "\304\233\302", "\304\233\302" },
+		{ "%s%n\033%d", "%s%n\\033%d" },
+		{ "C:\\033\\", "C:\\033\\" },
+		{ "", "" }
+	};
+	char		 text[5001], expected[4 * sizeof(text)];
+	size_t		 i;
+
+	hooks_capture_log();
+	for (i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+		ck_assert_int_eq(log_error("%s", texts[i].text), 1);
+		ck_assert_str_eq(hooks_logged(), texts[i].logged);
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	}
+	ck_assert_int_eq(log_warning("%s (%d): %s", "\033", 5, "\n"), 1);
+	ck_assert_str_eq(hooks_logged(), "\\033 (5): \\012");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
+	ck_assert_int_eq(log_syserr(ALERT, EINVAL, "\033"), 1);
+	ck_assert_int_eq(strncmp(hooks_logged(), "\\033: ", 6), 0);
+
+	memset(text, '\033', sizeof(text) - 1);
+	text[sizeof(text) - 1] = '\0';
+	for (i = 0; i < sizeof(text) - 1; i++)
+		memcpy(&expected[4 * i], "\\033", 5);
+	ck_assert_int_eq(log_error("%s", text), 1);
+	ck_assert_int_eq(strcmp(hooks_logged(), expected), 0);
+}
+END_TEST
+
+static int	num_logged;
+
+static void
+count_log_(int priority, const char *fmt, va_list ap)
+{
+	(void)fmt;
+	(void)ap;
+	ck_assert_int_eq(priority, LOG_ALERT);
+	num_logged++;
+}
+
+/* libc can't format it, and may say so. */
+START_TEST(test_log_invalid_text)
+{
+	const wchar_t	invalid[] = { 0x7ffffff0, 0 };
+
+	hooks_capture_log();
+	log_libc.vsyslog = count_log_;
+	num_logged = 0;
+	ck_assert_int_eq(log_alert("%ls", invalid), 1);
+	ck_assert_int_eq(num_logged, 1);
+}
+END_TEST
+
+static void *
+no_memory_(size_t num, size_t size)
+{
+	(void)num;
+	(void)size;
+
+	return (NULL);
+}
+
+static void
+note_out_of_memory_(int priority, const char *fmt, va_list ap)
+{
+	char	text[32];
+
+	(void)vsnprintf(text, sizeof(text), fmt, ap);
+	if (LOG_ALERT != priority || 0 != strcmp(text, "out of memory"))
+		_exit(3);
+	num_logged++;
+}
+
+static void
+expect_one_(void)
+{
+	if (1 != num_logged)
+		_exit(2);
+}
+
+START_TEST(test_log_out_of_memory)
+{
+	hooks_capture_log();
+	log_libc.calloc = no_memory_;
+	log_libc.vsyslog = note_out_of_memory_;
+	num_logged = 0;
+	ck_assert_int_eq(atexit(expect_one_), 0);
+	(void)log_error("%s", "another text");
+}
+END_TEST
+
 Suite *
 log_suite(void)
 {
@@ -109,6 +225,8 @@ log_suite(void)
 	tcase_add_checked_fixture(tc_log, setup_checked, teardown_checked);
 	tcase_add_test(tc_log, test_log);
 	tcase_add_test(tc_log, test_log_messages);
+	tcase_add_test(tc_log, test_log_control_characters);
+	tcase_add_test(tc_log, test_log_invalid_text);
 	suite_add_tcase(s, tc_log);
 
 	return (s);
@@ -138,6 +256,13 @@ main(void)
 
 	s = log_suite();
 	sr = srunner_create(s);
+	if (CK_NOFORK != srunner_fork_status(sr)) {
+		TCase	*tc_exit;
+
+		tc_exit = tcase_create("LogExit");
+		tcase_add_exit_test(tc_exit, test_log_out_of_memory, 1);
+		suite_add_tcase(s, tc_exit);
+	}
 
 	srunner_run_all(sr, CK_NORMAL);
 	num_failed = srunner_ntests_failed(sr);
