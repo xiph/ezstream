@@ -2119,6 +2119,47 @@ scenarios:
             "not done 8 seconds after": 0}
           server: "the first receives exactly both tracks, the second one the
             second track, in sync"
+      - id: copy-catches-up
+        config:
+          stream: "MP3, without an encoder"
+          more_streams: "two at the second server, with an encoder that writes
+            the raw audio unchanged; three at the first server, with one that
+            reads the file itself. All of them MP3"
+        files: {list.m3u: "{media:noise14.mp3}\n{media:noise3.mp3}\n"}
+        run: {server: "small_buffers; reads nothing from second 1.5 to 12.5"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2, "late; going on without it": 0}
+          server: "all three receive exactly both tracks on one connection. The
+            second one begins after 14 s, for all within 0.5 s"
+          notes: "a stream that the decoder feeds is left out after 8 s, see
+            server-stuck-within-track"
+      - id: copy-late-at-the-end
+        config: "as copy-catches-up"
+        files: {list.m3u: "{media:noise14.mp3}"}
+        run: {server: "small_buffers; reads nothing from second 1.5 to 18"}
+        expect:
+          exit: 0
+          log_count: {"stream: default: late; going on without it": 1,
+            "stream: three: late; going on without it": 1,
+            "ending without it": 0}
+          server: "all three receive exactly the track. The second one's
+            connection is closed before the first server reads again"
+          duration_s: "less than 1.5 after the first server reads again"
+      - id: copy-stuck-alone
+        config: "as copy-catches-up, with two only, which has no encoder"
+        files: {list.m3u: "{media:noise14.mp3}\n{media:noise3.mp3}\n"}
+        run:
+          server: "closes the first connection after 20000 bytes"
+          second_server: "small_buffers; reads nothing from the moment when
+            default waits for the next track until that has begun"
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 2,
+            "stream: default: waiting for the next track: ": 1,
+            "stream: two: late; going on without it": 1}
+          server: "the first receives exactly the second track on its second
+            connection, 8 to 11.5 s after the second one has stopped reading"
       - id: other-intake
         config:
           intake: "as above, with <name>default</name>"

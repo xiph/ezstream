@@ -4622,6 +4622,193 @@ START_TEST(test_intake_kinds_return)
 }
 END_TEST
 
+/* It holds up nobody, so it can catch up, but not beyond the track's end. */
+START_TEST(test_intake_kinds_late)
+{
+	const struct script_step	catches_up[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 stuck" },
+		{ "15000", "2 on time" },
+		{ "16000", "ended at 16000" },
+		{ "16000", "2 ended at 16000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	too_late[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 stuck" },
+		{ "12000", "ended at 12000" },
+		{ "13000", "2 ended at 3000" },
+		{ "16000", "ended at 16000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	last[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 stuck" },
+		{ "12000", "ended at 12000" },
+		{ "19000", "2 ended at 12000" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_(_i ? "fr" : "fc");
+	write_list_("ab");
+	run_through_(catches_up);
+	expect_nowhere_(LATE("second"));
+	expect_nowhere_("2 < skip");
+	expect_part_(" 2 < track [   2/2   ] ");
+
+	write_list_("abc");
+	run_through_(too_late);
+	expect_part_("\n12000 > ended at 12000\n12000" LATE("second"));
+	expect_part_("\n12000 2 < skip\n");
+	expect_part_("\n16000" BACK("4.0"));
+
+	write_list_("a");
+	run_through_(last);
+	expect_part_("\n12000 > ended at 12000\n12000" LATE("second"));
+	expect_nowhere_("2 < skip");
+	expect_part_("\n12000 < end\n19000 > 2 ended at 12000\n");
+}
+END_TEST
+
+/* Nobody has to go on, so they get as long as one stream alone. */
+START_TEST(test_intake_kinds_all_late)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "stuck" },
+		{ "1000", "2 stuck" },
+		{ "60000", "ended at 60000" },
+		{ "60000", "2 ended at 60000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cr");
+	write_list_("ab");
+	run_through_(steps);
+	expect_nowhere_("going on without it");
+	expect_part_("\n60000 2 < track [   2/2   ] ");
+}
+END_TEST
+
+/*
+ * Somebody has to go on if a stream waits for the next track, and nobody is on
+ * time in this one.
+ */
+START_TEST(test_intake_kinds_late_alone)
+{
+	const struct script_step	stuck[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "2 connected" },
+		{ "3050", "stuck" },
+		{ "8000", "on time" },
+		{ "8050", "stuck" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	catches_up[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "2 connected" },
+		{ "3050", "stuck" },
+		{ "60000", "ended at 60000" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cr");
+	write_list_("ab");
+	run_through_(stuck);
+	expect_part_("\n8050 > stuck\n8100 < ask\n16200" LATE(CFG_DEFAULT));
+	expect_part_("\n16200 < skip\n");
+	expect_part_("\n16200" BACK("15.2"));
+	expect_nowhere_(CUT(CFG_DEFAULT));
+
+	/* In the last track, there is nothing to go on with. */
+	write_list_("a");
+	run_through_(catches_up);
+	expect_nowhere_("going on without it");
+	expect_nowhere_("< skip");
+
+	use_pick_("a", 0);
+	run_through_(catches_up);
+	expect_nowhere_("going on without it");
+	ck_assert_int_eq(count_(" pick\n"), 2);
+	use_pick_("ab", 0);
+	run_through_(stuck);
+	expect_part_("\n16200 pick\n16200" LATE(CFG_DEFAULT));
+	expect_part_("\n16200 < skip\n");
+	ck_assert_int_eq(count_(" pick\n"), 2);
+}
+END_TEST
+
+/* Nobody is late before the track has started. */
+START_TEST(test_intake_kinds_slow_start)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "20000", "ended at 20000" },
+		{ "20000", "2 ended at 20000" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cr");
+	use_pick_("a", 0);
+	use_queries_(NULL, 9000);
+	run_through_(steps);
+	expect_part_("\n20000 > 2 ended at 20000\n20000 pick\n");
+	ck_assert_int_eq(count_(" pick\n"), 2);
+}
+END_TEST
+
+/* As long as another one plays, that one will be through. */
+START_TEST(test_intake_kinds_late_next_to_another)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "1000", "2 lost" },
+		{ "2000", "2 connected" },
+		{ "3050", "stuck" },
+		{ "20000", "3 ended at 20000" },
+		{ "track 3", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	away[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "3050", "stuck" },
+		{ "60000", "on time" },
+		{ "61000", "ended at 61000" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("crr");
+	write_list_("ab");
+	run_through_(steps);
+	expect_part_("\n20000 > 3 ended at 20000\n20000" LATE(CFG_DEFAULT));
+	ck_assert_int_eq(count_("going on without it"), 1);
+
+	/* One without a connection doesn't wait for the next track. */
+	use_kinds_("cr");
+	run_through_(away);
+	expect_nowhere_("going on without it");
+}
+END_TEST
+
 /* Its place in the track can't be known, so no decoder has to go on for it. */
 START_TEST(test_intake_kinds_no_decoder)
 {
@@ -6144,6 +6331,7 @@ static struct {
 	long long	 next;		/* of the next one, or 0 */
 	int		 is_late;	/* for that, after a cut */
 	long		 waits_since;	/* a stream for another, or -1 */
+	long		 held_up_since;	/* one that isn't through, or -1 */
 	int		 is_skipped;
 	int		 is_cut;	/* for those that have more of it */
 	int		 is_announced;	/* in the log, with or without one */
@@ -6356,6 +6544,37 @@ model_waited_ms_(size_t i)
 	return (0 > since ? -1 : script_now() - since);
 }
 
+/* One that waits for the next track, while all that play this one are busy. */
+static void
+model_note_held_up_(void)
+{
+	size_t	i;
+	int	num_busy = 0, num_waiting = 0, num_playing = 0;
+
+	for (i = 0; i < num_streams; i++) {
+		num_playing += model_is_waited_for_(i);
+		num_busy += model_is_waited_for_(i) &&
+		    0 < model_late_ms_(i);
+		num_waiting += model.streams[i].is_connected &&
+		    !model.streams[i].is_left_out && !model_is_waited_for_(i);
+	}
+	if (0 == num_waiting || 0 == num_busy || num_playing != num_busy)
+		model.held_up_since = -1;
+	else if (0 > model.held_up_since)
+		model.held_up_since = script_now();
+}
+
+/* How long the track has been waiting for it, or others, if it can catch up. */
+static long
+model_lagging_ms_(size_t i)
+{
+	if (model_is_fed_(i))
+		return (model_late_ms_(i));
+
+	return (0 > model.held_up_since ? 0 :
+	    script_now() - model.held_up_since);
+}
+
 /* It may have said that it is on time, and been stuck just after. */
 static void
 model_check_late_(size_t i)
@@ -6364,7 +6583,8 @@ model_check_late_(size_t i)
 
 	if (SYNC_MS + grace < late && grace < model_waited_ms_(i))
 		model.mistake = "the others still wait for a stuck stream";
-	else if (LAG_MS + grace < late)
+	else if (LAG_MS + (model_is_fed_(i) ? 1 : 2) * grace <
+	    model_lagging_ms_(i))
 		model.mistake = "the track still waits for a stuck stream";
 }
 
@@ -6430,7 +6650,7 @@ model_leave_out_(const char *name)
 
 	while (0 != strcmp(name, stream_names[i]))
 		i++;
-	if (LAG_MS > model_late_ms_(i) &&
+	if (LAG_MS > model_lagging_ms_(i) &&
 	    (SYNC_MS > model_late_ms_(i) || 0 > model_waited_ms_(i)))
 		model.mistake = "a stream was left out that isn't late";
 	model_check_late_(i);
@@ -6935,6 +7155,7 @@ model_look_(void)
 		model_look_at_stream_(i);
 	}
 	model_note_blocking_();
+	model_note_held_up_();
 	model_check_decoder_();
 	model_check_joins_();
 	model_check_picks_();
@@ -7168,6 +7389,11 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_kinds);
 	tcase_add_loop_test(tc_intake, test_intake_kinds_three_lengths, 0, 2);
 	tcase_add_loop_test(tc_intake, test_intake_kinds_return, 0, 3);
+	tcase_add_loop_test(tc_intake, test_intake_kinds_late, 0, 2);
+	tcase_add_test(tc_intake, test_intake_kinds_all_late);
+	tcase_add_test(tc_intake, test_intake_kinds_late_alone);
+	tcase_add_test(tc_intake, test_intake_kinds_slow_start);
+	tcase_add_test(tc_intake, test_intake_kinds_late_next_to_another);
 	tcase_add_test(tc_intake, test_intake_kinds_no_decoder);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails_meanwhile);

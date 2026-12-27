@@ -370,8 +370,14 @@ Once one of them is through with a track, the others get 8 seconds for what they
 have left of it.
 Then the rest is cut, if another track follows.
 .Pp
-A stream that has lost its connection or fallen behind returns within the track
-if it reencodes the output of a decoder, and with the next track otherwise.
+A stream that has lost its connection returns within the track if it reencodes
+the output of a decoder, and with the next track otherwise.
+.Pp
+If a server doesn't keep up for 8 seconds, a stream that reencodes the output of
+a decoder skips what it has missed.
+Any other stream catches up, but loses what it has left once another stream is
+through with the track.
+After the last track, it gets 8 more seconds for that.
 .Pp
 Default:
 .Ar default

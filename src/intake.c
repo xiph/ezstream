@@ -155,7 +155,7 @@ struct intake {
 	long long	 start; /* of the track, or 0 if it isn't known */
 	long long	 next;	/* when the next one starts, or 0 */
 	long long	 asked_at;	/* all of them, in ms */
-	long long	 waits_since;	/* a stream that is through, or 0 */
+	long long	 waits_since;	/* a stream, for the next one, or 0 */
 	int		 is_cut;	/* the track, for those that aren't */
 
 	const char	*entry;		/* of the playlist, that plays */
@@ -211,6 +211,7 @@ static void	intake_go_on_without_(struct intake *, size_t);
 static int	intake_is_program_(const struct intake *);
 static int	intake_is_followed_(const struct intake *);
 static int	intake_can_look_(const struct intake *);
+static int	intake_is_held_up_(const struct intake *);
 static int	intake_has_waited_(struct intake *, long long);
 static void	intake_cut_(struct intake *, size_t);
 static void	intake_question_(struct intake *);
@@ -731,11 +732,30 @@ intake_can_look_(const struct intake *s)
 	    !s->has_looked && (s->reread || intake_is_program_(s)));
 }
 
+/* A stream waits for the next track, and all that play this one are late. */
+static int
+intake_is_held_up_(const struct intake *s)
+{
+	const struct intake_stream	*stream;
+	size_t				 i;
+	int				 num_late = 0, num_waiting = 0;
+
+	for (i = 0; i < s->num_streams; i++) {
+		stream = &s->streams[i];
+		if (stream->is_waited_for && 0 == stream->asked_at)
+			return (0);
+		num_late += stream->is_waited_for;
+		num_waiting += stream->is_connected && !stream->has_track;
+	}
+
+	return (0 < num_late && 0 < num_waiting);
+}
+
 /* A stream may only tell that it is through long after its audio has ended. */
 static int
 intake_has_waited_(struct intake *s, long long since)
 {
-	if (since > s->asked_at)
+	if (since > s->asked_at && !intake_is_held_up_(s))
 		s->waits_since = 0;
 	else if (0 == s->waits_since)
 		s->waits_since = s->asked_at;
@@ -773,20 +793,18 @@ intake_question_(struct intake *s)
 		stream = &s->streams[i];
 		if (!stream->is_waited_for)
 			continue;
-		if (must_cut && !stream->is_skipped) {
+		late = 0 == stream->asked_at ? 0 :
+		    s->asked_at - stream->asked_at;
+		if (STREAMER_LAG_S * 1000 <= late &&
+		    (must_cut || intake_gets_raw_audio_(stream))) {
+			intake_go_on_without_(s, i);
+			intake_skip_(stream);
+		} else if (must_cut && !stream->is_skipped) {
 			intake_cut_(s, i);
-			continue;
-		}
-		if (0 == stream->asked_at) {
+		} else if (0 == stream->asked_at) {
 			stream->asked_at = s->asked_at;
 			child_compose(stream->channel, SENDER_ASK, 0, -1,
 			    NULL, 0);
-			continue;
-		}
-		late = s->asked_at - stream->asked_at;
-		if (STREAMER_LAG_S * 1000 <= late) {
-			intake_go_on_without_(s, i);
-			intake_skip_(stream);
 		} else if (since <= s->asked_at && INTAKE_SYNC_MS <= late)
 			intake_go_on_without_(s, i);
 	}
