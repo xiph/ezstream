@@ -2197,6 +2197,20 @@ scenarios:
       server: "receives exactly the three files"
       duration_s: "about 2: the second one is sent at once"
 
+  - id: example-ogg-mp3
+    title: Two streams on one server play a playlist program's tracks as Ogg and MP3
+    status: expected
+    config: "examples/ezstream-ogg-mp3.xml, with <port>{port}</port> added to the
+      server and <stream_once>Yes</stream_once> to the intake, whose program
+      is {dir}/play.sh"
+    files: {play.sh: "names {media:tone4.opus}, then {media:b48.mp3}, then nothing"}
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 2, "running command: ": 6}
+      server: "one connection for /radio.ogg, which gets Ogg, and one for
+        /radio.mp3, which gets MP3 and the second track's title; 44.1 kHz and
+        9 s each, although both files have 48 kHz"
+
   - id: encoder-format-mismatch
     title: An encoder whose format differs from the stream's is refused at startup
     refs: ["GH#45"]

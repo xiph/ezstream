@@ -6,6 +6,7 @@ dist_examples_DATA = \
 	ezstream-full.xml \
 	ezstream-metadata.xml \
 	ezstream-minimal.xml \
+	ezstream-ogg-mp3.xml \
 	ezstream-stdin.xml \
 	ezstream-video.xml \
 	metadata.txt \
