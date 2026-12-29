@@ -42,14 +42,14 @@
 #include "worker.h"
 #include "xalloc.h"
 
-static int	ez_shutdown(int);
-static int	run_control(char *[]);
-static int	run_worker(const char *, int);
-static int	run_intake(char *[]);
-static int	run_stream(char *[]);
+static int	ez_shutdown_(int);
+static int	run_control_(char *[]);
+static int	run_worker_(const char *, int);
+static int	run_intake_(char *[]);
+static int	run_stream_(char *[]);
 
 static int
-ez_shutdown(int exitval)
+ez_shutdown_(int exitval)
 {
 	log_exit();
 	cfg_exit();
@@ -58,25 +58,25 @@ ez_shutdown(int exitval)
 }
 
 static int
-run_control(char *argv[])
+run_control_(char *argv[])
 {
 	int	cfg_fd;
 
 	if (0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())))
-		return (ez_shutdown(1));
+		return (ez_shutdown_(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
 	control_init();
 	if (0 > util_write_pid_file(cfg_get_program_pid_file())) {
 		log_syserr(ERROR, errno, cfg_get_program_pid_file());
-		return (ez_shutdown(1));
+		return (ez_shutdown_(1));
 	}
 
-	return (ez_shutdown(control_run(argv, cfg_fd)));
+	return (ez_shutdown_(control_run(argv, cfg_fd)));
 }
 
 static int
-run_worker(const char *path, int cfg_fd)
+run_worker_(const char *path, int cfg_fd)
 {
 	const char	**streams;
 	const char	 *errstr;
@@ -84,26 +84,26 @@ run_worker(const char *path, int cfg_fd)
 	int		  ret;
 
 	if (0 > parser_load(path, cfg_fd))
-		return (ez_shutdown(1));
+		return (ez_shutdown_(1));
 
 	log_set_verbosity(cfg_get_program_verbosity());
 
 	if (0 > cfg_check(&errstr)) {
 		log_error("%s: %s", cfg_get_program_config_file(), errstr);
-		return (ez_shutdown(2));
+		return (ez_shutdown_(2));
 	}
 
 	streams = programme_find_streams(&num);
 	if (NULL == streams)
-		return (ez_shutdown(1));
+		return (ez_shutdown_(1));
 	ret = streamer_run(path, streams, num);
 	xfree(streams);
 
-	return (ez_shutdown(ret));
+	return (ez_shutdown_(ret));
 }
 
 static int
-run_intake(char *argv[])
+run_intake_(char *argv[])
 {
 	struct imsgbuf		 worker;
 	struct streamer_peer	*streams;
@@ -111,17 +111,17 @@ run_intake(char *argv[])
 
 	if (0 > playlist_init() ||
 	    0 > (num = streamer_init(argv, &worker, &streams)))
-		return (ez_shutdown(1));
+		return (ez_shutdown_(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
 	ret = intake_run(streams, num, &worker);
 	streamer_exit(&worker, streams, num);
 
-	return (ez_shutdown(ret));
+	return (ez_shutdown_(ret));
 }
 
 static int
-run_stream(char *argv[])
+run_stream_(char *argv[])
 {
 	struct imsgbuf		 worker;
 	struct streamer_peer	*intake;
@@ -130,7 +130,7 @@ run_stream(char *argv[])
 
 	if (0 > (num = streamer_init(argv, &worker, &intake)) ||
 	    0 > stream_init())
-		return (ez_shutdown(1));
+		return (ez_shutdown_(1));
 	log_set_verbosity(cfg_get_program_verbosity());
 
 	stream = stream_create(intake->stream);
@@ -140,7 +140,7 @@ run_stream(char *argv[])
 	stream_exit();
 	streamer_exit(&worker, intake, num);
 
-	return (ez_shutdown(ret));
+	return (ez_shutdown_(ret));
 }
 
 int
@@ -163,27 +163,27 @@ main(int argc, char *argv[])
 	ret = 1;
 	if (0 > cfg_init() ||
 	    0 > log_init(util_get_progname(argv[0])))
-		return (ez_shutdown(ret));
+		return (ez_shutdown_(ret));
 	if (process_is_watcher(argc, argv))
-		return (ez_shutdown(process_watch()));
+		return (ez_shutdown_(process_watch()));
 	if (parser_is_requested(argc, argv))
-		return (ez_shutdown(parser_run(argv)));
+		return (ez_shutdown_(parser_run(argv)));
 	switch (streamer_requested(argc, argv)) {
 	case STREAMER_INTAKE:
-		return (run_intake(argv));
+		return (run_intake_(argv));
 	case STREAMER_STREAM:
-		return (run_stream(argv));
+		return (run_stream_(argv));
 	default:
 		break;
 	}
 
 	if (0 > (is_worker = worker_init(&argc, &argv, &path, &cfg_fd)) ||
 	    0 > cmdline_parse(argc, argv, &ret))
-		return (ez_shutdown(ret));
+		return (ez_shutdown_(ret));
 
 	if (!is_worker)
-		return (run_control(argv));
-	ret = run_worker(path, cfg_fd);
+		return (run_control_(argv));
+	ret = run_worker_(path, cfg_fd);
 	xfree(argv);
 
 	return (ret);
