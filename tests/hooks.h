@@ -12,6 +12,7 @@ const char *
 	hooks_logged(void);
 int	hooks_logged_priority(void);
 int	hooks_next_fd(void);
+int	hooks_is_null(int);
 int	hooks_exchange_settings(void);
 void	hooks_capture_stdout(const char *);
 char *	hooks_stdout(const char *);

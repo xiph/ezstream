@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #define PROCESS_PARENT_CHANNEL	(STDERR_FILENO + 1)
+#define PROCESS_NO_INPUT	(-1)
 
 struct process {
 	pid_t	pid;

@@ -490,6 +490,28 @@ scenarios:
           prog.sh: "prints stdin, then the path of {media:B.ogg}, then an
             empty line (end of the playlist), one line per call"
 
+  - id: file-by-name
+    title: A file name may lead to a descriptor that ezstream was started with
+    refs: ["bug log 32, 2026-12-29"]
+    status: expected
+    config: {intake: "<type>playlist</type><filename>/dev/stdin</filename><stream_once>Yes</stream_once>"}
+    files: {list: "{media:A.ogg}\n"}
+    run: "cat {dir}/list | {ezstream} -vv -c {dir}/ezstream.xml"
+    expect: {exit: 0, data: "A.ogg, whole", notes: "ezstream doesn't know such
+      names; it opens them like any other"}
+    variants:
+      - id: entry
+        config: {intake: "<type>playlist</type><filename>{dir}/names</filename><stream_once>Yes</stream_once>"}
+        files: {names: "/dev/stdin\n"}
+        run: {stdin: "{media:A.ogg}, as a file"}
+      - id: link
+        config: {intake: "<filename>{dir}/live.ogg</filename><stream_once>Yes</stream_once>"}
+        files: {live.ogg: "a symbolic link to /dev/stdin"}
+        run: {stdin: "{media:A.ogg}, as a file"}
+      - id: descriptor
+        config: {intake: "<type>playlist</type><filename>/dev/fd/7</filename><stream_once>Yes</stream_once>"}
+        run: "{ezstream} -vv -c {dir}/ezstream.xml 7<{dir}/list"
+
   - id: playlist-nothing-to-stream
     title: A pass that finds nothing to stream ends with exit 1, no spinning
     refs: [21f072a, 2a2357e]
@@ -2331,6 +2353,34 @@ scenarios:
           notes: "The parser reads both, and each stream's process its own.
             Control, watcher, worker and intake process never read one, nor
             does a program."
+
+  - id: handles
+    title: Every process of ezstream holds only the descriptors it needs
+    refs: ["multi-output story 12, part 12a"]
+    status: expected
+    config: "as in several-streams, without encoders, and with a metadata program"
+    run: "with a file as standard input; list the descriptors of every process
+      and program when it starts, and of ezstream's processes while both
+      streams play"
+    expect:
+      notes: "The worker holds standard input for the programs, and the intake
+        process because a playlist's names may lead there. Control and the
+        streams have /dev/null instead, once the worker runs. Every other
+        descriptor is a standard output, the log, a channel to a process that
+        is named, the server's connection, the track or a pipe of the worker's
+        own."
+    variants:
+      - id: stdin
+        config: {intake: "<type>stdin</type><stream_once>Yes</stream_once>"}
+        run: {stdin: "{media:tone60.ogg}, through a pipe"}
+        expect:
+          notes: "the stream has it, too, as its track"
+      - id: parser
+        run: "with a FIFO as configuration that nobody writes to; list them
+          while the parser waits"
+        expect:
+          notes: "the parser was started with the configuration, its channel,
+            standard output and standard error"
 
   - id: one-stream-stays-connected
     title: One stream alone keeps its connection, however long it is silent

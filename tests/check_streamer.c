@@ -203,11 +203,13 @@ servers_(void)
 static void
 report_settings_(void)
 {
-	char	input[16];
+	char	input[16] = "none";
 	ssize_t n;
 
-	n = read(STDIN_FILENO, input, sizeof(input) - 1);
-	input[0 < n ? n : 0] = '\0';
+	if (!hooks_is_null(STDIN_FILENO)) {
+		n = read(STDIN_FILENO, input, sizeof(input) - 1);
+		input[0 < n ? n : 0] = '\0';
+	}
 	log_error("%u, %s, %s%s", cfg_get_program_verbosity(), input,
 	    FD_CLOEXEC != fcntl(worker_signals_fd(), F_GETFD) ? "no signals" :
 	    "signals", servers_());
@@ -980,7 +982,7 @@ START_TEST(test_streamer_settings)
 
 	stream_does_("settings");
 	expect_end_("settings", 3, "intake: 3: 2, input, signals\n"
-	    "stream: 3: 2, , no signals, default:default\n"
+	    "stream: 3: 2, none, no signals, default:default\n"
 	    "stream: 3: a descriptor\n");
 
 	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);

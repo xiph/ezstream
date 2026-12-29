@@ -36,6 +36,7 @@
 #include "log.h"
 #include "process.h"
 #include "process_private.h"
+#include "util.h"
 #include "xalloc.h"
 
 #define PROCESS_GIVE_UP_S	2
@@ -220,7 +221,12 @@ process_exec_child_(const char *path, char *const argv[], int in,
 	(void)signal(SIGHUP, SIG_IGN);
 	(void)signal(SIGUSR1, SIG_IGN);
 	(void)signal(SIGUSR2, SIG_IGN);
-	(void)dup2(in, STDIN_FILENO);
+	if (PROCESS_NO_INPUT == in && 0 > (in = util_open_null()))
+		process_fail_(report);
+	if (STDIN_FILENO != in) {
+		(void)dup2(in, STDIN_FILENO);
+		(void)close(in);
+	}
 	(void)dup2(channel, PROCESS_PARENT_CHANNEL);
 	(void)fcntl(PROCESS_PARENT_CHANNEL, F_SETFD, 0);
 	(void)sigprocmask(SIG_SETMASK, mask, NULL);

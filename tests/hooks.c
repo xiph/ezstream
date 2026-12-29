@@ -173,6 +173,15 @@ hooks_next_fd(void)
 }
 
 int
+hooks_is_null(int fd)
+{
+	struct stat	st, null;
+
+	return (0 == fstat(fd, &st) && 0 == stat("/dev/null", &null) &&
+	    st.st_dev == null.st_dev && st.st_ino == null.st_ino);
+}
+
+int
 hooks_exchange_settings(void)
 {
 	struct imsgbuf	from, to;

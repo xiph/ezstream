@@ -194,7 +194,8 @@ streamer_start_(struct child c[], const char *path)
 		    STREAMER_INTAKE == role ? 0 : FD_CLOEXEC);
 		ret = child_start(&c[i], path, streamer_roles[role].name,
 		    streamer_roles[role].option,
-		    STREAMER_INTAKE == role ? signals : NULL, STDIN_FILENO);
+		    STREAMER_INTAKE == role ? signals : NULL,
+		    STREAMER_INTAKE == role ? STDIN_FILENO : PROCESS_NO_INPUT);
 		role = STREAMER_STREAM;
 	}
 	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);

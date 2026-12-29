@@ -337,6 +337,7 @@ static int
 stand_in_(int argc, char *argv[])
 {
 	const char	*path;
+	char		 input[16];
 	int		 cfg_fd;
 
 	(void)alarm(WORKER_TIMEOUT_S);
@@ -398,6 +399,9 @@ stand_in_(int argc, char *argv[])
 		for (;;)
 			(void)pause();
 	}
+	if (0 == strcmp(argv[1], "input"))
+		return (5 == read(STDIN_FILENO, input, sizeof(input)) &&
+		    0 == memcmp(input, "input", 5) ? 0 : 104);
 	if (0 == strcmp(argv[1], "end watcher"))
 		return (stand_in_end_watcher_(atoi(argv[2])));
 	if (0 == strcmp(argv[1], "end watcher and wait")) {
@@ -726,6 +730,25 @@ START_TEST(test_control_status)
 }
 END_TEST
 
+START_TEST(test_control_leaves_input)
+{
+	int	fds[2], saved, ret, is_null;
+
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq(write(fds[1], "input", 5), 5);
+	ck_assert_int_eq(close(fds[1]), 0);
+	saved = dup(STDIN_FILENO);
+	ck_assert_int_eq(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(close(fds[0]), 0);
+	ret = run_(self, "input", "");
+	is_null = hooks_is_null(STDIN_FILENO);
+	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(close(saved), 0);
+	ck_assert_int_eq(ret, 0);
+	ck_assert(is_null);
+}
+END_TEST
+
 START_TEST(test_control_signals)
 {
 	ck_assert_int_eq(run_(self, "relayed", ""), 0);
@@ -938,9 +961,11 @@ END_TEST
 START_TEST(test_control_cannot_start)
 {
 	char		program[] = NOTHING_TO_RUN;
+	const char	*const scarce[] = { "/dev/null", "pipe", "pipe" };
 	char		expected[128];
 	struct rlimit	limit, full;
 	int		fd, ret;
+	size_t		i;
 
 	(void)unlink(NOTHING_TO_RUN);
 	ck_assert_int_eq(run_(program, "exit", "0"), 1);
@@ -957,14 +982,16 @@ START_TEST(test_control_cannot_start)
 
 	ck_assert_int_eq(getrlimit(RLIMIT_NOFILE, &limit), 0);
 	full = limit;
-	full.rlim_cur = (rlim_t)hooks_next_fd() + 2;
-	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &full), 0);
-	ret = run_(program, "exit", "0");
-	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &limit), 0);
-	ck_assert_int_eq(ret, 1);
-	(void)snprintf(expected, sizeof(expected), "pipe: %s",
-	    strerror(EMFILE));
-	expect_logged_(expected, LOG_ERR);
+	for (i = 0; i < sizeof(scarce) / sizeof(scarce[0]); i++) {
+		full.rlim_cur = (rlim_t)hooks_next_fd() + 2 + i;
+		ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &full), 0);
+		ret = run_(program, "exit", "0");
+		ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &limit), 0);
+		ck_assert_int_eq(ret, 1);
+		(void)snprintf(expected, sizeof(expected), "%s: %s",
+		    scarce[i], strerror(EMFILE));
+		expect_logged_(expected, LOG_ERR);
+	}
 	ck_assert_int_eq(unlink(NOTHING_TO_RUN), 0);
 }
 END_TEST
@@ -982,6 +1009,7 @@ control_suite(void)
 	    teardown_checked);
 	tcase_set_timeout(tc_control, TEST_TIMEOUT_S);
 	tcase_add_test(tc_control, test_control_status);
+	tcase_add_test(tc_control, test_control_leaves_input);
 	tcase_add_test(tc_control, test_control_signals);
 	tcase_add_test(tc_control, test_control_signal_storm);
 	tcase_add_test(tc_control, test_control_ignores_sigpipe);

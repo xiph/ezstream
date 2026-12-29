@@ -330,6 +330,22 @@ START_TEST(test_util_open_std_fds_error)
 }
 END_TEST
 
+START_TEST(test_util_open_null)
+{
+	int	fd;
+
+	fd = util_open_null();
+	ck_assert_int_ge(fd, 0);
+	ck_assert_int_eq(std_fd_kind_(fd), STD_FD_DEVNULL);
+	ck_assert_int_eq(fcntl(fd, F_GETFD), FD_CLOEXEC);
+	ck_assert_int_eq(close(fd), 0);
+
+	util_libc.open = fail_open_;
+	ck_assert_int_eq(util_open_null(), -1);
+	ck_assert_int_eq(errno, ENOENT);
+}
+END_TEST
+
 START_TEST(test_util_pid_file_lifetime)
 {
 	const char	*path = BUILDDIR "/check_util-pid_file_lifetime.pid";
@@ -1007,6 +1023,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_open_std_fds_all_open);
 	tcase_add_test(tc_util, test_util_open_std_fds_closed);
 	tcase_add_test(tc_util, test_util_open_std_fds_error);
+	tcase_add_test(tc_util, test_util_open_null);
 	tcase_add_test(tc_util, test_util_pid_file_lifetime);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_unlink_pid_file);

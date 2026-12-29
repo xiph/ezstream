@@ -410,7 +410,7 @@ control_run(char *argv[], int cfg_fd)
 	enum control_end  end;
 	sigset_t	  all, previous;
 	char		 *path, **args;
-	int		  signals[2], ret, status;
+	int		  signals[2], null, ret, status;
 
 	path = process_path(argv[0]);
 	if (NULL == path) {
@@ -419,8 +419,16 @@ control_run(char *argv[], int cfg_fd)
 		(void)close(cfg_fd);
 		return (1);
 	}
+	null = util_open_null();
+	if (0 > null) {
+		log_syserr(ERROR, errno, "/dev/null");
+		xfree(path);
+		(void)close(cfg_fd);
+		return (1);
+	}
 	if (0 > worker_pipe(signals)) {
 		log_syserr(ERROR, errno, "pipe");
+		(void)close(null);
 		xfree(path);
 		(void)close(cfg_fd);
 		return (1);
@@ -431,6 +439,8 @@ control_run(char *argv[], int cfg_fd)
 	if (0 > ret)
 		log_syserr(ERROR, errno, path);
 	worker_argv_destroy(args);
+	(void)dup2(null, STDIN_FILENO);
+	(void)close(null);
 	(void)close(cfg_fd);
 	(void)close(signals[0]);
 	if (0 > ret) {

@@ -239,6 +239,17 @@ util_open_std_fds(void)
 }
 
 int
+util_open_null(void)
+{
+	const int	fd = util_libc.open("/dev/null", O_RDWR);
+
+	if (0 <= fd)
+		(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+	return (fd);
+}
+
+int
 util_write_pid_file(const char *path)
 {
 	int	 save_errno = 0;

@@ -32,6 +32,7 @@ struct util_dict {
 const char *
 	util_get_progname(const char *);
 int	util_open_std_fds(void);
+int	util_open_null(void);
 int	util_write_pid_file(const char *);
 void	util_unlink_pid_file(void);
 void	util_remove_pid_file(void);

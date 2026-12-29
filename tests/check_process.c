@@ -20,6 +20,7 @@
 #include "log_private.h"
 #include "process.h"
 #include "process_private.h"
+#include "util_private.h"
 #include "xalloc.h"
 
 #include "hooks.h"
@@ -49,6 +50,7 @@ static void	expect_killed_(struct process *);
 static pid_t	start_control_(struct process *, int [2]);
 static int	pipe_numbered_(int [2]);
 static int	pipe_fail_(int [2]);
+static int	open_fail_(const char *, int, ...);
 static pid_t	fork_fail_(void);
 static pid_t	fork_die_before_(void);
 static pid_t	fork_die_after_(void);
@@ -69,7 +71,7 @@ static void	block_log_(int, const char *, va_list)
 static void	expect_given_up_(int (*)(pid_t, int));
 static void	expect_replaced_(int);
 static void	interrupt_(int);
-static int	start_child_(struct process_child *, const char *);
+static int	start_child_(struct process_child *, const char *, int);
 static int	socketpair_fail_(int, int, int, int [2]);
 static int	socketpair_as_channel_(int, int, int, int [2]);
 static int	pipe_swapped_(int [2]);
@@ -552,6 +554,16 @@ pipe_fail_(int fds[2])
 	if (0 < calls_left--)
 		return (pipe(fds));
 	errno = EMFILE;
+	return (-1);
+}
+
+static int
+open_fail_(const char *path, int flags, ...)
+{
+	(void)path;
+	(void)flags;
+	errno = EACCES;
+
 	return (-1);
 }
 
@@ -1123,7 +1135,7 @@ START_TEST(test_process_start_shell_fails)
 END_TEST
 
 static int
-start_child_(struct process_child *c, const char *script)
+start_child_(struct process_child *c, const char *script, int in)
 {
 	char	 sh[] = "sh", option[] = "-c";
 	char	 name[] = "name", arg[] = "arg";
@@ -1137,7 +1149,7 @@ start_child_(struct process_child *c, const char *script)
 	argv[4] = arg;
 	argv[5] = NULL;
 	(void)fflush(NULL);
-	ret = process_start_child(c, "/bin/sh", argv, STDIN_FILENO);
+	ret = process_start_child(c, "/bin/sh", argv, in);
 	error = errno;
 	xfree(argv[2]);
 	errno = error;
@@ -1153,7 +1165,7 @@ START_TEST(test_process_start_child)
 	num_fds = open_fds_();
 	ck_assert_int_eq(setenv("CHECK_PROCESS", "environment", 1), 0);
 	ck_assert_int_eq(start_child_(&c, "read line <&3;"
-	    " echo $0 $1 $CHECK_PROCESS $line >&3"), 0);
+	    " echo $0 $1 $CHECK_PROCESS $line >&3", STDIN_FILENO), 0);
 	ck_assert_int_eq(waitpid(c.pid, NULL, WNOHANG), 0);
 	ck_assert_int_eq(getpgid(c.pid), getpgrp());
 	ck_assert_int_eq(getsid(c.pid), getsid(0));
@@ -1172,8 +1184,10 @@ START_TEST(test_process_start_child_channel_ends)
 	struct process_child	first, second;
 	int			status;
 
-	ck_assert_int_eq(start_child_(&first, "read line <&3 || exit 7"), 0);
-	ck_assert_int_eq(start_child_(&second, "exec sleep 60"), 0);
+	ck_assert_int_eq(start_child_(&first, "read line <&3 || exit 7",
+	    PROCESS_NO_INPUT), 0);
+	ck_assert_int_eq(start_child_(&second, "exec sleep 60",
+	    PROCESS_NO_INPUT), 0);
 
 	ck_assert_int_eq(close(first.channel), 0);
 	ck_assert_int_eq(waitpid(first.pid, &status, 0), first.pid);
@@ -1271,6 +1285,47 @@ START_TEST(test_process_start_child_input)
 }
 END_TEST
 
+START_TEST(test_process_start_child_input_once)
+{
+	struct process_child	c;
+	char			script[BUFSIZ];
+	int			fds[2];
+
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq(write(fds[1], "input\n", 6), 6);
+	ck_assert_int_eq(close(fds[1]), 0);
+	ck_assert_int_eq(fcntl(fds[0], F_DUPFD, FIRST_FD), FIRST_FD);
+	ck_assert_int_eq(close(fds[0]), 0);
+	(void)snprintf(script, sizeof(script), "cat >&3;"
+	    " (: </dev/fd/%d) 2>/dev/null && echo %d >&3; :", FIRST_FD,
+	    FIRST_FD);
+	ck_assert_int_eq(start_child_(&c, script, FIRST_FD), 0);
+	expect_output_(c.channel, "input\n");
+	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
+	ck_assert_int_eq(close(FIRST_FD), 0);
+}
+END_TEST
+
+START_TEST(test_process_start_child_no_input)
+{
+	struct process_child	c;
+	int			fds[2], saved, ret;
+
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq(write(fds[1], "input\n", 6), 6);
+	ck_assert_int_eq(close(fds[1]), 0);
+	saved = dup(STDIN_FILENO);
+	ck_assert_int_eq(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
+	ret = start_child_(&c, "cat >&3 && echo end >&3", PROCESS_NO_INPUT);
+	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(close(saved), 0);
+	ck_assert_int_eq(close(fds[0]), 0);
+	ck_assert_int_eq(ret, 0);
+	expect_output_(c.channel, "end\n");
+	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
+}
+END_TEST
+
 /* dup2() does nothing if both numbers are the same. */
 START_TEST(test_process_start_child_channel_number)
 {
@@ -1302,7 +1357,8 @@ START_TEST(test_process_start_child_closes_channel)
 {
 	struct process_child	c;
 
-	ck_assert_int_eq(start_child_(&c, "exec sleep 60 3>&-"), 0);
+	ck_assert_int_eq(start_child_(&c, "exec sleep 60 3>&-",
+	    PROCESS_NO_INPUT), 0);
 	expect_output_(c.channel, "");
 	ck_assert_int_eq(waitpid(c.pid, NULL, WNOHANG), 0);
 	ck_assert_int_eq(kill(c.pid, SIGKILL), 0);
@@ -1316,8 +1372,8 @@ START_TEST(test_process_start_child_signals)
 	sigset_t		mask;
 
 	ck_assert_int_eq(start_child_(&c, "kill -HUP $$; kill -USR1 $$;"
-	    " kill -USR2 $$; echo alive >&3; kill -TERM $$; echo alive >&3"),
-	    0);
+	    " kill -USR2 $$; echo alive >&3; kill -TERM $$; echo alive >&3",
+	    PROCESS_NO_INPUT), 0);
 	expect_output_(c.channel, "alive\n");
 	ck_assert_int_eq(waitpid(c.pid, NULL, 0), c.pid);
 
@@ -1349,7 +1405,7 @@ expect_child_failure_(const char *path, int error)
 	argv[0] = sh;
 	argv[1] = NULL;
 	num_fds = open_fds_();
-	ret = process_start_child(&c, path, argv, STDIN_FILENO);
+	ret = process_start_child(&c, path, argv, PROCESS_NO_INPUT);
 	ck_assert_int_eq(errno, error);
 	ck_assert_int_eq(ret, -1);
 	ck_assert_int_eq(open_fds_(), num_fds);
@@ -1361,6 +1417,8 @@ expect_child_failure_(const char *path, int error)
 
 START_TEST(test_process_start_child_fails)
 {
+	int	(*util_open)(const char *, int, ...);
+
 	expect_child_failure_(BUILDDIR "/check_process-missing", ENOENT);
 
 	process_libc.socketpair = socketpair_fail_;
@@ -1375,6 +1433,12 @@ START_TEST(test_process_start_child_fails)
 	calls_left = 0;
 	process_libc.fork = fork_fail_;
 	expect_child_failure_("/bin/sh", EAGAIN);
+	process_libc = saved_libc;
+
+	util_open = util_libc.open;
+	util_libc.open = open_fail_;
+	expect_child_failure_("/bin/sh", EACCES);
+	util_libc.open = util_open;
 }
 END_TEST
 
@@ -1441,6 +1505,8 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_start_child);
 	tcase_add_test(tc_process, test_process_start_child_channel_ends);
 	tcase_add_test(tc_process, test_process_start_child_input);
+	tcase_add_test(tc_process, test_process_start_child_input_once);
+	tcase_add_test(tc_process, test_process_start_child_no_input);
 	tcase_add_test(tc_process, test_process_start_child_channel_number);
 	tcase_add_test(tc_process, test_process_start_child_report_number);
 	tcase_add_test(tc_process, test_process_start_child_closes_channel);
