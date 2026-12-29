@@ -2354,6 +2354,77 @@ scenarios:
             Control, watcher, worker and intake process never read one, nor
             does a program."
 
+  - id: tags
+    title: A process of its own reads the tags of each media file
+    refs: ["multi-output story 12, part 12b"]
+    status: expected
+    config: {format: MP3, intake: "<type>playlist</type><filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    run: "three tracks with tags; write down which process asks TagLib for
+      them"
+    expect:
+      exit: 0
+      notes: "Every track has its title. A new process has read it, and none
+        of those that play did."
+    variants:
+      - id: upgrade
+        run: "replace ezstream's program with another version while the first
+          track plays"
+        expect:
+          notes: "the next track still has its title"
+
+  - id: tags-fail
+    title: A track whose tags can't be read plays under its file's name
+    refs: ["multi-output story 12, part 12b"]
+    status: expected
+    config: "as in tags"
+    run: "two tracks; reading the tags of the first one, bad.mp3, crashes"
+    expect:
+      exit: 0
+      log_contains: ["{dir}/bad.mp3: failed to read tags: signal 11",
+        "streaming: bad \\({dir}/bad.mp3\\)"]
+      notes: "one warning; the second track has its title"
+    variants:
+      - id: crash-after
+        run: "it crashes after it has answered"
+        expect: {log_contains: ["failed to read tags: signal 11"]}
+      - id: partial
+        run: "it ends in the middle of its answer"
+        expect: {log_contains: ["failed to read tags: invalid"]}
+      - id: invalid
+        run: "it answers something else"
+        expect: {log_contains: ["failed to read tags: invalid"]}
+      - id: timeout
+        run: "it never answers"
+        expect:
+          log_contains: ["failed to read tags: timeout"]
+          notes: "the track starts after 8 s"
+      - id: cannot-start
+        run: "it can't be started"
+        expect:
+          log_contains: ["failed to read tags: Resource temporarily
+            unavailable"]
+
+  - id: tags-usr1
+    title: USR1 acts while the tags of a track are being read
+    refs: ["multi-output story 12, part 12b"]
+    status: expected
+    config: "as in tags"
+    run: "as in tags-fail/timeout; send USR1 while it waits"
+    expect:
+      exit: 0
+      log_contains: ["USR1 signal received: skipping current track"]
+      notes: "The second track starts within 2 s. There is no warning, and the
+        process has been ended."
+
+  - id: tags-file-name
+    title: The title from a file's name is converted from the locale's
+      character set
+    refs: ["multi-output story 12, part 12b"]
+    status: expected
+    config: "as in tags"
+    run: "as in tags-fail, in an ISO-8859-1 locale, with a non-ASCII name"
+    expect: {exit: 0, notes: "the server gets the name in UTF-8"}
+
   - id: handles
     title: Every process of ezstream holds only the descriptors it needs
     refs: ["multi-output story 12, part 12a"]
@@ -2388,6 +2459,13 @@ scenarios:
             it, because somebody may wait for its end, and a playlist's names
             may lead there. The watcher and the streams close it before
             anything else."
+      - id: tags
+        config: "without a metadata program, and with a FIFO as the track"
+        run: "as in extra; list them while the tags are being read"
+        expect:
+          notes: "The process that reads them has the track, its channel to the
+            intake process, the log, standard output and standard error, and
+            /dev/null as standard input."
 
   - id: one-stream-stays-connected
     title: One stream alone keeps its connection, however long it is silent

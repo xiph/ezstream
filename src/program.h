@@ -40,11 +40,19 @@ struct program {
 	char			*line;
 	size_t			 len;
 	size_t			 size;
+
+	/* Only for the process that reads a file's tags */
+	int			 is_tags;
+	int			 error;		/* if it couldn't start */
+	struct imsgbuf		*channel;
+	int			 has_answer;
+	mdata_t 		 tags;		/* or NULL without any */
 };
 
 struct programs {
 	struct imsgbuf	*worker;
 	struct program	*asked;
+	size_t		 num_unanswered;	/* that nobody waits for */
 	struct program	*kinds;		/* as numbered by streamer_kind */
 	size_t		 num;
 };
@@ -56,6 +64,8 @@ int	program_ask_decoder(struct programs *, mdata_t);
 int	program_ask_encoder(struct programs *, size_t, mdata_t, int);
 void	program_ask_metadata(struct programs *, enum mdata_request);
 void	program_ask_playlist(struct programs *);
+void	program_ask_tags(struct programs *, const char *);
+void	program_let_query_go(struct programs *);
 int	program_is_asking(const struct programs *);
 int	program_receive(struct programs *);
 
@@ -63,6 +73,7 @@ void	program_read(struct program *);
 int	program_is_done(const struct program *);
 const char *
 	program_line(const struct program *);
+int	program_check_tags(const struct program *, char *, size_t);
 void	program_forget(struct program *);
 
 #endif /* EZ_PROGRAM_H */

@@ -6,6 +6,7 @@
 
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 
 #include <check.h>
 #include <errno.h>
@@ -24,6 +25,7 @@
 #include "playlist.h"
 #include "program.h"
 #include "streamer.h"
+#include "tags.h"
 #include "xalloc.h"
 
 #include "hooks.h"
@@ -418,6 +420,238 @@ START_TEST(test_program_let_go)
 }
 END_TEST
 
+/* The channel holds less than a long answer, so somebody else sends it. */
+static pid_t
+send_long_(int fd, const char *data, size_t len)
+{
+	struct imsgbuf	peer;
+	pid_t		pid;
+
+	(void)fflush(NULL);
+	pid = fork();
+	if (0 != pid)
+		return (pid);
+	if (0 > imsgbuf_init(&peer, fd) ||
+	    0 > imsgbuf_set_maxsize(&peer, STREAMER_MSG_MAX) ||
+	    1 != imsg_compose(&peer, TAGS_ANSWER, 0, 0, -1, data, len) ||
+	    0 > imsgbuf_flush(&peer))
+		_exit(1);
+	_exit(0);
+}
+
+/* Like start_(), but the answer comes through a channel. */
+static int
+start_tags_(void)
+{
+	int	pair[2];
+
+	program_ask_tags(&programs, "/a.ogg");
+	ck_assert_int_eq(program_is_asking(&programs), 1);
+	ck_assert_int_eq(expect_request_(STREAMER_TAGS, 0, "/a.ogg", 7), -1);
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	answer_(STREAMER_STARTED, 0, pair[0], "/a.ogg", 7);
+	ck_assert_int_eq(program_receive(&programs), 1);
+	ck_assert_int_eq(query->state, PROGRAM_RUNNING);
+	ck_assert_int_eq(program_is_done(query), 0);
+
+	return (pair[1]);
+}
+
+static void
+send_tags_(int fd, uint32_t type, const void *data, size_t len)
+{
+	struct imsgbuf	peer;
+
+	ck_assert_int_eq(imsgbuf_init(&peer, fd), 0);
+	ck_assert_int_eq(imsgbuf_set_maxsize(&peer, STREAMER_MSG_MAX), 0);
+	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, -1, data, len), 1);
+	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+	imsgbuf_clear(&peer);
+}
+
+static void
+expect_tags_(int status, const char *expected)
+{
+	char	cause[64] = "untouched";
+
+	end_(STREAMER_QUERY, status);
+	ck_assert_int_eq(program_is_done(query), 1);
+	ck_assert_int_eq(program_check_tags(query, cause, sizeof(cause)),
+	    NULL == expected ? 0 : -1);
+	ck_assert_str_eq(cause, NULL == expected ? "untouched" : expected);
+}
+
+START_TEST(test_program_tags)
+{
+	const char	*strings[6] = { "/b", NULL, NULL, NULL, "t", NULL };
+	size_t		 len;
+	char		*data = hooks_pack(&len, 7, strings);
+	int		 fd = start_tags_();
+
+	ck_assert_ptr_eq(query->command, NULL);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	send_tags_(fd, TAGS_ANSWER, data, len);
+	program_read(query);
+	ck_assert_int_eq(query->output, -1);
+	expect_tags_(0, NULL);
+	ck_assert_ptr_ne(query->tags, NULL);
+	ck_assert_str_eq(mdata_get_title(query->tags), "t");
+	ck_assert_int_eq(close(fd), 0);
+
+	fd = start_tags_();
+	ck_assert_ptr_eq(query->tags, NULL);
+	send_tags_(fd, TAGS_ANSWER, NULL, 0);
+	program_read(query);
+	expect_tags_(0, NULL);
+	ck_assert_ptr_eq(query->tags, NULL);
+	ck_assert_int_eq(close(fd), 0);
+
+	/* Whatever comes after the answer doesn't count. */
+	fd = start_tags_();
+	send_tags_(fd, TAGS_ANSWER, data, len);
+	send_tags_(fd, TAGS_ANSWER + 1, NULL, 0);
+	program_read(query);
+	expect_tags_(0, NULL);
+	ck_assert_str_eq(mdata_get_title(query->tags), "t");
+	ck_assert_int_eq(close(fd), 0);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	free(data);
+}
+END_TEST
+
+START_TEST(test_program_tags_long)
+{
+	const size_t	 title_len = STREAMER_MSG_MAX - sizeof(int) - 6 - 1;
+	const char	*strings[6] = { NULL };
+	size_t		 len;
+	char		*data, *title = calloc(title_len + 1, 1);
+	pid_t		 pid;
+	int		 fd, i, status;
+
+	ck_assert_ptr_ne(title, NULL);
+	memset(title, 't', title_len);
+	strings[4] = title;
+	data = hooks_pack(&len, 7, strings);
+	ck_assert_uint_eq(len, STREAMER_MSG_MAX);
+	fd = start_tags_();
+	pid = send_long_(fd, data, len);
+	ck_assert_int_gt((int)pid, 0);
+	for (i = 0; 0 <= query->output; i++)
+		program_read(query);
+	ck_assert_int_gt(i, 1);
+	ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+	ck_assert_int_eq(status, 0);
+	expect_tags_(0, NULL);
+	ck_assert_uint_eq(strlen(mdata_get_title(query->tags)), title_len);
+	ck_assert_int_eq(close(fd), 0);
+	free(title);
+	free(data);
+}
+END_TEST
+
+START_TEST(test_program_tags_fail)
+{
+	int	fd = start_tags_();
+
+	/* A crash counts, whatever it has said before. */
+	send_tags_(fd, TAGS_ANSWER, NULL, 0);
+	program_read(query);
+	expect_tags_(SIGSEGV, "signal 11");
+	ck_assert_int_eq(close(fd), 0);
+
+	fd = start_tags_();
+	send_tags_(fd, TAGS_ANSWER, NULL, 0);
+	program_read(query);
+	expect_tags_(256, "invalid");
+	ck_assert_int_eq(close(fd), 0);
+
+	fd = start_tags_();
+	send_tags_(fd, TAGS_ANSWER + 1, NULL, 0);
+	program_read(query);
+	ck_assert_int_eq(query->output, -1);
+	expect_tags_(0, "invalid");
+	ck_assert_int_eq(close(fd), 0);
+
+	fd = start_tags_();
+	ck_assert_int_eq(close(fd), 0);
+	program_read(query);
+	expect_tags_(0, "invalid");
+
+	program_ask_tags(&programs, "/a.ogg");
+	answer_(STREAMER_FAILED, EAGAIN, -1, "/a.ogg", 7);
+	ck_assert_int_eq(program_receive(&programs), 1);
+	ck_assert_int_eq(query->state, PROGRAM_NONE);
+	expect_tags_(0, strerror(EAGAIN));
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+
+	/* An older failure isn't the next program's. */
+	program_ask_metadata(&programs, MDATA_ARTIST);
+	answer_(STREAMER_FAILED, EAGAIN, -1, "meta", 5);
+	ck_assert_int_eq(program_receive(&programs), 1);
+	ck_assert_int_eq(strncmp(hooks_logged(), "execution error: meta: ",
+	    23), 0);
+}
+END_TEST
+
+START_TEST(test_program_let_query_go)
+{
+	const char	no_tags = 0;
+	int		fd = start_tags_();
+
+	program_let_query_go(&programs);
+	ck_assert_int_eq(expect_request_(STREAMER_LET_GO, 0, NULL, 0), -1);
+	ck_assert_int_eq(query->state, PROGRAM_NONE);
+	ck_assert_int_eq(query->output, -1);
+	ck_assert_int_eq(program_is_done(query), 1);
+	ck_assert_int_eq((int)write(fd, &no_tags, 1), -1);
+	ck_assert_int_eq(errno, EPIPE);
+	ck_assert_int_eq(close(fd), 0);
+}
+END_TEST
+
+/* The worker answers in the order of the requests, whoever still cares. */
+START_TEST(test_program_let_query_go_unanswered)
+{
+	const char	no_tags = 0;
+	int		pair[2][2], i, output;
+
+	for (i = 0; i < 2; i++) {
+		program_ask_tags(&programs, "/a.ogg");
+		program_let_query_go(&programs);
+		ck_assert_int_eq(program_is_asking(&programs), 0);
+		ck_assert_int_eq(expect_request_(STREAMER_TAGS, 0, "/a.ogg",
+		    7), -1);
+		ck_assert_int_eq(expect_request_(STREAMER_LET_GO, 0, NULL, 0),
+		    -1);
+	}
+	program_ask_metadata(&programs, MDATA_ARTIST);
+	for (i = 0; i < 2; i++) {
+		ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair[i]),
+		    0);
+		answer_(STREAMER_STARTED, 0, pair[i][0], "/a.ogg", 7);
+		end_(STREAMER_QUERY, 256);
+		ck_assert_int_eq(query->state, PROGRAM_ASKED);
+		ck_assert_int_eq((int)write(pair[i][1], &no_tags, 1), -1);
+		ck_assert_int_eq(errno, EPIPE);
+		ck_assert_int_eq(close(pair[i][1]), 0);
+	}
+	output = start_("meta");
+	ck_assert_int_eq(query->state, PROGRAM_RUNNING);
+	ck_assert_str_eq(query->command, "meta");
+	ck_assert_int_eq(close(output), 0);
+
+	program_ask_tags(&programs, "/a.ogg");
+	program_let_query_go(&programs);
+	program_ask_playlist(&programs);
+	answer_(STREAMER_FAILED, EAGAIN, -1, "/a.ogg", 7);
+	ck_assert_int_eq(program_receive(&programs), 1);
+	ck_assert_int_eq(query->state, PROGRAM_ASKED);
+	answer_(STREAMER_REFUSED, 0, -1, NULL, 0);
+	ck_assert_int_eq(program_receive(&programs), 1);
+	ck_assert_int_eq(query->state, PROGRAM_NONE);
+}
+END_TEST
+
 START_TEST(test_program_receive_fails)
 {
 	const char	no_size[IMSG_HEADER_SIZE] = { 0 };
@@ -467,6 +701,11 @@ program_suite(void)
 	tcase_add_test(tc_program, test_program_not_started);
 	tcase_add_test(tc_program, test_program_is_asking);
 	tcase_add_test(tc_program, test_program_let_go);
+	tcase_add_test(tc_program, test_program_tags);
+	tcase_add_test(tc_program, test_program_tags_long);
+	tcase_add_test(tc_program, test_program_tags_fail);
+	tcase_add_test(tc_program, test_program_let_query_go);
+	tcase_add_test(tc_program, test_program_let_query_go_unanswered);
 	tcase_add_test(tc_program, test_program_receive_fails);
 	tcase_add_test(tc_program, test_program_worker_gone);
 	suite_add_tcase(s, tc_program);

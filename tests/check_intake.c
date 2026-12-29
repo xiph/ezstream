@@ -48,6 +48,7 @@
 #include "sender.h"
 #include "sender_private.h"
 #include "streamer.h"
+#include "tags.h"
 #include "worker.h"
 #include "xalloc.h"
 
@@ -62,6 +63,7 @@
 #define PREFIX		"check_intake-"
 #define LIST		BUILDDIR "/" PREFIX "list.m3u"
 #define TAGGED		BUILDDIR "/" PREFIX "tagged.mp3"
+#define LINK		BUILDDIR "/" PREFIX "link.mp3"
 #define DIRECTORY	BUILDDIR "/" PREFIX "dir"
 #define FILE_A		BUILDDIR "/" PREFIX "a.raw"
 
@@ -72,6 +74,9 @@
 #define TRACK(ms, pos, f) \
 			UNTAGGED(ms, f) NAMED(ms, f) \
 			    #ms " < track [" pos "] " PREFIX f " " f "\n"
+#define NO_TAGS(ms, f, cause) \
+			#ms " log 4: " PREFIX f ".raw: failed to read tags: " \
+			    cause "\n"
 #define ENDED(ms)	#ms " > ended\n"
 #define START		"0 > connected\n"
 #define GOODBYE(ms)	#ms " < end\n" #ms " > hang-up\n"
@@ -134,6 +139,17 @@ static int			 stops_after;	/* it starts this program */
 static int			 output;
 static long			 answer_at;
 static uint32_t 		 request;
+
+/* The process that reads tags */
+static struct imsgbuf		 reader;
+static int			 is_reading;
+static char			 tags_path[PATH_MAX];
+static long			 tags_ms;	/* or -1: it never answers */
+static long			 tags_at;
+static int			 tags_status;	/* or -1: it can't start */
+static int			 have_ended;	/* they, and nobody knows */
+static int			 num_tags;
+
 static long			 codec_ms[NUM_PROGRAMS];
 static int			 encoder_status;
 static long			 done_at[NUM_PROGRAMS];
@@ -264,6 +280,90 @@ start_query_(const char *command, long ms, int is_refused)
 	tell_(STREAMER_STARTED, 0, fds[0], command, strlen(command) + 1);
 	answer_at = script_now() + ms;
 	script_later(ms, "answer");
+}
+
+static void
+start_tags_(struct imsg *msg)
+{
+	struct ibuf	path;
+	int		pair[2];
+
+	script_int_eq(is_reading, 0);
+	script_int_eq(imsg_get_ibuf(msg, &path), 0);
+	(void)snprintf(tags_path, sizeof(tags_path), "%s",
+	    (char *)ibuf_data(&path));
+	num_tags++;
+	if (0 > tags_status) {
+		tell_(STREAMER_FAILED, EAGAIN, -1, ibuf_data(&path),
+		    ibuf_size(&path));
+		return;
+	}
+	script_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	script_int_eq(fcntl(pair[1], F_SETFL, O_NONBLOCK), 0);
+	script_int_eq(imsgbuf_init(&reader, pair[1]), 0);
+	script_int_eq(imsgbuf_set_maxsize(&reader, STREAMER_MSG_MAX), 0);
+	is_reading = 1;
+	tell_(STREAMER_STARTED, 0, pair[0], ibuf_data(&path),
+	    ibuf_size(&path));
+	tags_at = script_now() + tags_ms;
+	if (0 <= tags_ms)
+		script_later(tags_ms, "tags");
+}
+
+static void
+end_tags_(void)
+{
+	is_reading = 0;
+	imsgbuf_clear(&reader);
+	script_int_eq(close(reader.fd), 0);
+}
+
+/* The channel holds less than a long answer. */
+static void
+send_tags_(void)
+{
+	if (!is_reading || 0 == imsgbuf_queuelen(&reader))
+		return;
+	/* If nobody waits for them any more, a message says so, too. */
+	if (0 > imsgbuf_write(&reader))
+		script_int_eq(errno, EPIPE);
+	if (0 < imsgbuf_queuelen(&reader))
+		return;
+	end_tags_();
+	have_ended = 1;
+}
+
+/* It ends by itself, but only the worker can say so. */
+static void
+tell_end_of_tags_(void)
+{
+	if (!have_ended)
+		return;
+	have_ended = 0;
+	tell_end_(STREAMER_QUERY, tags_status);
+	if (STREAMER_QUERY == stops_after) {
+		is_stopped = 1;
+		stops_after = -1;
+	}
+}
+
+static void
+answer_tags_(void)
+{
+	mdata_t 	 tags;
+	char		*data = NULL;
+	size_t		 len = 0;
+
+	if (!is_reading || script_now() != tags_at)
+		return;
+	tags = mdata_read_tags(tags_path);
+	if (NULL != tags)
+		data = mdata_pack(tags, &len);
+	mdata_destroy(&tags);
+	script_int_eq(imsg_compose(&reader, TAGS_ANSWER, 0, 0, -1, data, len),
+	    1);
+	xfree(data);
+	send_tags_();
 }
 
 /* The program has been let go if another one was asked for since. */
@@ -511,6 +611,18 @@ take_request_(struct imsg *msg)
 		finished = (int)imsg_get_id(msg);
 		return;
 	}
+	if (STREAMER_TAGS == imsg_get_type(msg)) {
+		start_tags_(msg);
+		return;
+	}
+	if (STREAMER_LET_GO == imsg_get_type(msg)) {
+		have_ended = 0;
+		if (!is_reading)
+			return;
+		script_note("no more tags");
+		end_tags_();
+		return;
+	}
 	num_requests++;
 	switch (imsg_get_type(msg)) {
 	case STREAMER_METADATA:
@@ -541,7 +653,9 @@ take_request_(struct imsg *msg)
 static void
 check_report_(void)
 {
-	if (NULL != polled && 0 != polled_ms && '\0' != report[0] &&
+	if (NULL != polled && 0 != polled_ms && is_reading)
+		script_int_eq(strncmp(report, "file ", 5), 0);
+	else if (NULL != polled && 0 != polled_ms && '\0' != report[0] &&
 	    0 == poll(polled, num_polled, 0)) {
 		script_int_eq(0 <= output, 1);
 		script_str_eq(report, MDATA_NUM_REQUESTS == request ?
@@ -559,8 +673,10 @@ look_at_worker_(void)
 
 	for (i = 0; i < num_streams; i++)
 		look_at_encoder_(i);
+	send_tags_();
 	if (is_stopped || 0 > worker.fd)
 		return;
+	tell_end_of_tags_();
 	fds.fd = worker.fd;
 	fds.events = POLLIN;
 	while (1 == poll(&fds, 1, 0) && 0 < imsgbuf_read(&worker)) {
@@ -579,6 +695,8 @@ act_as_worker_(const char *what)
 
 	if (0 == strcmp(what, "answer"))
 		answer_query_();
+	else if (0 == strcmp(what, "tags"))
+		answer_tags_();
 	else if (0 == strcmp(what, "decoder")) {
 		if (script_now() == done_at[STREAMER_DECODER])
 			tell_end_(STREAMER_DECODER, 0);
@@ -1033,7 +1151,7 @@ run_with_(const struct script *other, const struct script_step *steps)
 	raw_letter = '`';
 	num_clocks = 0;
 	num_queries = 0;
-	num_requests = num_picks = 0;
+	num_requests = num_picks = num_tags = have_ended = 0;
 	finished = -1;
 	num_messages = 0;
 	most_waiting = 0;
@@ -1070,6 +1188,8 @@ run_with_(const struct script *other, const struct script_step *steps)
 		ck_assert_int_eq(close(output), 0);
 	if (0 <= raw_output)
 		ck_assert_int_eq(close(raw_output), 0);
+	if (is_reading)
+		end_tags_();
 	ck_assert_int_eq(close(signals[0]), 0);
 	if (0 <= signals[1])
 		ck_assert_int_eq(close(signals[1]), 0);
@@ -2375,7 +2495,7 @@ START_TEST(test_intake_long_metadata)
 	write_tagged_(5);
 	expect_(steps, 0, START "0 log 5: streaming: ttttt (" TAGGED ")\n"
 	    "0 < track [] ttttt I\n0 > ended\n");
-	write_tagged_(SENDER_MSG_MAX);
+	write_tagged_(SENDER_MSG_MAX / 2);
 	expect_(steps, 0, START "0 log 3: cannot stream: " TAGGED
 	    ": metadata longer than 1048576 bytes\n");
 	use_("file", TAGGED, "no");
@@ -2408,6 +2528,174 @@ packed_len_(const char *name)
 
 	return (len);
 }
+
+START_TEST(test_intake_tags)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	/* The answer may take its time. */
+	write_tagged_(5);
+	write_file_(LIST, TAGGED "\n", strlen(TAGGED "\n"));
+	tags_ms = 7999;
+	expect_(steps, 0, START "7999 log 5: streaming: ttttt (" PREFIX
+	    "tagged.mp3)\n7999 < track [   1/1   ] ttttt I\n7999 > ended\n");
+	ck_assert_int_eq(num_tags, 1);
+
+	/* The next track counts anew. */
+	write_list_("ab");
+	tags_ms = 5000;
+	expect_(steps, 0, START TRACK(5000, "   1/2   ", "a") ENDED(5000)
+	    TRACK(10000, "   2/2   ", "b") ENDED(10000));
+	ck_assert_int_eq(num_tags, 2);
+}
+END_TEST
+
+START_TEST(test_intake_tags_time_out)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const struct script_step	stopped[] = {
+		{ "0", "stopped" },
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ "track", "nothing" },
+		{ "20000", "continues" },
+		{ "21000", "ended" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	tags_ms = -1;
+	expect_(steps, 0, START NO_TAGS(8000, "a", "timeout")
+	    "8000 no more tags\n" NAMED(8000, "a")
+	    "8000 < track [   1/2   ] " PREFIX "a a\n" ENDED(8000)
+	    NO_TAGS(16000, "b", "timeout")
+	    "16000 no more tags\n" NAMED(16000, "b")
+	    "16000 < track [   2/2   ] " PREFIX "b b\n" ENDED(16000));
+
+	/* Tracks go on without the worker, too. */
+	write_list_("abc");
+	tags_ms = 0;
+	expect_(stopped, 0, "0 > stopped\n" START
+	    NO_TAGS(8000, "a", "timeout") NAMED(8000, "a")
+	    "8000 < track [   1/3   ] " PREFIX "a a\n" ENDED(8000)
+	    NO_TAGS(16000, "b", "timeout") NAMED(16000, "b")
+	    "16000 < track [   2/3   ] " PREFIX "b b\n16000 > nothing\n"
+	    "20000 > continues\n20000 no more tags\n20000 no more tags\n"
+	    ENDED(21000) TRACK(21000, "   3/3   ", "c") ENDED(21000));
+}
+END_TEST
+
+START_TEST(test_intake_tags_fail)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+	const char			*track = NAMED(0, "a")
+					    "0 < track [   1/1   ] " PREFIX
+					    "a a\n" ENDED(0);
+	char				 expected[1024];
+
+	write_list_("a");
+	tags_status = SIGSEGV;
+	(void)snprintf(expected, sizeof(expected), START
+	    NO_TAGS(0, "a", "signal 11") "%s", track);
+	expect_(steps, 0, expected);
+	tags_status = system("exit 1");
+	(void)snprintf(expected, sizeof(expected), START
+	    NO_TAGS(0, "a", "invalid") "%s", track);
+	expect_(steps, 0, expected);
+	tags_status = -1;
+	(void)snprintf(expected, sizeof(expected), START
+	    NO_TAGS(0, "a", "%s") "%s", strerror(EAGAIN), track);
+	expect_(steps, 0, expected);
+
+	/* Whatever a process has said that crashes afterwards doesn't count. */
+	write_tagged_(5);
+	use_("file", TAGGED, "yes");
+	tags_status = SIGSEGV;
+	expect_(steps, 0, START "0 log 4: " TAGGED
+	    ": failed to read tags: signal 11\n0 log 5: streaming: " PREFIX
+	    "tagged (" TAGGED ")\n0 < track [] " PREFIX "tagged I\n"
+	    ENDED(0));
+	use_("playlist", LIST, "yes");
+
+	/* An encoder gets the name as the title, as if there were no tags. */
+	use_encoder_();
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "0 encode " PREFIX "a\n"),
+	    NULL);
+}
+END_TEST
+
+/* Nobody warns about tags that nobody needs any more. */
+START_TEST(test_intake_tags_skipped)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "2000", "USR1" },
+		{ "3000", "HUP" },
+		{ "3500", "USR1" },
+		{ "4000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	ends[] = {
+		{ "0", "connected" },
+		{ "2000", "control ends" },
+		{ NULL, NULL }
+	};
+	const struct script_step	gone[] = {
+		{ "0", "connected" },
+		{ "2000", "worker ends" },
+		{ NULL, NULL }
+	};
+
+	write_list_("abc");
+	tags_ms = -1;
+	expect_(steps, 0, START "2000 > USR1\n2000" SKIPPING
+	    "2000 no more tags\n3000 > HUP\n3000" REREAD
+	    "3500 > USR1\n3500" SKIPPING "3500 no more tags\n"
+	    "3500 log 5: rereading playlist\n4000 > hang-up\n"
+	    "4000 no more tags\n");
+	expect_(ends, 0, START "2000 > control ends\n2000 no more tags\n");
+	expect_(gone, 0, START "2000 > worker ends\n");
+}
+END_TEST
+
+/* Whoever reads the tags has no standard input, where a name may lead. */
+START_TEST(test_intake_tags_resolved)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_tagged_(5);
+	(void)unlink(LINK);
+	ck_assert_int_eq(symlink(PREFIX "tagged.mp3", LINK), 0);
+	use_("file", LINK, "yes");
+	expect_(steps, 0, START "0 log 5: streaming: ttttt (" LINK ")\n"
+	    "0 < track [] ttttt I\n0 > ended\n");
+	ck_assert_str_eq(strrchr(tags_path, '/'), "/" PREFIX "tagged.mp3");
+
+	write_file_(TAGGED, "x", 1);
+	expect_(steps, 0, START "0 log 5: streaming: " PREFIX "link (" LINK
+	    ")\n0 < track [] " PREFIX "link x\n0 > ended\n");
+}
+END_TEST
 
 START_TEST(test_intake_encoder_cut_off)
 {
@@ -2579,6 +2867,11 @@ START_TEST(test_intake_slow_files)
 		{ "300", "hang-up" },
 		{ NULL, NULL }
 	};
+	const struct script_step	opened[] = {
+		{ "0", "connected" },
+		{ "2700", "hang-up" },
+		{ NULL, NULL }
+	};
 	const struct script_step	later[] = {
 		{ "0", "connected" },
 		{ "track", "ended" },
@@ -2588,13 +2881,14 @@ START_TEST(test_intake_slow_files)
 
 	write_list_("ab");
 	clock_ms = 500;
-	expect_(steps, 0, START "300 > USR1\n" UNTAGGED(500, "a")
-	    "1000" SKIPPING UNTAGGED(2000, "b") NAMED(2500, "b")
-	    "2500 < track [   2/2   ] " PREFIX "b b\n2500 > ended\n");
-	expect_(ends, 0, START "300 > hang-up\n" UNTAGGED(500, "a"));
-	expect_(later, 0, START UNTAGGED(500, "a") NAMED(1000, "a")
-	    "1000 < track [   1/2   ] " PREFIX "a a\n1000 > ended\n"
-	    "1200 > hang-up\n");
+	expect_(steps, 0, START "300 > USR1\n1500" SKIPPING
+	    "1500 no more tags\n" UNTAGGED(5000, "b") NAMED(5500, "b")
+	    "5500 < track [   2/2   ] " PREFIX "b b\n5500 > ended\n");
+	expect_(ends, 0, START "300 > hang-up\n1500 no more tags\n");
+	expect_(opened, 0, START UNTAGGED(2500, "a") "2700 > hang-up\n");
+	expect_(later, 0, START UNTAGGED(2500, "a") NAMED(3000, "a")
+	    "3000 < track [   1/2   ] " PREFIX "a a\n3000 > ended\n"
+	    "3000 > hang-up\n");
 }
 END_TEST
 
@@ -2755,7 +3049,6 @@ END_TEST
 START_TEST(test_intake_worker_stopped)
 {
 	const struct script_step	steps[] = {
-		{ "0", "stopped" },
 		{ "0", "connected" },
 		{ "500", "USR1" },
 		{ "3000", "continues" },
@@ -2769,15 +3062,15 @@ START_TEST(test_intake_worker_stopped)
 
 	use_encoder_();
 	write_list_("abc");
-	expect_(steps, 0, "0 > stopped\n0 > connected\n" UNTAGGED(0, "a")
+	stops_after = STREAMER_QUERY;
+	expect_(steps, 0, START UNTAGGED(0, "a")
 	    "500 > USR1\n500" SKIPPING "3000 > continues\n"
 	    DECODE(3000, PREFIX "a")
 	    UNTAGGED(3000, "b") CODEC(3000, PREFIX "b") NAMED(3000, "b")
 	    FED(3000) "3000 < track [   2/3   ] " PREFIX
 	    "b e\n3000 > stopped\n5000 > USR1\n5000" SKIPPING
 	    "5000 < skip\n5000 > ended\n5000 > HUP\n5000" REREAD
-	    "5000 log 5: rereading playlist\n" UNTAGGED(5000, "c")
-	    "9000 > hang-up\n");
+	    "5000 log 5: rereading playlist\n9000 > hang-up\n");
 }
 END_TEST
 
@@ -2809,12 +3102,15 @@ START_TEST(test_intake_worker_gone)
 	expect_(stopped, 0, "0 > stopped\n0 > connected\n"
 	    "500 > worker ends\n");
 	use_("file", FILE_A, "no");
+	use_encoder_();
+	stops_after = STREAMER_QUERY;
+	expect_(steps, 0, START "0 log 6: " FILE_A
+	    ": unable to extract metadata\n500 > worker ends\n");
 	use_queries_(NULL, 1000);
 	expect_(steps, 0, START "0 query\n500 > worker ends\n");
 	ck_assert_int_eq(run_(errs), 1);
 	ck_assert_ptr_ne(strstr(script_trace(), error), NULL);
 	query_ms = 0;
-	use_encoder_();
 	expect_(steps, 0, START "0 query\n"
 	    CODEC(0, "[unknown]") "0 log 5: streaming: S1 (" FILE_A ")\n"
 	    FED(0) "0 < track [] T1 e\n500 > worker ends\n");
@@ -3350,8 +3646,7 @@ START_TEST(test_intake_streams_late)
 	expect_(steps, 0, START2 TRACK2(0, "   1/3   ", "a", 0)
 	    "4000 > ended at 4090\n4050 > 2 stuck\n4100 2 < ask\n"
 	    "4600" LATE("second") RATE(4600, "1", "4.1")
-	    UNTAGGED(4600, "b") "4600 decode " PREFIX "b\n4600 2 < skip\n"
-	    "4600 log 6: running command: decoder\n"
+	    "4600 2 < skip\n" UNTAGGED(4600, "b") DECODE(4600, PREFIX "b")
 	    ENCODE(4600, PREFIX "b") GETS(4600, "raw") NAMED(4600, "b")
 	    FED(4600) STARTS(4600, "", "   2/3   ", "b", 4090)
 	    "7990 > 2 ended at 6000\n8000 > ended at 8090\n"
@@ -5192,7 +5487,6 @@ END_TEST
 START_TEST(test_intake_kinds_start)
 {
 	const struct script_step	skipped[] = {
-		{ "0", "stopped" },
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "500", "USR1" },
@@ -5217,6 +5511,7 @@ START_TEST(test_intake_kinds_start)
 
 	use_kinds_("rr");
 	write_list_("ab");
+	stops_after = STREAMER_QUERY;
 	run_through_(skipped);
 	ck_assert_int_eq(count_("encode " PREFIX "a"), 1);
 	ck_assert_int_eq(count_("encode " PREFIX "b"), 2);
@@ -6366,6 +6661,28 @@ START_TEST(test_intake_streams_join_next_track)
 }
 END_TEST
 
+/* The encoder of a stream that comes back has been asked for before. */
+START_TEST(test_intake_streams_join_tags)
+{
+	const struct script_step	waits[] = {
+		TOLD,
+		{ "33000", "2 lost" },
+		{ "34000", "stopped" },
+		{ "36000", "2 connected" },
+		{ "36500", "ended at 36500" },
+		{ "38000", "continues" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_steps_();
+	run_steps_(60, waits);
+	ck_assert_int_eq(num_tags, 3);
+	expect_part_("\n38000 2 encode ");
+	expect_part_("\n" UNTAGGED(38000, "c"));
+}
+END_TEST
+
 /* The worker gets one request at a time. */
 START_TEST(test_intake_streams_join_both)
 {
@@ -6681,23 +6998,25 @@ static const struct {
 	int		 is_much;	/* raw audio, so streams are short */
 	int		 can_join;	/* because a track tells the rate */
 	long		 waits_at;	/* the first stream, or 0 */
+	long		 tags_ms;
 } setups[] = {
-	{ "stdin", "ignored", 0, NULL, NULL, 6, 0, 0, 0, 0 },
-	{ "stdin", "ignored", 1, NULL, NULL, 8, 0, 0, 0, 0 },
-	{ "stdin", "ignored", 1, "2", NULL, 8, 0, 0, 0, 0 },
-	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, NULL, 8, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 9000, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 1, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 1, 0 },
-	{ "playlist", LIST, 1, NULL, "cf", 15, 0, 0, 1, 0 },
-	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0 },
-	{ "program", "/some/pick", 1, NULL, "ff", 14, 0, 0, 0, 4500 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 4500 },
-	{ "playlist", LIST, 1, NULL, "fc", 14, 0, 0, 0, 0 }
+	{ "stdin", "ignored", 0, NULL, NULL, 6, 0, 0, 0, 0, 0 },
+	{ "stdin", "ignored", 1, NULL, NULL, 8, 0, 0, 0, 0, 0 },
+	{ "stdin", "ignored", 1, "2", NULL, 8, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, NULL, 8, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 9000, 0, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 1, 0, 0, 0 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 1, 0, 0 },
+	{ "playlist", LIST, 1, NULL, "cf", 15, 0, 0, 1, 0, 0 },
+	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0, 0 },
+	{ "program", "/some/pick", 1, NULL, "ff", 14, 0, 0, 0, 4500, 0 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 4500, 0 },
+	{ "playlist", LIST, 1, NULL, "fc", 14, 0, 0, 0, 0, 0 },
+	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200 }
 };
 
 #define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
@@ -7668,6 +7987,7 @@ START_TEST(test_intake_event_pairs)
 		raw_burst = TOLD_MS / 1000;
 	}
 	pick_ms = 700;
+	tags_ms = setups[_i].tags_ms;
 	log_libc.vsyslog = model_log_;
 	for (first = 0; first < all; first++) {
 		for (second = first - first % num; second < all; second++) {
@@ -7708,6 +8028,11 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_decoder_skipped);
 	tcase_add_test(tc_intake, test_intake_encoder_ends_first);
 	tcase_add_test(tc_intake, test_intake_encoder_fails);
+	tcase_add_test(tc_intake, test_intake_tags);
+	tcase_add_test(tc_intake, test_intake_tags_time_out);
+	tcase_add_test(tc_intake, test_intake_tags_fail);
+	tcase_add_test(tc_intake, test_intake_tags_skipped);
+	tcase_add_test(tc_intake, test_intake_tags_resolved);
 	tcase_add_test(tc_intake, test_intake_encoder_cut_off);
 	tcase_add_test(tc_intake, test_intake_decoder_unreadable);
 	tcase_add_test(tc_intake, test_intake_decodes_meanwhile);
@@ -7823,6 +8148,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_join_alone_not);
 	tcase_add_test(tc_intake, test_intake_streams_join_ends);
 	tcase_add_test(tc_intake, test_intake_streams_join_next_track);
+	tcase_add_test(tc_intake, test_intake_streams_join_tags);
 	tcase_add_test(tc_intake, test_intake_streams_join_both);
 	tcase_add_test(tc_intake, test_intake_streams_join_at_start);
 	tcase_add_test(tc_intake, test_intake_streams_cut_off);
@@ -7870,7 +8196,8 @@ setup_checked(void)
 	intake = cfg_intake_list_get(cfg_get_intakes(), CFG_DEFAULT);
 	use_("playlist", LIST, "yes");
 	picks = "";
-	pick_ms = query_ms = raw_ms = 0;
+	pick_ms = query_ms = raw_ms = tags_ms = 0;
+	tags_status = 0;
 	memset(codec_ms, 0, sizeof(codec_ms));
 	num_streams = 1;
 	encoder_status = 0;
@@ -7903,6 +8230,7 @@ teardown_checked(void)
 	(void)unlink(BUILDDIR "/" PREFIX "stdin");
 	(void)unlink(LIST);
 	(void)unlink(TAGGED);
+	(void)unlink(LINK);
 	log_set_verbosity(0);
 	(void)signal(SIGPIPE, SIG_DFL);
 	hooks_restore();

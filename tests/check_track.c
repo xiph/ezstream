@@ -10,7 +10,6 @@
 
 #include "hooks.h"
 
-#define TEST01	SRCDIR "/test01-artist+album+title.ogg"
 #define TEST02	SRCDIR "/test02-whitespace.ogg"
 
 Suite * track_suite(void);
@@ -70,27 +69,26 @@ END_TEST
 
 START_TEST(test_track_mdata_file)
 {
-	mdata_t	md;
+	const char	*strings[2] = { "  test  title  ", "test title" };
+	const char	*settings[2] = { "no", "yes" };
+	mdata_t 	 md, tags;
+	int		 i;
 
-	md = track_mdata(TEST01);
-	ck_assert_ptr_ne(md, NULL);
-	ck_assert_str_eq(mdata_get_filename(md), TEST01);
-	ck_assert_str_eq(mdata_get_artist(md), "test artist");
-	ck_assert_str_eq(mdata_get_album(md), "test album");
-	ck_assert_str_eq(mdata_get_title(md), "test title");
-	ck_assert_int_eq(mdata_get_length(md), 1);
-	mdata_destroy(&md);
-
-	md = track_mdata(TEST02);
-	ck_assert_ptr_ne(md, NULL);
-	ck_assert_str_eq(mdata_get_artist(md), "  test  artist  ");
-	mdata_destroy(&md);
-
-	ck_assert_int_eq(cfg_set_metadata_normalize_strings("yes", NULL), 0);
-	md = track_mdata(TEST02);
-	ck_assert_ptr_ne(md, NULL);
-	ck_assert_str_eq(mdata_get_artist(md), "test artist");
-	mdata_destroy(&md);
+	for (i = 0; i < 2; i++) {
+		ck_assert_int_eq(cfg_set_metadata_normalize_strings(
+		    settings[i], NULL), 0);
+		md = track_mdata(TEST02);
+		ck_assert_ptr_ne(md, NULL);
+		ck_assert_str_eq(mdata_get_filename(md), TEST02);
+		ck_assert_str_eq(mdata_get_name(md), "test02-whitespace");
+		ck_assert_ptr_eq(mdata_get_title(md), NULL);
+		tags = mdata_read_tags(TEST02);
+		ck_assert_ptr_ne(tags, NULL);
+		mdata_set_tags(md, tags);
+		ck_assert_str_eq(mdata_get_title(md), strings[i]);
+		mdata_destroy(&tags);
+		mdata_destroy(&md);
+	}
 
 	ck_assert_ptr_eq(track_mdata(SRCDIR "/nonexistent"), NULL);
 }

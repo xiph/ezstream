@@ -57,8 +57,6 @@ static char *	mdata_get_name_from_filename_(const char *);
 static void	mdata_generate_songinfo_(struct mdata *);
 static void	mdata_normalize_string_(char **);
 static void	mdata_normalize_strings_(struct mdata *);
-static int	mdata_set_file_(struct mdata *, const char *);
-static void	mdata_take_tags_(struct mdata *, struct mdata *);
 
 static void
 mdata_clear_(struct mdata *md)
@@ -190,8 +188,8 @@ mdata_normalize_strings_(struct mdata *md)
 	mdata_normalize_string_(&md->songinfo);
 }
 
-static int
-mdata_set_file_(struct mdata *md, const char *filename)
+int
+mdata_set_file(struct mdata *md, const char *filename)
 {
 	if (0 > access(filename, R_OK)) {
 		log_error("%s: %s", filename, strerror(errno));
@@ -251,9 +249,15 @@ mdata_read_tags(const char *filename)
 	return (tags);
 }
 
-static void
-mdata_take_tags_(struct mdata *md, struct mdata *tags)
+/* Without any, NULL, the title is the file's name. */
+void
+mdata_set_tags(struct mdata *md, struct mdata *tags)
 {
+	if (NULL == tags) {
+		md->songinfo = xstrdup(md->name);
+		return;
+	}
+
 	md->artist = tags->artist;
 	md->album = tags->album;
 	md->title = tags->title;
@@ -298,16 +302,13 @@ mdata_parse_file(struct mdata *md, const char *filename)
 {
 	struct mdata	*tags;
 
-	if (0 > mdata_set_file_(md, filename))
+	if (0 > mdata_set_file(md, filename))
 		return (-1);
 
 	tags = mdata_read_tags(filename);
-	if (NULL == tags) {
+	if (NULL == tags)
 		log_info("%s: unable to extract metadata", filename);
-		md->songinfo = xstrdup(md->name);
-		return (0);
-	}
-	mdata_take_tags_(md, tags);
+	mdata_set_tags(md, tags);
 	mdata_destroy(&tags);
 
 	return (0);

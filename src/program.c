@@ -20,9 +20,12 @@
 
 #include "compat.h"
 
+#include <sys/wait.h>
+
 #include <errno.h>
 #include <imsg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -32,9 +35,12 @@
 #include "playlist.h"
 #include "program.h"
 #include "streamer.h"
+#include "tags.h"
 #include "xalloc.h"
 
 static void	program_close_(struct program *);
+static void	program_open_channel_(struct program *);
+static void	program_read_tags_(struct program *);
 static void	program_ask_(struct programs *, size_t, enum streamer_msg,
 		    uint32_t, int, const char *, size_t);
 static int	program_ask_codec_(struct programs *, size_t,
@@ -76,6 +82,26 @@ program_close_(struct program *p)
 	if (0 <= p->output)
 		(void)close(p->output);
 	p->output = -1;
+}
+
+static void
+program_open_channel_(struct program *p)
+{
+	p->channel = xcalloc(1UL, sizeof(*p->channel));
+	child_open(p->channel, p->output);
+	(void)imsgbuf_set_maxsize(p->channel, STREAMER_MSG_MAX);
+}
+
+/* There is only one answer, so nobody can make this process read on. */
+static void
+program_read_tags_(struct program *p)
+{
+	const int	ret = tags_receive(p->channel, &p->tags);
+
+	if (0 == ret)
+		return;
+	p->has_answer = 0 < ret;
+	program_close_(p);
 }
 
 /* The worker lets the previous program with this number go. */
@@ -151,6 +177,23 @@ program_ask_playlist(struct programs *p)
 	program_ask_for_line_(p, STREAMER_PLAYLIST, 0, PLAYLIST_LINE_SIZE);
 }
 
+void
+program_ask_tags(struct programs *p, const char *path)
+{
+	program_ask_(p, STREAMER_QUERY, STREAMER_TAGS, 0, -1, path,
+	    strlen(path) + 1);
+	p->asked->is_tags = 1;
+}
+
+void
+program_let_query_go(struct programs *p)
+{
+	child_compose(p->worker, STREAMER_LET_GO, 0, -1, NULL, 0);
+	if (PROGRAM_ASKED == p->kinds[STREAMER_QUERY].state)
+		p->num_unanswered++;
+	program_forget(&p->kinds[STREAMER_QUERY]);
+}
+
 /* The worker's next answer is about the last program that was asked for. */
 int
 program_is_asking(const struct programs *p)
@@ -175,9 +218,13 @@ program_note_start_(struct programs *p, struct imsg *msg)
 	p->asked->output = imsg_get_fd(msg);
 	if (0 > p->asked->output)
 		return (-1);
-	(void)imsg_get_ibuf(msg, &command);
-	p->asked->command = xstrdup(ibuf_data(&command));
-	program_log_command_(p, p->asked->command);
+	if (p->asked->is_tags)
+		program_open_channel_(p->asked);
+	else {
+		(void)imsg_get_ibuf(msg, &command);
+		p->asked->command = xstrdup(ibuf_data(&command));
+		program_log_command_(p, p->asked->command);
+	}
 	p->asked->state = PROGRAM_RUNNING;
 
 	return (1);
@@ -189,7 +236,9 @@ program_note_failure_(struct programs *p, struct imsg *msg)
 {
 	struct ibuf	command;
 
-	if (0 == imsg_get_ibuf(msg, &command)) {
+	if (p->asked->is_tags)
+		p->asked->error = (int)imsg_get_id(msg);
+	else if (0 == imsg_get_ibuf(msg, &command)) {
 		program_log_command_(p, ibuf_data(&command));
 		log_error("execution error: %s: %s",
 		    (char *)ibuf_data(&command),
@@ -211,16 +260,14 @@ program_note_end_(struct program *p, struct imsg *msg)
 static int
 program_note_(struct programs *p, struct imsg *msg)
 {
-	switch (imsg_get_type(msg)) {
-	case STREAMER_STARTED:
-		return (program_note_start_(p, msg));
-	case STREAMER_ENDED:
+	if (STREAMER_ENDED == imsg_get_type(msg))
 		program_note_end_(&p->kinds[imsg_get_id(msg)], msg);
-		break;
-	default:
+	else if (0 < p->num_unanswered)
+		p->num_unanswered--;
+	else if (STREAMER_STARTED == imsg_get_type(msg))
+		return (program_note_start_(p, msg));
+	else
 		program_note_failure_(p, msg);
-		break;
-	}
 
 	return (1);
 }
@@ -252,6 +299,10 @@ program_read(struct program *p)
 	ssize_t  num;
 	char	*end;
 
+	if (p->is_tags) {
+		program_read_tags_(p);
+		return;
+	}
 	num = read(p->output, &p->line[p->len], p->size - 1 - p->len);
 	if (0 < num) {
 		end = memchr(&p->line[p->len], '\n', (size_t)num);
@@ -282,10 +333,29 @@ program_line(const struct program *p)
 	return (PROGRAM_ENDED == p->state ? p->line : NULL);
 }
 
+int
+program_check_tags(const struct program *p, char *cause, size_t size)
+{
+	if (PROGRAM_NONE == p->state)
+		(void)snprintf(cause, size, "%s", strerror(p->error));
+	else if (WIFSIGNALED(p->status))
+		(void)snprintf(cause, size, "signal %d", WTERMSIG(p->status));
+	else if (0 != p->status || !p->has_answer)
+		(void)snprintf(cause, size, "invalid");
+	else
+		return (0);
+
+	return (-1);
+}
+
 void
 program_forget(struct program *p)
 {
 	program_close_(p);
+	if (NULL != p->channel)
+		imsgbuf_clear(p->channel);
+	xfree(p->channel);
+	mdata_destroy(&p->tags);
 	xfree(p->command);
 	xfree(p->line);
 	memset(p, 0, sizeof(*p));

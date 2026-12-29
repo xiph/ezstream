@@ -76,6 +76,31 @@ tags_start(const char *path, const char *filename, pid_t *pid)
 }
 
 int
+tags_receive(struct imsgbuf *channel, mdata_t *tags)
+{
+	struct imsg	msg;
+	struct ibuf	data;
+	int		ret;
+
+	*tags = NULL;
+	if (1 != imsgbuf_read(channel))
+		return (-1);
+	ret = imsgbuf_get(channel, &msg);
+	if (1 != ret)
+		return (ret);
+
+	if (TAGS_ANSWER != imsg_get_type(&msg))
+		ret = -1;
+	else if (0 == imsg_get_ibuf(&msg, &data)) {
+		*tags = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
+		ret = NULL != *tags ? 1 : -1;
+	}
+	imsg_free(&msg);
+
+	return (ret);
+}
+
+int
 tags_is_requested(int argc, char *argv[])
 {
 	return (TAGS_NUM_ARGS == argc && 0 == strcmp(argv[1], TAGS_OPTION));

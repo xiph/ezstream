@@ -104,7 +104,6 @@ static void	read_track_(char *, size_t);
 static int	report_answer_(void);
 static int	ask_metadata_(enum mdata_request);
 static int	ask_playlist_(void);
-static void	request_tags_(const char *);
 static void	ask_tags_(const char *);
 static int	tags_(const char *);
 static void	let_query_go_(void);
@@ -457,50 +456,25 @@ ask_playlist_(void)
 }
 
 static void
-request_tags_(const char *filename)
-{
-	programs.asked = query;
-	program_forget(query);
-	query->state = PROGRAM_ASKED;
-	child_compose(&worker, STREAMER_TAGS, 0, -1, filename,
-	    strlen(filename) + 1);
-}
-
-static void
 ask_tags_(const char *filename)
 {
-	request_tags_(filename);
-	while (PROGRAM_ASKED == query->state)
+	program_ask_tags(&programs, filename);
+	while (program_is_asking(&programs))
 		turn_();
 }
 
 static int
 tags_(const char *filename)
 {
-	struct imsgbuf	 channel;
-	struct imsg	 msg;
-	mdata_t 	 tags = NULL;
-	struct ibuf	 data;
+	char	cause[64];
 
 	ask_tags_(filename);
-	if (0 > query->output)
-		return (0);
-	(void)imsgbuf_init(&channel, query->output);
-	query->output = -1;
-	while (PROGRAM_RUNNING == query->state)
+	while (!program_is_done(query))
 		turn_();
-	if (1 == imsgbuf_read(&channel) &&
-	    1 == imsgbuf_get(&channel, &msg)) {
-		if (0 == imsg_get_ibuf(&msg, &data))
-			tags = mdata_unpack(ibuf_data(&data),
-			    ibuf_size(&data));
-		imsg_free(&msg);
-	}
-	log_error("%s: %s, %d", query->command,
-	    NULL != tags ? mdata_get_title(tags) : "none", query->status);
-	mdata_destroy(&tags);
-	(void)close(channel.fd);
-	imsgbuf_clear(&channel);
+	if (0 > program_check_tags(query, cause, sizeof(cause)))
+		log_error("%s: %s", filename, cause);
+	else
+		log_error("%s: %s", filename, mdata_get_title(query->tags));
 
 	return (0);
 }
@@ -508,8 +482,8 @@ tags_(const char *filename)
 static void
 let_query_go_(void)
 {
-	child_send(&worker, STREAMER_LET_GO, 0, -1, NULL, 0);
-	program_forget(query);
+	program_let_query_go(&programs);
+	(void)imsgbuf_flush(&worker);
 }
 
 /* Until somebody has collected it, too */
@@ -866,9 +840,9 @@ obey_(enum streamer_role requested)
 		} else if (0 == strncmp(order, "tags ", 5)) {
 			model_name_fifo_(path, sizeof(path), STREAMER_QUERY,
 			    atoi(&order[5]));
-			request_tags_(path);
+			program_ask_tags(&programs, path);
 		} else if (0 == strcmp(order, "let go"))
-			let_query_go_();
+			program_let_query_go(&programs);
 		else
 			program_ask_metadata(&programs,
 			    (enum mdata_request)atoi(&order[6]));
@@ -1738,13 +1712,13 @@ START_TEST(test_streamer_tags)
 
 	(void)snprintf(what, sizeof(what), "tags %s", tags);
 	(void)snprintf(expected, sizeof(expected),
-	    "intake: 3: %s: test title, 0\n", tags);
+	    "intake: 3: %s: test title\n", tags);
 	expect_end_(what, 0, expected);
-	expect_end_("tags raise 9", 0, "intake: 3: raise 9: none, 9\n");
+	expect_end_("tags raise 9", 0, "intake: 3: raise 9: signal 9\n");
 	process_libc.fork = fork_once_;
 	num_forks = 2;
 	(void)snprintf(expected, sizeof(expected),
-	    "intake: 3: execution error: %s: %s\n", tags, strerror(EAGAIN));
+	    "intake: 3: %s: %s\n", tags, strerror(EAGAIN));
 	expect_end_(what, 0, expected);
 }
 END_TEST
@@ -1754,7 +1728,7 @@ START_TEST(test_streamer_tags_let_go)
 	configure_queries_("echo $$ >>" PIDS "; echo $PPID >>" PIDS
 	    "; exec sleep 60");
 	expect_end_("let tags go", 0,
-	    "intake: 3: " SRCDIR "/test15-title.ogg: test title, 0\n");
+	    "intake: 3: " SRCDIR "/test15-title.ogg: test title\n");
 }
 END_TEST
 

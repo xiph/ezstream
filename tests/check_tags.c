@@ -20,6 +20,7 @@
 
 #include "compat.h"
 
+#include <sys/socket.h>
 #include <sys/wait.h>
 
 #include <check.h>
@@ -34,6 +35,7 @@
 
 #include "log.h"
 #include "log_private.h"
+#include "mdata.h"
 #include "process.h"
 #include "streamer.h"
 #include "tags.h"
@@ -62,6 +64,7 @@ static void	expect_tags_(const char *, int, const char *, size_t);
 static void	expect_none_(const char *, int);
 static void	expect_logged_(const char *);
 static void	write_id3_title_(size_t);
+static int	receive_(const void *, size_t, uint32_t, mdata_t *);
 
 static char	*self;
 
@@ -203,6 +206,27 @@ write_id3_title_(size_t len)
 	ck_assert_int_eq(fclose(file), 0);
 }
 
+/* What the reader makes of one message, and then of the end */
+static int
+receive_(const void *data, size_t len, uint32_t type, mdata_t *tags)
+{
+	struct imsgbuf	channel, peer;
+	int		pair[2], ret;
+
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	ck_assert_int_eq(imsgbuf_init(&channel, pair[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(&peer, pair[1]), 0);
+	ck_assert_int_eq(imsg_compose(&peer, type, 0, 0, -1, data, len), 1);
+	ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+	ret = tags_receive(&channel, tags);
+	ck_assert_int_eq(close(pair[1]), 0);
+	imsgbuf_clear(&peer);
+	imsgbuf_clear(&channel);
+	ck_assert_int_eq(close(pair[0]), 0);
+
+	return (ret);
+}
+
 START_TEST(test_tags_requested)
 {
 	char	 name[] = "ezstream", tags[] = "-T", other[] = "-c";
@@ -278,6 +302,70 @@ START_TEST(test_tags_too_long)
 }
 END_TEST
 
+START_TEST(test_tags_receive)
+{
+	const char	*strings[6] = {
+		NULL, NULL, "artist", NULL, "title", NULL
+	};
+	size_t		 len;
+	char		*data = hooks_pack(&len, 7, strings);
+	mdata_t 	 tags = NULL;
+
+	ck_assert_int_eq(receive_(data, len, TAGS_ANSWER, &tags), 1);
+	ck_assert_ptr_ne(tags, NULL);
+	ck_assert_str_eq(mdata_get_artist(tags), "artist");
+	ck_assert_str_eq(mdata_get_title(tags), "title");
+	ck_assert_int_eq(mdata_get_length(tags), 7);
+	mdata_destroy(&tags);
+	ck_assert_int_eq(receive_(NULL, 0, TAGS_ANSWER, &tags), 1);
+	ck_assert_ptr_eq(tags, NULL);
+
+	ck_assert_int_eq(receive_(data, len, TAGS_ANSWER + 1, &tags), -1);
+	ck_assert_ptr_eq(tags, NULL);
+	ck_assert_int_eq(receive_(data, len - 1, TAGS_ANSWER, &tags), -1);
+	ck_assert_ptr_eq(tags, NULL);
+	free(data);
+}
+END_TEST
+
+/* The first bytes of an answer, then the rest of it, its end or noise */
+START_TEST(test_tags_receive_in_pieces)
+{
+	char		noise[IMSG_HEADER_SIZE], whole[IMSG_HEADER_SIZE + 1];
+	const size_t	rest = IMSG_HEADER_SIZE - 7;
+	struct imsgbuf	channel, peer;
+	mdata_t 	tags;
+	int		pair[2], i;
+
+	memset(noise, 'x', sizeof(noise));
+	for (i = 0; i < 3; i++) {
+		ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+		ck_assert_int_eq(imsgbuf_init(&channel, pair[0]), 0);
+		ck_assert_int_eq(imsgbuf_init(&peer, pair[1]), 0);
+		ck_assert_int_eq(imsg_compose(&peer, TAGS_ANSWER, 0, 0, -1,
+		    NULL, 0), 1);
+		ck_assert_int_eq(imsgbuf_flush(&peer), 0);
+		ck_assert_int_eq((int)read(pair[0], whole, sizeof(whole)),
+		    (int)IMSG_HEADER_SIZE);
+		ck_assert_int_eq((int)write(pair[1], whole, 7), 7);
+		ck_assert_int_eq(tags_receive(&channel, &tags), 0);
+		ck_assert_ptr_eq(tags, NULL);
+		if (1 == i)
+			ck_assert_int_eq(shutdown(pair[1], SHUT_WR), 0);
+		else
+			ck_assert_int_eq((int)write(pair[1], 0 == i ?
+			    &whole[7] : noise, rest), (int)rest);
+		ck_assert_int_eq(tags_receive(&channel, &tags),
+		    0 == i ? 1 : -1);
+		ck_assert_ptr_eq(tags, NULL);
+		imsgbuf_clear(&peer);
+		imsgbuf_clear(&channel);
+		ck_assert_int_eq(close(pair[0]), 0);
+		ck_assert_int_eq(close(pair[1]), 0);
+	}
+}
+END_TEST
+
 START_TEST(test_tags_start)
 {
 	ck_assert_int_eq(setenv(ROLE_ENV, "report", 1), 0);
@@ -331,6 +419,8 @@ tags_suite(void)
 	tcase_add_test(tc_tags, test_tags_answer);
 	tcase_add_test(tc_tags, test_tags_none);
 	tcase_add_test(tc_tags, test_tags_too_long);
+	tcase_add_test(tc_tags, test_tags_receive);
+	tcase_add_test(tc_tags, test_tags_receive_in_pieces);
 	tcase_add_test(tc_tags, test_tags_start);
 	tcase_add_test(tc_tags, test_tags_start_fails);
 	tcase_add_test(tc_tags, test_tags_by_hand);

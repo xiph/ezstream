@@ -961,6 +961,7 @@ or trailing dash, e.g. just
 .Dq Em Artist .
 If neither artist nor title are available, the name of the media file \(em
 without its file extension \(em is used.
+The same goes for a media file from which they can't be read within 8 seconds.
 .Ss Metadata Caveats
 It is possible to generate strange results with odd combinations of
 placeholders, external metadata programs and updates during runtime via

@@ -257,6 +257,10 @@ static enum intake_result
 		intake_wait_for_query_(struct intake *, int);
 static enum intake_result
 		intake_ask_(struct intake *, const char *, mdata_t *);
+static void	intake_ask_for_tags_(struct intake *, const char *);
+static void	intake_take_tags_(struct intake *, const char *, mdata_t);
+static enum intake_result
+		intake_read_tags_(struct intake *, const char *, mdata_t);
 static enum intake_result
 		intake_describe_(struct intake *, const char *, mdata_t *);
 static enum intake_result
@@ -1255,6 +1259,56 @@ intake_ask_(struct intake *s, const char *filename, mdata_t *md)
 	return (ret);
 }
 
+/* Its name may lead to standard input, which the reader of tags doesn't have. */
+static void
+intake_ask_for_tags_(struct intake *s, const char *filename)
+{
+	char	*path;
+
+	path = playlist_entry_path(s->playlist, filename, 0);
+	program_ask_tags(&s->programs, path);
+	xfree(path);
+}
+
+static void
+intake_take_tags_(struct intake *s, const char *filename, mdata_t md)
+{
+	const struct program	*query = &s->programs.kinds[STREAMER_QUERY];
+	char			 cause[128] = "timeout";
+
+	if (!program_is_done(query) ||
+	    0 > program_check_tags(query, cause, sizeof(cause))) {
+		log_warning("%s: failed to read tags: %s", filename, cause);
+		mdata_set_tags(md, NULL);
+		return;
+	}
+	if (NULL == query->tags)
+		log_info("%s: unable to extract metadata", filename);
+	mdata_set_tags(md, query->tags);
+}
+
+static enum intake_result
+intake_read_tags_(struct intake *s, const char *filename, mdata_t md)
+{
+	const struct program	*query = &s->programs.kinds[STREAMER_QUERY];
+	enum intake_result	 ret = INTAKE_OK;
+	struct timespec 	 due;
+	int			 left;
+
+	intake_ask_for_tags_(s, filename);
+	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &due);
+	due.tv_sec += STREAMER_LAG_S;
+	while (INTAKE_OK == ret && !intake_is_over_(s) &&
+	    !program_is_done(query) && 0 < (left = intake_ms_until_(&due)))
+		ret = intake_turn_(s, left);
+	if (INTAKE_OK == ret && !intake_is_over_(s))
+		intake_take_tags_(s, filename, md);
+	if (!program_is_done(query))
+		program_let_query_go(&s->programs);
+
+	return (ret);
+}
+
 static enum intake_result
 intake_describe_(struct intake *s, const char *filename, mdata_t *md)
 {
@@ -1266,6 +1320,8 @@ intake_describe_(struct intake *s, const char *filename, mdata_t *md)
 	else {
 		intake_report_(s, "file ", filename);
 		*md = track_mdata(filename);
+		if (NULL != *md)
+			ret = intake_read_tags_(s, filename, *md);
 		intake_report_(s, "", "");
 	}
 	(void)intake_libc.clock_gettime(CLOCK_MONOTONIC, &s->query_ended);
