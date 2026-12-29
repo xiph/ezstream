@@ -142,6 +142,23 @@ START_TEST(test_server_password)
 }
 END_TEST
 
+START_TEST(test_server_forget_password)
+{
+	cfg_server_t	 s = cfg_server_list_get(servers, "test");
+	const char	*password;
+	size_t		 i;
+
+	ck_assert_int_eq(cfg_server_set_password(s, servers, "secret", NULL),
+	    0);
+	password = cfg_server_get_password(s);
+	ck_assert_ptr_ne(password, NULL);
+	cfg_server_forget_password(s);
+	ck_assert_ptr_eq(cfg_server_get_password(s), NULL);
+	for (i = 0; i < UCREDS_SIZE; i++)
+		ck_assert_int_eq(password[i], '\0');
+}
+END_TEST
+
 START_TEST(test_server_ca_dir)
 {
 	TEST_STRLCPY_T(cfg_server_t, cfg_server_list_get, servers,
@@ -243,6 +260,7 @@ cfg_suite(void)
 	tcase_add_test(tc_server, test_server_password);
 	tcase_add_test(tc_server, test_server_tls);
 	tcase_add_test(tc_server, test_server_tls_cipher_suite);
+	tcase_add_test(tc_server, test_server_forget_password);
 	tcase_add_test(tc_server, test_server_ca_dir);
 	tcase_add_test(tc_server, test_server_ca_file);
 	tcase_add_test(tc_server, test_server_client_cert);

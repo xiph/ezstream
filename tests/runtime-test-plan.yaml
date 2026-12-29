@@ -2313,6 +2313,25 @@ scenarios:
           processes_left: none
           notes: "multi-output story 16 lets the others continue"
 
+  - id: passwords
+    title: Only a stream's own process keeps its server's password
+    refs: ["multi-output story 12, part 12a"]
+    status: expected
+    config: "as in several-streams, with a different password for each server"
+    run: "while both streams play, look for each password in the memory of
+      every process of ezstream, as text and as libshout sends it"
+    expect:
+      notes: "Each stream's process has the password of its own server, and
+        nobody else has any."
+    variants:
+      - id: delivery
+        run: "ezstream from its start to its end under strace, which records
+          what every process reads"
+        expect:
+          notes: "The parser reads both, and each stream's process its own.
+            Control, watcher, worker and intake process never read one, nor
+            does a program."
+
   - id: one-stream-stays-connected
     title: One stream alone keeps its connection, however long it is silent
     refs: ["multi-output story 10", "R5.1"]

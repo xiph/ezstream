@@ -89,6 +89,7 @@ static void	streamer_find_encoders_(void);
 static void	streamer_forget_programs_(void);
 static void	streamer_open_(struct imsgbuf *);
 static int	streamer_start_(struct child [], const char *);
+static void	streamer_forget_password_(cfg_stream_t, void *);
 static int	streamer_introduce_(struct child []);
 static int	streamer_encodes_(struct imsg *);
 static int	streamer_build_codec_(struct imsg *, char **);
@@ -203,6 +204,13 @@ streamer_start_(struct child c[], const char *path)
 	return (ret);
 }
 
+static void
+streamer_forget_password_(cfg_stream_t s, void *unused)
+{
+	(void)unused;
+	cfg_stream_set_password_fd(s, -1);
+}
+
 static int
 streamer_introduce_(struct child c[])
 {
@@ -222,6 +230,8 @@ streamer_introduce_(struct child c[])
 			cfg_msg_compose_stream(&c[i].channel,
 			    streamer_streams[i - STREAMER_STREAM]);
 	}
+	cfg_stream_list_foreach(cfg_get_streams(), streamer_forget_password_,
+	    NULL);
 	for (i = 0; i < num; i++) {
 		if (0 > process_channel(pair)) {
 			log_syserr(ERROR, errno, "socketpair");
@@ -772,6 +782,7 @@ streamer_init(char *argv[], struct imsgbuf *worker,
 		return (-1);
 	}
 	if (0 > streamer_receive_settings_(worker) ||
+	    0 > cfg_msg_read_passwords() ||
 	    0 > (num = streamer_receive_peers_(worker, peers))) {
 		log_error("cannot read the settings");
 		imsgbuf_clear(worker);

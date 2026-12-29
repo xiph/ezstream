@@ -34,6 +34,7 @@ enum cfg_msg_type {
 	CFG_MSG_PROGRAM,
 	CFG_MSG_VALUE,
 	CFG_MSG_EXT,
+	CFG_MSG_PASSWORD,
 	CFG_MSG_DONE
 };
 
@@ -42,8 +43,15 @@ struct cfg_msg_imsg {
 		    int, const void *, size_t);
 };
 
+struct cfg_msg_libc {
+	int	(*pipe)(int [2]);
+	ssize_t (*read)(int, void *, size_t);
+	ssize_t (*write)(int, const void *, size_t);
+};
+
 #ifdef EZ_TEST_HOOKS
 extern struct cfg_msg_imsg	cfg_msg_imsg;
+extern struct cfg_msg_libc	cfg_msg_libc;
 #endif
 
 #endif /* EZ_CFG_MSG_PRIVATE_H */

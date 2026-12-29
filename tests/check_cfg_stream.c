@@ -1,6 +1,8 @@
 #include <check.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <netdb.h>
+#include <unistd.h>
 
 #include "cfg_private.h"
 #include "log.h"
@@ -204,6 +206,37 @@ START_TEST(test_stream_stream_channels)
 }
 END_TEST
 
+START_TEST(test_stream_password_fd)
+{
+	cfg_stream_t	s = cfg_stream_list_get(streams, "test");
+	int		first, second;
+
+	ck_assert_int_eq(cfg_stream_take_password_fd(s), -1);
+
+	first = open("/dev/null", O_RDONLY);
+	second = open("/dev/null", O_RDONLY);
+	ck_assert_int_ge(first, 0);
+	ck_assert_int_ge(second, 0);
+	cfg_stream_set_password_fd(s, first);
+	cfg_stream_set_password_fd(s, second);
+	ck_assert_int_eq(fcntl(first, F_GETFD), -1);
+	ck_assert_int_eq(cfg_stream_take_password_fd(s), second);
+	ck_assert_int_eq(cfg_stream_take_password_fd(s), -1);
+	ck_assert_int_ne(fcntl(second, F_GETFD), -1);
+
+	cfg_stream_set_password_fd(s, second);
+	cfg_stream_set_password_fd(s, -1);
+	ck_assert_int_eq(fcntl(second, F_GETFD), -1);
+	ck_assert_int_eq(cfg_stream_take_password_fd(s), -1);
+
+	first = open("/dev/null", O_RDONLY);
+	ck_assert_int_ge(first, 0);
+	cfg_stream_set_password_fd(s, first);
+	cfg_stream_list_destroy(&streams);
+	ck_assert_int_eq(fcntl(first, F_GETFD), -1);
+}
+END_TEST
+
 START_TEST(test_stream_validate)
 {
 	cfg_stream_t	 str = cfg_stream_list_get(streams, "test_stream_validate");
@@ -248,6 +281,7 @@ cfg_suite(void)
 	tcase_add_test(tc_stream, test_stream_stream_bitrate);
 	tcase_add_test(tc_stream, test_stream_stream_samplerate);
 	tcase_add_test(tc_stream, test_stream_stream_channels);
+	tcase_add_test(tc_stream, test_stream_password_fd);
 	tcase_add_test(tc_stream, test_stream_validate);
 	suite_add_tcase(s, tc_stream);
 

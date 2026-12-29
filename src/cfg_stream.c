@@ -21,6 +21,7 @@
 #include <sys/queue.h>
 
 #include <string.h>
+#include <unistd.h>
 
 #include "cfg_private.h"
 #include "cfg_stream.h"
@@ -43,6 +44,7 @@ struct cfg_stream {
 	char			*stream_bitrate;
 	char			*stream_samplerate;
 	char			*stream_channels;
+	int			 password_fd;
 };
 
 TAILQ_HEAD(cfg_stream_list, cfg_stream);
@@ -158,6 +160,7 @@ cfg_stream_create(const char *name)
 
 	s = xcalloc(1UL, sizeof(*s));
 	s->name = xstrdup(name);
+	s->password_fd = -1;
 
 	return (s);
 }
@@ -180,6 +183,7 @@ cfg_stream_destroy(struct cfg_stream **s_p)
 	xfree(s->stream_bitrate);
 	xfree(s->stream_samplerate);
 	xfree(s->stream_channels);
+	cfg_stream_set_password_fd(s, -1);
 	xfree(s);
 	*s_p = NULL;
 }
@@ -399,6 +403,24 @@ cfg_stream_set_stream_channels(struct cfg_stream *s,
 	(void)not_used;
 	SET_XSTRDUP(s->stream_channels, stream_channels, errstrp);
 	return (0);
+}
+
+void
+cfg_stream_set_password_fd(struct cfg_stream *s, int fd)
+{
+	if (0 <= s->password_fd)
+		(void)close(s->password_fd);
+	s->password_fd = fd;
+}
+
+int
+cfg_stream_take_password_fd(struct cfg_stream *s)
+{
+	const int	fd = s->password_fd;
+
+	s->password_fd = -1;
+
+	return (fd);
 }
 
 int

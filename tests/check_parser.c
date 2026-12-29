@@ -44,6 +44,13 @@
 #define SERVER		"<ezstream><servers><server><hostname>host" \
 			    "</hostname><password>secret</password>" \
 			    "</server></servers></ezstream>\n"
+#define STREAMS 	"<ezstream><servers><server><hostname>host" \
+			    "</hostname><password>secret</password>" \
+			    "</server></servers><streams><stream><name>a" \
+			    "</name><mountpoint>/a</mountpoint><format>Ogg" \
+			    "</format></stream><stream><name>b</name>" \
+			    "<mountpoint>/b</mountpoint><format>Ogg</format>" \
+			    "</stream></streams></ezstream>\n"
 #define INVALID 	"worker: 3: parser process sent invalid settings\n"
 
 Suite * parser_suite(void);
@@ -68,7 +75,7 @@ static void	expect_error_(const char *, int);
 static const char		*role = "worker";
 static char			*self;
 static struct parser_libc	 saved_libc;
-static int			 num_polls, num_clocks;
+static int			 num_polls, num_clocks, num_passwords;
 static pid_t			 stopped;
 
 static void
@@ -272,7 +279,7 @@ load_(const char *path, const char *what, const char *config)
 	ck_assert_int_ge(fd, 0);
 	(void)fflush(NULL);
 	ret = parser_load(path, fd);
-	ck_assert_int_eq(open_fds_(), num_fds);
+	ck_assert_int_eq(open_fds_(), num_fds + num_passwords);
 	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
 	ck_assert_int_eq(errno, ECHILD);
 
@@ -346,7 +353,7 @@ START_TEST(test_parser_settings)
 	server = cfg_server_list_find(cfg_get_servers(), CFG_DEFAULT);
 	ck_assert_ptr_ne(server, NULL);
 	ck_assert_str_eq(cfg_server_get_hostname(server), "host");
-	ck_assert_str_eq(cfg_server_get_password(server), "secret");
+	ck_assert_ptr_eq(cfg_server_get_password(server), NULL);
 
 	config = xmalloc(sizeof(start) + len + sizeof(end));
 	memcpy(config, start, sizeof(start));
@@ -361,6 +368,21 @@ START_TEST(test_parser_settings)
 
 	expect_("", EMPTY, 0, "");
 	ck_assert_ptr_eq(cfg_get_metadata_format_str(), NULL);
+}
+END_TEST
+
+START_TEST(test_parser_passwords)
+{
+	cfg_server_t	server;
+
+	num_passwords = 2;
+	expect_("", STREAMS, 0, "");
+	ck_assert_uint_eq(cfg_stream_list_nentries(cfg_get_streams()), 2);
+	server = cfg_server_list_find(cfg_get_servers(), CFG_DEFAULT);
+	ck_assert_ptr_ne(server, NULL);
+	ck_assert_ptr_eq(cfg_server_get_password(server), NULL);
+	ck_assert_int_eq(cfg_msg_read_passwords(), 0);
+	ck_assert_str_eq(cfg_server_get_password(server), "secret");
 }
 END_TEST
 
@@ -496,6 +518,7 @@ parser_suite(void)
 	tcase_set_timeout(tc_parser, TEST_TIMEOUT_S);
 	tcase_add_test(tc_parser, test_parser_is_requested);
 	tcase_add_test(tc_parser, test_parser_settings);
+	tcase_add_test(tc_parser, test_parser_passwords);
 	tcase_add_test(tc_parser, test_parser_arguments);
 	tcase_add_test(tc_parser, test_parser_bad_config);
 	tcase_add_test(tc_parser, test_parser_dies);
@@ -520,7 +543,7 @@ setup_checked(void)
 	hooks_capture_log();
 	log_libc.vsyslog = report_log_;
 	saved_libc = parser_libc;
-	num_polls = num_clocks = 0;
+	num_polls = num_clocks = num_passwords = 0;
 }
 
 void

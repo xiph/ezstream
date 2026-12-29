@@ -107,6 +107,7 @@ parser_send_(struct imsgbuf *channel)
 {
 	if (0 > cfg_file_reload(STDIN_FILENO))
 		return (-1);
+	imsgbuf_allow_fdpass(channel);
 	cfg_msg_compose(channel);
 	if (0 > imsgbuf_flush(channel)) {
 		log_syserr(ERROR, errno, "cannot send the settings");
@@ -128,6 +129,7 @@ parser_load(const char *path, int cfg_fd)
 	if (0 > ret)
 		return (-1);
 
+	imsgbuf_allow_fdpass(&parser.channel);
 	complete = parser_receive_(&parser);
 	if (0 > complete)
 		child_kill(&parser);

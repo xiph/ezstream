@@ -74,6 +74,8 @@ static void	stream_md_add_(shout_metadata_t *, const char *, const char *);
 static int
 stream_cfg_server_(struct stream *s, cfg_server_t cfg_server)
 {
+	int	ret;
+
 	switch (cfg_server_get_protocol(cfg_server)) {
 	case CFG_PROTO_HTTP:
 	case CFG_PROTO_HTTPS:
@@ -125,8 +127,10 @@ stream_cfg_server_(struct stream *s, cfg_server_t cfg_server)
 		    s->name, shout_get_error(s->shout));
 		return (-1);
 	}
-	if (SHOUTERR_SUCCESS !=
-	    shout_set_password(s->shout, cfg_server_get_password(cfg_server))) {
+	ret = shout_set_password(s->shout,
+	    cfg_server_get_password(cfg_server));
+	cfg_server_forget_password(cfg_server);
+	if (SHOUTERR_SUCCESS != ret) {
 		log_error("stream: %s: password: %s",
 		    s->name, shout_get_error(s->shout));
 		return (-1);

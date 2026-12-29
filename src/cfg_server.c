@@ -52,7 +52,6 @@ static const struct cfg_field	 cfg_server_field[] = {
 	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, hostname),
 	CFG_FIELD(CFG_FIELD_NUMBER, cfg_server, port),
 	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, user),
-	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, password),
 	CFG_FIELD(CFG_FIELD_NUMBER, cfg_server, tls),
 	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, tls_cipher_suite),
 	CFG_FIELD(CFG_FIELD_ARRAY, cfg_server, ca_dir),
@@ -272,6 +271,12 @@ cfg_server_set_password(struct cfg_server *s, struct cfg_server_list *not_used,
 	(void)not_used;
 	SET_STRLCPY(s->password, password, errstrp);
 	return (0);
+}
+
+void
+cfg_server_forget_password(struct cfg_server *s)
+{
+	explicit_bzero(s->password, sizeof(s->password));
 }
 
 int

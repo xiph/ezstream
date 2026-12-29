@@ -9,6 +9,7 @@
 
 #include <check.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <imsg.h>
 #include <netdb.h>
 #include <stdint.h>
@@ -19,6 +20,7 @@
 #include "cfg.h"
 #include "cfg_msg.h"
 #include "cfg_msg_private.h"
+#include "cfg_private.h"
 #include "log.h"
 #include "xalloc.h"
 
@@ -37,8 +39,18 @@ static void	configure_stream_(const char *, const char *, const char *,
 static void	configure_(void);
 static int	fail_compose_(struct imsgbuf *, uint32_t, uint32_t, pid_t, int,
 		    const void *, size_t);
+static int	fail_password_(struct imsgbuf *, uint32_t, uint32_t, pid_t,
+		    int, const void *, size_t);
+static int	fail_pipe_(int [2]);
+static ssize_t	fail_write_(int, const void *, size_t);
+static ssize_t	fail_read_(int, void *, size_t);
+static ssize_t	note_read_(int, void *, size_t);
+static int	receive_password_(const char *, size_t, int);
+
+static const char	*read_into;
 
 static struct imsgbuf	from, to;
+static struct cfg_msg_libc	saved_libc;
 
 static int
 receive_one_(uint32_t type, uint32_t id, const void *data, size_t len)
@@ -142,6 +154,66 @@ fail_compose_(struct imsgbuf *buf, uint32_t type, uint32_t id, pid_t pid,
 	return (-1);
 }
 
+static int
+fail_password_(struct imsgbuf *buf, uint32_t type, uint32_t id, pid_t pid,
+    int fd, const void *data, size_t len)
+{
+	return (0 > fd ? imsg_compose(buf, type, id, pid, fd, data, len) :
+	    fail_compose_(buf, type, id, pid, fd, data, len));
+}
+
+static int
+fail_pipe_(int fds[2])
+{
+	(void)fds;
+	errno = EMFILE;
+
+	return (-1);
+}
+
+static ssize_t
+fail_write_(int fd, const void *data, size_t len)
+{
+	return (write(fd, data, len - 1));
+}
+
+static ssize_t
+fail_read_(int fd, void *data, size_t len)
+{
+	(void)fd;
+	(void)data;
+	(void)len;
+	errno = EIO;
+
+	return (-1);
+}
+
+static ssize_t
+note_read_(int fd, void *data, size_t len)
+{
+	ck_assert_uint_eq(len, UCREDS_SIZE - 1);
+	read_into = data;
+
+	return (read(fd, data, len));
+}
+
+static int
+receive_password_(const char *name, size_t len, int fd)
+{
+	struct imsg	msg;
+	int		ret;
+
+	ck_assert_int_eq(imsg_compose(&from, CFG_MSG_PASSWORD, 0, 0, fd, name,
+	    len), 1);
+	ck_assert_int_eq(imsgbuf_flush(&from), 0);
+	ck_assert_int_eq(imsgbuf_read(&to), 1);
+	ck_assert_int_eq(imsgbuf_get(&to, &msg), 1);
+	ret = cfg_msg_receive(&msg);
+	imsg_free(&msg);
+
+	return (ret);
+}
+
 START_TEST(test_cfg_msg_nothing_set)
 {
 	ck_assert_int_eq(hooks_exchange_settings(), 1);
@@ -226,6 +298,7 @@ START_TEST(test_cfg_msg_stream)
 	cfg_stream_t	st;
 
 	configure_();
+	ck_assert_int_eq(hooks_exchange_settings(), 1);
 	cfg_msg_compose_stream(&from, "two");
 	ck_assert_int_eq(receive_all_(), 1);
 
@@ -233,6 +306,8 @@ START_TEST(test_cfg_msg_stream)
 	ck_assert_uint_eq(cfg_server_list_nentries(cfg_get_servers()), 1);
 	s = cfg_server_list_find(cfg_get_servers(), "B");
 	ck_assert_ptr_ne(s, NULL);
+	ck_assert_ptr_eq(cfg_server_get_password(s), NULL);
+	ck_assert_int_eq(cfg_msg_read_passwords(), 0);
 	ck_assert_str_eq(cfg_server_get_password(s), "B");
 	ck_assert_uint_eq(cfg_stream_list_nentries(cfg_get_streams()), 1);
 	st = cfg_stream_list_find(cfg_get_streams(), "two");
@@ -264,6 +339,93 @@ START_TEST(test_cfg_msg_stream_defaults)
 	ck_assert_ptr_ne(cfg_intake_list_find(cfg_get_intakes(), CFG_DEFAULT),
 	    NULL);
 	ck_assert_uint_eq(cfg_encoder_list_nentries(cfg_get_encoders()), 0);
+}
+END_TEST
+
+START_TEST(test_cfg_msg_passwords)
+{
+	const char	*const names[] = { "one", "same" };
+	const int	 next = hooks_next_fd();
+	cfg_stream_t	 s;
+	char		 text[8];
+	size_t		 i;
+	int		 fd;
+
+	configure_();
+	configure_stream_("same", "A", "a", "a");
+	ck_assert_int_eq(hooks_exchange_settings(), 1);
+	ck_assert_ptr_eq(cfg_server_get_password(cfg_server_list_find(
+	    cfg_get_servers(), "A")), NULL);
+
+	cfg_msg_compose_intake(&from, names, 2);
+	for (i = 0; i < 2; i++) {
+		s = cfg_stream_list_find(cfg_get_streams(), names[i]);
+		fd = cfg_stream_take_password_fd(s);
+		ck_assert_int_eq(fcntl(fd, F_GETFD), FD_CLOEXEC);
+		ck_assert_int_eq(fcntl(fd, F_SETFL, O_NONBLOCK), 0);
+		ck_assert_int_eq(read(fd, text, sizeof(text)), 1);
+		ck_assert_int_eq(text[0], 'A');
+		ck_assert_int_eq(read(fd, text, sizeof(text)), 0);
+		ck_assert_int_eq(close(fd), 0);
+	}
+	ck_assert_int_eq(cfg_stream_take_password_fd(cfg_stream_list_find(
+	    cfg_get_streams(), "lost")), -1);
+
+	ck_assert_int_eq(receive_all_(), 1);
+	for (i = 0; i < 2; i++)
+		ck_assert_int_eq(cfg_stream_take_password_fd(
+		    cfg_stream_list_find(cfg_get_streams(), names[i])), -1);
+	ck_assert_int_eq(cfg_msg_read_passwords(), 0);
+	ck_assert_int_eq(hooks_next_fd(), next);
+}
+END_TEST
+
+START_TEST(test_cfg_msg_longest_password)
+{
+	char		password[UCREDS_SIZE];
+	cfg_server_t	s;
+	size_t		i;
+
+	memset(password, 'p', sizeof(password));
+	password[sizeof(password) - 1] = '\0';
+	s = cfg_server_list_get(cfg_get_servers(), CFG_DEFAULT);
+	ck_assert_int_eq(cfg_server_set_password(s, cfg_get_servers(),
+	    password, NULL), 0);
+	configure_stream_("one", NULL, NULL, NULL);
+
+	ck_assert_int_eq(hooks_exchange_settings(), 1);
+	cfg_msg_libc.read = note_read_;
+	ck_assert_int_eq(cfg_msg_read_passwords(), 0);
+	s = cfg_server_list_find(cfg_get_servers(), CFG_DEFAULT);
+	ck_assert_ptr_ne(s, NULL);
+	ck_assert_str_eq(cfg_server_get_password(s), password);
+	for (i = 0; i < UCREDS_SIZE; i++)
+		ck_assert_int_eq(read_into[i], '\0');
+}
+END_TEST
+
+START_TEST(test_cfg_msg_password_invalid)
+{
+	const int	next = hooks_next_fd();
+	const char	open_name[] = { 'o', 'n', 'e' };
+
+	ck_assert_int_eq(receive_password_("one", 4, open("/dev/null",
+	    O_RDONLY)), -1);
+	configure_stream_("one", NULL, NULL, NULL);
+	ck_assert_int_eq(receive_password_(open_name, sizeof(open_name),
+	    open("/dev/null", O_RDONLY)), -1);
+	ck_assert_int_eq(hooks_next_fd(), next);
+	ck_assert_int_eq(receive_password_("one", 4, -1), -1);
+	ck_assert_int_eq(receive_password_("one", 4, open("/dev/null",
+	    O_RDONLY)), 0);
+	ck_assert_int_eq(cfg_msg_read_passwords(), -1);
+	ck_assert_int_eq(hooks_next_fd(), next);
+
+	ck_assert_int_eq(receive_password_("one", 4, open("/dev/null",
+	    O_RDONLY)), 0);
+	cfg_msg_libc.read = fail_read_;
+	ck_assert_int_eq(cfg_msg_read_passwords(), -1);
+	ck_assert_int_eq(hooks_next_fd(), next);
 }
 END_TEST
 
@@ -352,7 +514,7 @@ START_TEST(test_cfg_msg_invalid)
 	char		host[NI_MAXHOST + 1];
 	const int	number = 1;
 	const uint32_t	protocol = 0, hostname = 1, mountpoint = 0;
-	const uint32_t	num_fields = 11;
+	const uint32_t	num_fields = 10;
 
 	memset(host, 'h', sizeof(host));
 	host[sizeof(host) - 1] = '\0';
@@ -470,10 +632,24 @@ START_TEST(test_cfg_msg_compose_fails)
 	pid_t	pid;
 	int	status;
 
+	configure_();
 	pid = fork();
 	ck_assert_int_ge(pid, 0);
 	if (0 == pid) {
-		cfg_msg_imsg.imsg_compose = fail_compose_;
+		switch (_i) {
+		case 0:
+			cfg_msg_imsg.imsg_compose = fail_compose_;
+			break;
+		case 1:
+			cfg_msg_imsg.imsg_compose = fail_password_;
+			break;
+		case 2:
+			cfg_msg_libc.pipe = fail_pipe_;
+			break;
+		default:
+			cfg_msg_libc.write = fail_write_;
+			break;
+		}
 		cfg_msg_compose(&from);
 		_exit(0);
 	}
@@ -498,6 +674,9 @@ cfg_msg_suite(void)
 	tcase_add_test(tc_msg, test_cfg_msg_intake);
 	tcase_add_test(tc_msg, test_cfg_msg_stream);
 	tcase_add_test(tc_msg, test_cfg_msg_stream_defaults);
+	tcase_add_test(tc_msg, test_cfg_msg_passwords);
+	tcase_add_test(tc_msg, test_cfg_msg_longest_password);
+	tcase_add_test(tc_msg, test_cfg_msg_password_invalid);
 	tcase_add_loop_test(tc_msg, test_cfg_msg_unconfigured, 0, 4);
 	tcase_add_test(tc_msg, test_cfg_msg_unset_values);
 	tcase_add_test(tc_msg, test_cfg_msg_long_values);
@@ -505,7 +684,7 @@ cfg_msg_suite(void)
 	tcase_add_test(tc_msg, test_cfg_msg_largest_values);
 	tcase_add_test(tc_msg, test_cfg_msg_value_replaced);
 	tcase_add_test(tc_msg, test_cfg_msg_done_ends_block);
-	tcase_add_test(tc_msg, test_cfg_msg_compose_fails);
+	tcase_add_loop_test(tc_msg, test_cfg_msg_compose_fails, 0, 4);
 	suite_add_tcase(s, tc_msg);
 
 	return (s);
@@ -522,11 +701,15 @@ setup_checked(void)
 	    0 > imsgbuf_init(&from, fds[0]) ||
 	    0 > imsgbuf_init(&to, fds[1]))
 		ck_abort_msg("setup_checked failed");
+	imsgbuf_allow_fdpass(&from);
+	imsgbuf_allow_fdpass(&to);
+	saved_libc = cfg_msg_libc;
 }
 
 void
 teardown_checked(void)
 {
+	cfg_msg_libc = saved_libc;
 	imsgbuf_clear(&from);
 	imsgbuf_clear(&to);
 	(void)close(from.fd);

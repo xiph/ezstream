@@ -87,6 +87,9 @@ int	cfg_stream_set_stream_samplerate(cfg_stream_t, cfg_stream_list_t,
 int	cfg_stream_set_stream_channels(cfg_stream_t, cfg_stream_list_t,
 	    const char *, const char **);
 
+void	cfg_stream_set_password_fd(cfg_stream_t, int);
+int	cfg_stream_take_password_fd(cfg_stream_t);
+
 int	cfg_stream_validate(cfg_stream_t, const char **);
 
 const char *

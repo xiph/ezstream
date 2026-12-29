@@ -21,9 +21,11 @@
 #include "compat.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <imsg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cfg_msg.h"
 #include "cfg_msg_private.h"
@@ -38,6 +40,15 @@ static const
 #endif
 struct cfg_msg_imsg	 cfg_msg_imsg = {
 	imsg_compose
+};
+
+#ifndef EZ_TEST_HOOKS
+static const
+#endif
+struct cfg_msg_libc	 cfg_msg_libc = {
+	pipe,
+	read,
+	write
 };
 
 static struct {
@@ -62,7 +73,12 @@ static void	cfg_msg_send_server_(cfg_server_t, void *);
 static void	cfg_msg_send_stream_(cfg_stream_t, void *);
 static const char *
 		cfg_msg_name_(const char *);
+static cfg_server_t
+		cfg_msg_server_(cfg_stream_t);
+static void	cfg_msg_send_password_(struct imsgbuf *, cfg_stream_t, int);
+static void	cfg_msg_pipe_password_(cfg_stream_t, void *);
 static void	cfg_msg_send_own_(struct imsgbuf *, cfg_stream_t);
+static void	cfg_msg_send_login_(struct imsgbuf *, cfg_stream_t);
 static void	cfg_msg_send_end_(struct imsgbuf *);
 static void	cfg_msg_collect_(struct imsg *);
 static const char *
@@ -70,6 +86,8 @@ static const char *
 static int	cfg_msg_begin_(uint32_t);
 static int	cfg_msg_set_value_(uint32_t);
 static int	cfg_msg_add_ext_(void);
+static int	cfg_msg_take_password_(struct imsg *);
+static void	cfg_msg_read_password_(cfg_stream_t, void *);
 
 static void
 cfg_msg_send_(struct imsgbuf *buf, enum cfg_msg_type type, size_t id,
@@ -167,6 +185,45 @@ cfg_msg_name_(const char *name)
 	return (NULL != name ? name : CFG_DEFAULT);
 }
 
+static cfg_server_t
+cfg_msg_server_(cfg_stream_t s)
+{
+	return (cfg_server_list_find(cfg_get_servers(),
+	    cfg_msg_name_(cfg_stream_get_server(s))));
+}
+
+static void
+cfg_msg_send_password_(struct imsgbuf *buf, cfg_stream_t s, int fd)
+{
+	const char	*name = cfg_stream_get_name(s);
+
+	if (1 != cfg_msg_imsg.imsg_compose(buf, CFG_MSG_PASSWORD, 0, 0, fd,
+	    name, strlen(name) + 1)) {
+		log_syserr(ALERT, errno, "imsg_compose");
+		exit(1);
+	}
+}
+
+static void
+cfg_msg_pipe_password_(cfg_stream_t s, void *buf)
+{
+	const cfg_server_t	 server = cfg_msg_server_(s);
+	const char		*const password = NULL != server ?
+				     cfg_server_get_password(server) : NULL;
+	int			 fds[2];
+
+	if (NULL == password)
+		return;
+	if (0 > cfg_msg_libc.pipe(fds) ||
+	    (ssize_t)strlen(password) != cfg_msg_libc.write(fds[1], password,
+	    strlen(password))) {
+		log_syserr(ERROR, errno, "cannot send the settings");
+		exit(1);
+	}
+	(void)close(fds[1]);
+	cfg_msg_send_password_(buf, s, fds[0]);
+}
+
 static void
 cfg_msg_send_own_(struct imsgbuf *buf, cfg_stream_t s)
 {
@@ -182,6 +239,18 @@ cfg_msg_send_own_(struct imsgbuf *buf, cfg_stream_t s)
 	if (NULL != i)
 		cfg_msg_send_intake_(i, buf);
 	cfg_msg_send_stream_(s, buf);
+}
+
+static void
+cfg_msg_send_login_(struct imsgbuf *buf, cfg_stream_t s)
+{
+	const cfg_server_t	server = cfg_msg_server_(s);
+	const int		fd = cfg_stream_take_password_fd(s);
+
+	if (NULL != server)
+		cfg_msg_send_server_(server, buf);
+	if (0 <= fd)
+		cfg_msg_send_password_(buf, s, fd);
 }
 
 static void
@@ -318,6 +387,44 @@ cfg_msg_add_ext_(void)
 	return (-1);
 }
 
+static int
+cfg_msg_take_password_(struct imsg *msg)
+{
+	const char	*name = cfg_msg_string_();
+	cfg_stream_t	 s = NULL;
+	int		 fd;
+
+	if (NULL != name)
+		s = cfg_stream_list_find(cfg_get_streams(), name);
+	if (NULL == s || 0 > (fd = imsg_get_fd(msg)))
+		return (-1);
+	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	cfg_stream_set_password_fd(s, fd);
+
+	return (0);
+}
+
+static void
+cfg_msg_read_password_(cfg_stream_t s, void *ret)
+{
+	const int	fd = cfg_stream_take_password_fd(s);
+	static char	password[UCREDS_SIZE];
+	cfg_server_t	server;
+	ssize_t 	n;
+
+	if (0 > fd)
+		return;
+	server = cfg_server_list_get(cfg_get_servers(),
+	    cfg_msg_name_(cfg_stream_get_server(s)));
+	n = cfg_msg_libc.read(fd, password, sizeof(password) - 1);
+	(void)close(fd);
+	password[0 < n ? n : 0] = '\0';
+	if (0 > cfg_server_set_password(server, cfg_get_servers(), password,
+	    NULL))
+		*(int *)ret = -1;
+	explicit_bzero(password, sizeof(password));
+}
+
 void
 cfg_msg_compose(struct imsgbuf *buf)
 {
@@ -328,6 +435,8 @@ cfg_msg_compose(struct imsgbuf *buf)
 	cfg_intake_list_foreach(cfg_get_intakes(), cfg_msg_send_intake_, buf);
 	cfg_server_list_foreach(cfg_get_servers(), cfg_msg_send_server_, buf);
 	cfg_stream_list_foreach(cfg_get_streams(), cfg_msg_send_stream_, buf);
+	cfg_stream_list_foreach(cfg_get_streams(), cfg_msg_pipe_password_,
+	    buf);
 	cfg_msg_send_end_(buf);
 }
 
@@ -351,15 +460,11 @@ cfg_msg_compose_stream(struct imsgbuf *buf, const char *stream)
 {
 	const cfg_stream_t	s = cfg_stream_list_find(cfg_get_streams(),
 				    stream);
-	cfg_server_t		server = NULL;
 
 	if (NULL != s) {
 		cfg_msg_send_own_(buf, s);
-		server = cfg_server_list_find(cfg_get_servers(),
-		    cfg_msg_name_(cfg_stream_get_server(s)));
+		cfg_msg_send_login_(buf, s);
 	}
-	if (NULL != server)
-		cfg_msg_send_server_(server, buf);
 	cfg_msg_send_end_(buf);
 }
 
@@ -369,6 +474,17 @@ cfg_msg_compose_program(struct imsgbuf *buf)
 	cfg_msg_send_(buf, CFG_MSG_PROGRAM, 0, NULL, 0);
 	cfg_msg_send_fields_(buf, cfg_program_settings(),
 	    &cfg_program_fields);
+}
+
+int
+cfg_msg_read_passwords(void)
+{
+	int	ret = 0;
+
+	cfg_stream_list_foreach(cfg_get_streams(), cfg_msg_read_password_,
+	    &ret);
+
+	return (ret);
 }
 
 int
@@ -385,6 +501,9 @@ cfg_msg_receive(struct imsg *msg)
 		break;
 	case CFG_MSG_EXT:
 		ret = cfg_msg_add_ext_();
+		break;
+	case CFG_MSG_PASSWORD:
+		ret = cfg_msg_take_password_(msg);
 		break;
 	case CFG_MSG_DONE:
 		ret = 1;

@@ -12,6 +12,7 @@
 #include <check.h>
 
 #include "cfg.h"
+#include "cfg_msg.h"
 #include "cfgfile_xml.h"
 #include "log.h"
 #include "log_private.h"
@@ -366,6 +367,7 @@ START_TEST(test_reload)
 	test_stream = stream_create("high");
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-video.xml"), 0);
 	test_stream = stream_create("low");
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
@@ -446,6 +448,7 @@ START_TEST(test_full_as_messages)
 {
 	ck_assert_int_eq(reload_text_(full_xml), 0);
 	ck_assert_int_eq(hooks_exchange_settings(), 1);
+	ck_assert_int_eq(cfg_msg_read_passwords(), 0);
 	expect_printed_(full_xml);
 }
 END_TEST

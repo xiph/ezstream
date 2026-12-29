@@ -22,6 +22,7 @@ static int	open_success_(shout_t *);
 static int	open_fail_(shout_t *);
 static int	open_record_(shout_t *);
 static int	open_unsupported_(shout_t *);
+static int	configure_again_(stream_t);
 static shout_t *
 		configure_(void);
 static int	shout_has_tls_(void);
@@ -88,11 +89,20 @@ open_unsupported_(shout_t *shout)
 	return (shout_set_protocol(shout, UINT_MAX));
 }
 
+static int
+configure_again_(stream_t s)
+{
+	ck_assert_int_eq(cfg_server_set_password(stream_get_cfg_server(s),
+	    cfg_get_servers(), "password", NULL), 0);
+
+	return (stream_configure(s));
+}
+
 static shout_t *
 configure_(void)
 {
 	conf_shout = NULL;
-	ck_assert_int_eq(stream_configure(conf_stream), 0);
+	ck_assert_int_eq(configure_again_(conf_stream), 0);
 	ck_assert_int_eq(stream_connect(conf_stream), 0);
 	ck_assert_ptr_ne(conf_shout, NULL);
 
@@ -191,26 +201,26 @@ START_TEST(test_stream)
 	ck_assert_int_eq(cfg_server_set_password(srv_cfg, servers, "test", NULL), 0);
 	ck_assert_int_ne(stream_configure(s), 0);
 	ck_assert_int_eq(cfg_server_set_tls(srv_cfg, servers, "required", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_ne(configure_again_(s), 0);
 	ck_assert_int_eq(cfg_server_set_tls(srv_cfg, servers, "may", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_ne(configure_again_(s), 0);
 	ck_assert_int_eq(cfg_server_set_tls(srv_cfg, servers, "none", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_ne(configure_again_(s), 0);
 	ck_assert_int_eq(cfg_stream_set_mountpoint(str_cfg, streams, "/test.ogg", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_ne(configure_again_(s), 0);
 	ck_assert_int_eq(cfg_stream_set_format(str_cfg, streams, "mp3", NULL), 0);
 	log_error("MP3 stream configuration result: %d (may be due to libshout config)",
-	    stream_configure(s));
+	    configure_again_(s));
 	ck_assert_int_eq(cfg_stream_set_format(str_cfg, streams, "webm", NULL), 0);
 	log_error("WebM stream configuration result: %d (may be due to libshout config)",
-	    stream_configure(s));
+	    configure_again_(s));
 	ck_assert_int_eq(cfg_stream_set_format(str_cfg, streams, "matroska", NULL), 0);
 	log_error("Matroska stream configuration result: %d (may be due to libshout config)",
-	    stream_configure(s));
+	    configure_again_(s));
 	ck_assert_int_eq(cfg_stream_set_format(str_cfg, streams, "ogg", NULL), 0);
-	ck_assert_int_ne(stream_configure(s), 0);
+	ck_assert_int_ne(configure_again_(s), 0);
 	cfg_intake_set_filename(int_cfg, intakes, "stream_test", NULL);
-	ck_assert_int_eq(stream_configure(s), 0);
+	ck_assert_int_eq(configure_again_(s), 0);
 	ck_assert_int_eq(cfg_stream_set_stream_name(str_cfg, streams, "test", NULL), 0);
 	ck_assert_int_eq(cfg_stream_set_stream_url(str_cfg, streams, "test", NULL), 0);
 	ck_assert_int_eq(cfg_stream_set_stream_genre(str_cfg, streams, "test", NULL), 0);
@@ -220,7 +230,7 @@ START_TEST(test_stream)
 	ck_assert_int_eq(cfg_stream_set_stream_samplerate(str_cfg, streams, "test", NULL), 0);
 	ck_assert_int_eq(cfg_stream_set_stream_channels(str_cfg, streams, "test", NULL), 0);
 	ck_assert_int_eq(cfg_stream_set_public(str_cfg, streams, "true", NULL), 0);
-	ck_assert_int_eq(stream_configure(s), 0);
+	ck_assert_int_eq(configure_again_(s), 0);
 
 	m = mdata_create();
 
@@ -285,7 +295,7 @@ START_TEST(test_stream_mountpoint_missing)
 
 	ck_assert_int_eq(cfg_stream_set_mountpoint(str_cfg, cfg_get_streams(),
 	    "/test.ogg", NULL), 0);
-	ck_assert_int_eq(stream_configure(s), 0);
+	ck_assert_int_eq(configure_again_(s), 0);
 
 	stream_destroy(&s);
 }
@@ -326,6 +336,7 @@ START_TEST(test_configure_server)
 	ck_assert_uint_eq(shout_get_port(shout), 8000);
 	ck_assert_str_eq(shout_get_user(shout), "source");
 	ck_assert_str_eq(shout_get_password(shout), "password");
+	ck_assert_ptr_eq(cfg_server_get_password(conf_server), NULL);
 
 	ck_assert_int_eq(cfg_server_set_port(conf_server, cfg_get_servers(),
 	    "8001", NULL), 0);
@@ -387,7 +398,7 @@ START_TEST(test_configure_tls)
 		    cfg_get_servers(), modes[i].tls, NULL), 0);
 		if (!has_tls && SHOUT_TLS_DISABLED != modes[i].mode &&
 		    SHOUT_TLS_AUTO != modes[i].mode) {
-			ck_assert_int_eq(stream_configure(conf_stream), -1);
+			ck_assert_int_eq(configure_again_(conf_stream), -1);
 			expect_logged_prefix_(LOG_ERR, "tls: ");
 			continue;
 		}
@@ -422,7 +433,7 @@ START_TEST(test_configure_tls_files)
 	for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
 		ck_assert_int_eq(files[i].set(conf_server, cfg_get_servers(),
 		    NONEXISTENT, NULL), 0);
-		ck_assert_int_eq(stream_configure(conf_stream), -1);
+		ck_assert_int_eq(configure_again_(conf_stream), -1);
 		expect_logged_(LOG_ERR, files[i].error);
 
 		ck_assert_int_eq(files[i].set(conf_server, cfg_get_servers(),
@@ -530,12 +541,12 @@ START_TEST(test_configure_line_breaks)
 	for (i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
 		ck_assert_int_eq(settings[i].set(conf_stream_cfg,
 		    cfg_get_streams(), "line\nbreak", NULL), 0);
-		ck_assert_int_eq(stream_configure(conf_stream), -1);
+		ck_assert_int_eq(configure_again_(conf_stream), -1);
 		expect_logged_prefix_(LOG_ERR, settings[i].error);
 		ck_assert_int_eq(settings[i].set(conf_stream_cfg,
 		    cfg_get_streams(), "valid", NULL), 0);
 	}
-	ck_assert_int_eq(stream_configure(conf_stream), 0);
+	ck_assert_int_eq(configure_again_(conf_stream), 0);
 }
 END_TEST
 
@@ -657,21 +668,21 @@ START_TEST(test_stream_encoder_format)
 	ck_assert_int_eq(stream_configure(s), 0);
 
 	ck_assert_int_eq(cfg_stream_set_encoder(str_cfg, streams, "test-encoder", NULL), 0);
-	ck_assert_int_eq(stream_configure(s), -1);
+	ck_assert_int_eq(configure_again_(s), -1);
 	expect_logged_(LOG_ERR,
 	    "referencing unconfigured encoder (test-encoder)");
 	ck_assert_int_eq(cfg_intake_set_type(int_cfg, cfg_get_intakes(), "stdin", NULL), 0);
-	ck_assert_int_eq(stream_configure(s), 0);
+	ck_assert_int_eq(configure_again_(s), 0);
 	ck_assert_int_eq(cfg_intake_set_type(int_cfg, cfg_get_intakes(), "autodetect", NULL), 0);
 
 	enc = cfg_encoder_list_get(encoders, "test-encoder");
 	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "mp3", NULL), 0);
-	ck_assert_int_eq(stream_configure(s), -1);
+	ck_assert_int_eq(configure_again_(s), -1);
 	expect_logged_(LOG_ERR, "encoder (test-encoder): format MP3 does not "
 	    "match stream format Ogg");
 
 	ck_assert_int_eq(cfg_encoder_set_format_str(enc, encoders, "ogg", NULL), 0);
-	ck_assert_int_eq(stream_configure(s), 0);
+	ck_assert_int_eq(configure_again_(s), 0);
 
 	stream_destroy(&s);
 }

@@ -184,6 +184,8 @@ hooks_exchange_settings(void)
 	ck_assert_int_eq(fcntl(fds[1], F_SETFL, O_NONBLOCK), 0);
 	ck_assert_int_eq(imsgbuf_init(&from, fds[0]), 0);
 	ck_assert_int_eq(imsgbuf_init(&to, fds[1]), 0);
+	imsgbuf_allow_fdpass(&from);
+	imsgbuf_allow_fdpass(&to);
 
 	cfg_msg_compose(&from);
 	ck_assert_int_eq(cfg_init(), 0);

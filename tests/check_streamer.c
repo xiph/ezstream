@@ -67,7 +67,7 @@
 #define METADATA	BUILDDIR "/check_streamer-meta.sh"
 #define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
 #define PIDS		BUILDDIR "/check_streamer-pids"
-#define SERVERS_SIZE	64
+#define SERVERS_SIZE	128
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
 #define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
 #define RUNNING 	DECODING "intake: 6: running command: "
@@ -144,6 +144,7 @@ static struct streamer_libc	saved_streamer;
 static struct progress_libc	saved_progress;
 static int		num_forks;
 static int		num_channels;
+static int		num_passwords;
 static struct imsgbuf	worker;
 static struct streamer_peer	*peers;
 static int		num_peers;
@@ -180,8 +181,12 @@ signals_(void)
 static void
 add_server_(cfg_server_t s, void *text)
 {
+	const char	*password = cfg_server_get_password(s);
+
 	(void)strlcat(text, ", ", SERVERS_SIZE);
 	(void)strlcat(text, cfg_server_get_name(s), SERVERS_SIZE);
+	(void)strlcat(text, ":", SERVERS_SIZE);
+	(void)strlcat(text, NULL != password ? password : "", SERVERS_SIZE);
 }
 
 static const char *
@@ -877,7 +882,8 @@ run_(const char *what)
 	num_fds = open_fds_();
 	(void)fflush(NULL);
 	ret = streamer_run(self, stream_names, num_streams);
-	ck_assert_int_eq(open_fds_(), num_fds);
+	ck_assert_int_eq(open_fds_(), num_fds - num_passwords);
+	num_passwords = 0;
 	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
 	ck_assert_int_eq(errno, ECHILD);
 	ck_assert_int_eq(fcntl(worker_signals_fd(), F_GETFD), FD_CLOEXEC);
@@ -949,12 +955,15 @@ configure_servers_(void)
 	size_t	i;
 
 	for (i = 0; i < sizeof(stream_names) / sizeof(stream_names[0]); i++) {
-		ck_assert_ptr_ne(cfg_server_list_get(cfg_get_servers(),
-		    stream_names[i]), NULL);
+		ck_assert_int_eq(cfg_server_set_password(cfg_server_list_get(
+		    cfg_get_servers(), stream_names[i]), cfg_get_servers(),
+		    stream_names[i], NULL), 0);
 		ck_assert_int_eq(cfg_stream_set_server(cfg_stream_list_get(
 		    cfg_get_streams(), stream_names[i]), cfg_get_streams(),
 		    stream_names[i], NULL), 0);
 	}
+	ck_assert_int_eq(hooks_exchange_settings(), 1);
+	num_passwords = (int)i;
 }
 
 START_TEST(test_streamer_settings)
@@ -971,7 +980,7 @@ START_TEST(test_streamer_settings)
 
 	stream_does_("settings");
 	expect_end_("settings", 3, "intake: 3: 2, input, signals\n"
-	    "stream: 3: 2, , no signals, default\n"
+	    "stream: 3: 2, , no signals, default:default\n"
 	    "stream: 3: a descriptor\n");
 
 	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
@@ -989,9 +998,9 @@ START_TEST(test_streamer_peers)
 	num_streams = (size_t)_i;
 	for (i = 0; i < num_streams; i++)
 		len += (size_t)snprintf(&expected[len], sizeof(expected) -
-		    len, "intake: 3: %s\nstream: 3: %s, %s, 1, %s\n",
+		    len, "intake: 3: %s\nstream: 3: %s, %s, 1, %s:%s\n",
 		    stream_names[i], stream_names[i], stream_names[i],
-		    stream_names[i]);
+		    stream_names[i], stream_names[i]);
 	stream_does_("peers");
 	expect_end_("peers", 0, expected);
 }
@@ -1294,7 +1303,7 @@ START_TEST(test_streamer_init_fails)
 {
 	const char	unread[] = "intake: 3: cannot read the settings\n";
 	struct child	c;
-	int		i;
+	int		empty[2], i;
 
 	expect_end_("old", 5, "intake: 3: this is ezstream " PACKAGE_VERSION
 	    ", but ezstream 0.0 started it; start ezstream again\n");
@@ -1312,6 +1321,17 @@ START_TEST(test_streamer_init_fails)
 	ck_assert_int_eq(imsg_compose(&c.channel, UINT16_MAX, 0, 0, -1, NULL,
 	    0), 1);
 	ck_assert_int_eq(imsgbuf_flush(&c.channel), 0);
+	ck_assert_int_eq(child_end(&c), 5);
+	expect_logged_(unread);
+
+	configure_servers_();
+	ck_assert_int_eq(pipe(empty), 0);
+	ck_assert_int_eq(close(empty[1]), 0);
+	cfg_stream_set_password_fd(cfg_stream_list_find(cfg_get_streams(),
+	    CFG_DEFAULT), empty[0]);
+	start_alone_(&c, "", worker_args[5]);
+	cfg_msg_compose_stream(&c.channel, CFG_DEFAULT);
+	child_send(&c.channel, STREAMER_PEER, 1, dup(STDIN_FILENO), "s", 2);
 	ck_assert_int_eq(child_end(&c), 5);
 	expect_logged_(unread);
 
@@ -2539,6 +2559,7 @@ setup_checked(void)
 	saved_streamer = streamer_libc;
 	saved_progress = progress_libc;
 	num_forks = 1;
+	num_passwords = 0;
 	num_streams = 1;
 	stream_does_("");
 }

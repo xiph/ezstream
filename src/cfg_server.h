@@ -69,6 +69,7 @@ int	cfg_server_set_user(cfg_server_t, cfg_server_list_t, const char *,
 	    const char **);
 int	cfg_server_set_password(cfg_server_t, cfg_server_list_t, const char *,
 	    const char **);
+void	cfg_server_forget_password(cfg_server_t);
 int	cfg_server_set_tls(cfg_server_t, cfg_server_list_t, const char *,
 	    const char **);
 int	cfg_server_set_tls_cipher_suite(cfg_server_t, cfg_server_list_t,
