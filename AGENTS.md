@@ -99,23 +99,22 @@ maintainer in the current conversation take precedence over this file.
 
 ## Tests
 
-- Code outside `src/ezstream.c` is developed test-first: write the test, show
-  it failing on the unchanged code for the intended reason, then implement.
+- Code is developed test-first: write the test, show it failing on the
+  unchanged code for the intended reason, then implement.
   New code needs 100% branch coverage, and its tests are part of the change.
   The one exception is the failure branch of an `assert()` for a condition
   no test can produce. An assertion never has side effects: `-DNDEBUG`
   removes it. Coverage can't see the order of events: a loop that waits for
   several things also needs a test like `test_intake_event_pairs`.
+- `src/ezstream.c` only starts processes and has no unit suite. Its tests are
+  the scenarios in `tests/runtime-test-plan.yaml`; new logic belongs in a
+  module.
 - A test asserts every effect of the branches it runs: the exact return
   value, the error string or `errno` the caller reads, and the state the
   module's interface shows afterwards, after a failure too. Where a log
   message is a branch's only effect, assert its priority and the text
   ezstream composes (not libc's, such as `strerror()`) through the
   `log_libc` hook. An exit test's expected status is its assertion.
-- Code moved out of `src/ezstream.c` can't fail first. Move it verbatim,
-  compare the runtime scenarios on HEAD and the change as the evidence
-  that behaviour didn't change, and add its unit tests in the same change.
-  Deletions and interface changes are separate steps.
 - Tests test ezstream's code, not the environment. They MUST NOT depend on
   the locale, on where the tree lives (absolute or non-ASCII paths), or on
   who owns the directories above it. Create fixtures only inside the build
@@ -127,7 +126,8 @@ maintainer in the current conversation take precedence over this file.
 - Hooks are per-module function tables in `src/<module>_private.h`, e.g.
   `util_libc`. They are `static const` in production and writable only with
   `-DEZ_TEST_HOOKS`, in the test libraries `libcommon_test.la` and
-  `libezstream_test.la`. Shared test helpers live in `tests/hooks.c`. Shipped
+  `libezstream_test.la`. Shared test helpers live in `tests/hooks.c`, and
+  those for simulated time and scripted events in `tests/script.c`. Shipped
   binaries MUST NEVER link a test library. Don't use link-time `--wrap`.
 - Tests that convert character sets pin the codeset with `hooks_codeset()`
   and expect explicit results. Real locales are exercised only by runtime
@@ -138,8 +138,8 @@ maintainer in the current conversation take precedence over this file.
 - A fixture whose name passes through a shell must not start with the name
   of a test binary.
 - `tests/runtime-test-plan.yaml` records end-to-end scenarios for behaviour
-  the unit tests can't reach, mainly in `src/ezstream.c`. Keep it current
-  when that behaviour changes.
+  that only shows when all of ezstream's processes run. Keep it current when
+  that behaviour changes.
 
 ## Warnings
 
@@ -155,9 +155,9 @@ Scope each step to what the diff can affect, and decide that from evidence
 files), not from a guess. After a revision, repeat only the steps it can
 affect.
 
-1. Build in a scratch copy of the tracked files
-   (`git ls-files -z | xargs -0 cp --parents -t <dir>`, then `./autogen.sh`),
-   never in the maintainer's working tree.
+1. Build in a scratch copy of the tracked and new files
+   (`git ls-files -zco --exclude-standard | xargs -0 cp --parents -t <dir>`,
+   then `./autogen.sh`), never in the maintainer's working tree.
 2. Red: the new tests fail on the unchanged code. Green: `make check`, then
    each suite again with `CK_FORK=no`.
 3. Coverage: configure with
@@ -165,9 +165,9 @@ affect.
    check the changed functions with `gcov -b -c`.
 4. Warnings: compile the changed files with the default flags, and with
    `-DNDEBUG` when an `assert()` changed, and compare against HEAD.
-5. Behaviour in `src/ezstream.c` or character set conversion: run the
-   runtime scenarios that execute the changed lines on HEAD and on the
-   change, and compare.
+5. Behaviour seen from outside ezstream (server, log, exit status, programs),
+   or character set conversion: run the runtime scenarios that execute the
+   changed lines on HEAD and on the change, and compare.
 6. `make distcheck` when files are added, removed or renamed, or the build
    system changes.
 
