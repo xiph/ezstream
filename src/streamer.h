@@ -44,8 +44,10 @@ enum streamer_kind {
 #define STREAMER_LAG_S		8
 
 /*
- * A descriptor that comes with a request is the program's standard input. Once
- * the programme is over, the intake process says how ezstream has to end.
+ * A descriptor that comes with a request is the program's standard input. The
+ * process that reads a file's tags counts as a query, but unlike a program, it
+ * is ended once the intake process lets it go. Once the programme is over, the
+ * intake process says how ezstream has to end.
  */
 enum streamer_msg {
 	STREAMER_PEER,
@@ -53,6 +55,8 @@ enum streamer_msg {
 	STREAMER_ENCODE,
 	STREAMER_METADATA,
 	STREAMER_PLAYLIST,
+	STREAMER_TAGS,
+	STREAMER_LET_GO,
 	STREAMER_WAITS,
 	STREAMER_MEANWHILE,
 	STREAMER_FINISHED,

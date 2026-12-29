@@ -44,6 +44,7 @@
 #include "reencode.h"
 #include "streamer.h"
 #include "streamer_private.h"
+#include "tags.h"
 #include "track.h"
 #include "util.h"
 #include "worker.h"
@@ -67,12 +68,14 @@ static const struct {
 	{ "stream", "-S", 3 }
 };
 
+static const char		*streamer_path;
 static const char *const	*streamer_streams;
 static size_t		streamer_num_streams;
 static size_t		streamer_num_children;
 static cfg_encoder_t	*streamer_encoders;
 static pid_t		*streamer_programs;
 static size_t		streamer_num_programs;
+static int		streamer_reads_tags;
 static pid_t		*streamer_let_go;
 static size_t		streamer_num_let_go;
 static int		streamer_ended[2];
@@ -95,6 +98,7 @@ static int	streamer_encodes_(struct imsg *);
 static int	streamer_build_codec_(struct imsg *, char **);
 static int	streamer_build_metadata_(struct imsg *, char **);
 static int	streamer_build_playlist_(char **);
+static int	streamer_copy_filename_(struct imsg *, char **);
 static int	streamer_build_(struct imsg *, char **);
 static size_t	streamer_number_(struct imsg *);
 static int	streamer_input_(struct imsg *);
@@ -339,6 +343,22 @@ streamer_build_playlist_(char **command)
 }
 
 static int
+streamer_copy_filename_(struct imsg *msg, char **filename)
+{
+	struct ibuf	 data;
+	const char	*name;
+
+	if (0 > imsg_get_ibuf(msg, &data))
+		return (-1);
+	name = ibuf_data(&data);
+	if ('\0' != name[ibuf_size(&data) - 1])
+		return (-1);
+	*filename = xstrdup(name);
+
+	return (0);
+}
+
+static int
 streamer_build_(struct imsg *msg, char **command)
 {
 	switch (imsg_get_type(msg)) {
@@ -349,6 +369,8 @@ streamer_build_(struct imsg *msg, char **command)
 		return (streamer_build_metadata_(msg, command));
 	case STREAMER_PLAYLIST:
 		return (streamer_build_playlist_(command));
+	case STREAMER_TAGS:
+		return (streamer_copy_filename_(msg, command));
 	default:
 		return (-1);
 	}
@@ -386,9 +408,13 @@ streamer_start_program_(struct imsgbuf *channel, size_t number,
 	const size_t	len = strlen(command) + 1;
 	int		output;
 
-	output = process_start_shell(command, in,
-	    STREAMER_QUERY != number && cfg_get_program_quiet_stderr(),
-	    &streamer_programs[number]);
+	if (STREAMER_QUERY == number && streamer_reads_tags)
+		output = tags_start(streamer_path, command,
+		    &streamer_programs[number]);
+	else
+		output = process_start_shell(command, in,
+		    STREAMER_QUERY != number && cfg_get_program_quiet_stderr(),
+		    &streamer_programs[number]);
 	if (0 > output)
 		child_send(channel, STREAMER_FAILED, (uint32_t)errno, -1,
 		    command, len);
@@ -402,6 +428,8 @@ streamer_let_go_(size_t number)
 {
 	if (0 == streamer_programs[number])
 		return;
+	if (STREAMER_QUERY == number && streamer_reads_tags)
+		(void)streamer_libc.kill(streamer_programs[number], SIGKILL);
 	streamer_let_go = xreallocarray(streamer_let_go,
 	    streamer_num_let_go + 1, sizeof(*streamer_let_go));
 	streamer_let_go[streamer_num_let_go++] = streamer_programs[number];
@@ -419,6 +447,8 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 		return (-1);
 	number = streamer_number_(msg);
 	streamer_let_go_(number);
+	if (STREAMER_QUERY == number)
+		streamer_reads_tags = STREAMER_TAGS == imsg_get_type(msg);
 	if (NULL == command)
 		child_send(channel, STREAMER_REFUSED, 0, -1, NULL, 0);
 	else {
@@ -453,6 +483,10 @@ streamer_obey_(struct imsgbuf *channel, size_t who, struct imsg *msg)
 		return (-1);
 	if (STREAMER_FINISHED == imsg_get_type(msg))
 		return (streamer_note_finish_(msg));
+	if (STREAMER_LET_GO == imsg_get_type(msg)) {
+		streamer_let_go_(STREAMER_QUERY);
+		return (1);
+	}
 
 	return (streamer_answer_(channel, msg));
 }
@@ -730,6 +764,7 @@ streamer_run(const char *path, const char *const *streams, size_t num)
 	}
 	(void)fcntl(streamer_ended[0], F_SETFD, FD_CLOEXEC);
 	streamer_handle_children_(streamer_child_ended_);
+	streamer_path = path;
 	streamer_streams = streams;
 	streamer_num_streams = num;
 	streamer_num_children = num + 1;

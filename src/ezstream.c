@@ -38,6 +38,7 @@
 #include "sender.h"
 #include "stream.h"
 #include "streamer.h"
+#include "tags.h"
 #include "util.h"
 #include "worker.h"
 #include "xalloc.h"
@@ -157,6 +158,7 @@ main(int argc, char *argv[])
 	if (process_is_watcher(argc, argv))
 		closefrom(STDERR_FILENO + 1);
 	if (parser_is_requested(argc, argv) ||
+	    tags_is_requested(argc, argv) ||
 	    STREAMER_STREAM == streamer_requested(argc, argv))
 		closefrom(PROCESS_PARENT_CHANNEL + 1);
 
@@ -168,6 +170,8 @@ main(int argc, char *argv[])
 		return (ez_shutdown_(process_watch()));
 	if (parser_is_requested(argc, argv))
 		return (ez_shutdown_(parser_run(argv)));
+	if (tags_is_requested(argc, argv))
+		return (ez_shutdown_(tags_run(argv)));
 	switch (streamer_requested(argc, argv)) {
 	case STREAMER_INTAKE:
 		return (run_intake_(argv));

@@ -37,6 +37,7 @@ void	mdata_destroy(mdata_t *);
 
 void	mdata_set_normalize_strings(mdata_t, int);
 
+mdata_t mdata_read_tags(const char *);
 int	mdata_parse_file(mdata_t, const char *);
 void	mdata_set_unknown(mdata_t, const char *);
 int	mdata_set_answer(mdata_t, const char *, enum mdata_request,

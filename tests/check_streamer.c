@@ -39,6 +39,7 @@
 #include "progress_private.h"
 #include "streamer.h"
 #include "streamer_private.h"
+#include "tags.h"
 #include "worker.h"
 #include "xalloc.h"
 
@@ -103,6 +104,13 @@ static void	read_track_(char *, size_t);
 static int	report_answer_(void);
 static int	ask_metadata_(enum mdata_request);
 static int	ask_playlist_(void);
+static void	request_tags_(const char *);
+static void	ask_tags_(const char *);
+static int	tags_(const char *);
+static void	let_query_go_(void);
+static void	wait_for_end_(pid_t);
+static int	tags_let_go_(void);
+static int	tags_stand_in_(char *[]);
 static int	queries_(void);
 static int	queries_meanwhile_(void);
 static void	wait_for_message_(void);
@@ -111,6 +119,7 @@ static void	end_lingering_(int);
 static int	let_go_(void);
 static void	request_(const char *);
 static void	report_programs_(int);
+static void	model_name_fifo_(char *, size_t, int, int);
 static int	obey_(enum streamer_role);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
@@ -447,6 +456,125 @@ ask_playlist_(void)
 	return (report_answer_());
 }
 
+static void
+request_tags_(const char *filename)
+{
+	programs.asked = query;
+	program_forget(query);
+	query->state = PROGRAM_ASKED;
+	child_compose(&worker, STREAMER_TAGS, 0, -1, filename,
+	    strlen(filename) + 1);
+}
+
+static void
+ask_tags_(const char *filename)
+{
+	request_tags_(filename);
+	while (PROGRAM_ASKED == query->state)
+		turn_();
+}
+
+static int
+tags_(const char *filename)
+{
+	struct imsgbuf	 channel;
+	struct imsg	 msg;
+	mdata_t 	 tags = NULL;
+	struct ibuf	 data;
+
+	ask_tags_(filename);
+	if (0 > query->output)
+		return (0);
+	(void)imsgbuf_init(&channel, query->output);
+	query->output = -1;
+	while (PROGRAM_RUNNING == query->state)
+		turn_();
+	if (1 == imsgbuf_read(&channel) &&
+	    1 == imsgbuf_get(&channel, &msg)) {
+		if (0 == imsg_get_ibuf(&msg, &data))
+			tags = mdata_unpack(ibuf_data(&data),
+			    ibuf_size(&data));
+		imsg_free(&msg);
+	}
+	log_error("%s: %s, %d", query->command,
+	    NULL != tags ? mdata_get_title(tags) : "none", query->status);
+	mdata_destroy(&tags);
+	(void)close(channel.fd);
+	imsgbuf_clear(&channel);
+
+	return (0);
+}
+
+static void
+let_query_go_(void)
+{
+	child_send(&worker, STREAMER_LET_GO, 0, -1, NULL, 0);
+	program_forget(query);
+}
+
+/* Until somebody has collected it, too */
+static void
+wait_for_end_(pid_t pid)
+{
+	while (0 == kill(pid, 0))
+		;
+}
+
+static int
+tags_let_go_(void)
+{
+	pid_t	program, shell;
+	int	is_running;
+
+	ask_tags_("lingers");
+	(void)lingering_(0);
+	ask_tags_("lingers");
+	wait_for_end_(lingering_(0));
+	(void)lingering_(1);
+	let_query_go_();
+	wait_for_end_(lingering_(1));
+
+	program_ask_metadata(&programs, MDATA_ARTIST);
+	while (PROGRAM_ASKED == query->state)
+		turn_();
+	program = lingering_(2);
+	shell = lingering_(3);
+	let_query_go_();
+	(void)tags_(SRCDIR "/test15-title.ogg");
+	is_running = 0 == kill(program, 0) && 0 == kill(shell, 0);
+	end_lingering_(2);
+	/* Some shells stay between the worker and the program. */
+	if (getppid() != shell)
+		wait_for_end_(shell);
+
+	return (is_running ? 0 : 7);
+}
+
+static int
+tags_stand_in_(char *argv[])
+{
+	FILE	*file;
+	ssize_t  n;
+	char	 c;
+
+	role = "tags";
+	if (0 == strncmp(argv[2], "raise ", 6))
+		(void)raise(atoi(&argv[2][6]));
+	if (0 == strncmp(argv[2], QUERY_FIFO, strlen(QUERY_FIFO))) {
+		n = read(open(argv[2], O_RDONLY), &c, 1);
+		return (1 == n ? 0 : 7);
+	}
+	if (0 != strcmp(argv[2], "lingers"))
+		return (tags_run(argv));
+	file = fopen(PIDS, "a");
+	if (NULL == file)
+		abort();
+	(void)fprintf(file, "%ld\n", (long)getpid());
+	(void)fclose(file);
+	for (;;)
+		(void)pause();
+}
+
 static int
 queries_(void)
 {
@@ -518,8 +646,7 @@ end_lingering_(int number)
 	const pid_t	pid = lingering_(number);
 
 	(void)kill(pid, SIGKILL);
-	while (0 == kill(pid, 0))
-		;
+	wait_for_end_(pid);
 }
 
 static int
@@ -567,6 +694,10 @@ request_(const char *what)
 		type = STREAMER_ENCODE;
 		what = &what[7];
 	}
+	if (0 == strncmp(what, "tags ", 5)) {
+		type = STREAMER_TAGS;
+		what = &what[5];
+	}
 	if (0 != strcmp(what, "nameless"))
 		strings[0] = TRACK;
 	valid = hooks_pack(&len, -1, strings);
@@ -588,6 +719,8 @@ request_(const char *what)
 	else if (0 == strcmp(what, "waits"))
 		(void)imsg_compose(&channel, STREAMER_WAITS, 0, 0, -1, "text",
 		    4);
+	else if (0 == strcmp(what, "unterminated"))
+		(void)imsg_compose(&channel, type, 0, 0, -1, "text", 4);
 	else if (0 == strcmp(what, "empty"))
 		(void)imsg_compose(&channel, type, 0, 0, -1, NULL, 0);
 	else
@@ -730,7 +863,13 @@ obey_(enum streamer_role requested)
 			md = metadata_(path, 0);
 			(void)program_ask_encoder(&programs, 1, md, -1);
 			mdata_destroy(&md);
-		} else
+		} else if (0 == strncmp(order, "tags ", 5)) {
+			model_name_fifo_(path, sizeof(path), STREAMER_QUERY,
+			    atoi(&order[5]));
+			request_tags_(path);
+		} else if (0 == strcmp(order, "let go"))
+			let_query_go_();
+		else
 			program_ask_metadata(&programs,
 			    (enum mdata_request)atoi(&order[6]));
 		(void)imsgbuf_flush(&worker);
@@ -753,6 +892,8 @@ stand_in_(int argc, char *argv[])
 	role = STREAMER_STREAM == requested ? "stream" : "intake";
 	log_libc.vsyslog = report_log_;
 	(void)alarm(STREAM_LIMIT_S);
+	if (tags_is_requested(argc, argv))
+		return (tags_stand_in_(argv));
 	if (STREAMER_NONE == requested)
 		return (100);
 	if (STREAMER_STREAM == requested)
@@ -834,6 +975,10 @@ stand_in_(int argc, char *argv[])
 		return (queries_());
 	if (0 == strcmp(what, "queries meanwhile"))
 		return (queries_meanwhile_());
+	if (0 == strncmp(what, "tags ", 5))
+		return (tags_(&what[5]));
+	if (0 == strcmp(what, "let tags go"))
+		return (tags_let_go_());
 	if (0 == strcmp(what, "queries refused"))
 		return (-2 == ask_metadata_(MDATA_ARTIST) &&
 		    -2 == ask_playlist_() ? 0 : 7);
@@ -1586,6 +1731,33 @@ START_TEST(test_streamer_queries_refused)
 }
 END_TEST
 
+START_TEST(test_streamer_tags)
+{
+	const char	*tags = SRCDIR "/test01-artist+album+title.ogg";
+	char		 what[PATH_MAX], expected[PATH_MAX];
+
+	(void)snprintf(what, sizeof(what), "tags %s", tags);
+	(void)snprintf(expected, sizeof(expected),
+	    "intake: 3: %s: test title, 0\n", tags);
+	expect_end_(what, 0, expected);
+	expect_end_("tags raise 9", 0, "intake: 3: raise 9: none, 9\n");
+	process_libc.fork = fork_once_;
+	num_forks = 2;
+	(void)snprintf(expected, sizeof(expected),
+	    "intake: 3: execution error: %s: %s\n", tags, strerror(EAGAIN));
+	expect_end_(what, 0, expected);
+}
+END_TEST
+
+START_TEST(test_streamer_tags_let_go)
+{
+	configure_queries_("echo $$ >>" PIDS "; echo $PPID >>" PIDS
+	    "; exec sleep 60");
+	expect_end_("let tags go", 0,
+	    "intake: 3: " SRCDIR "/test15-title.ogg: test title, 0\n");
+}
+END_TEST
+
 START_TEST(test_streamer_reencode_fails)
 {
 	char	expected[512];
@@ -1660,6 +1832,8 @@ START_TEST(test_streamer_requests_invalid)
 	expect_end_("request playlist", 1, INVALID);
 
 	configure_("sleep 60");
+	expect_end_("request tags empty", 1, INVALID);
+	expect_end_("request tags unterminated", 1, INVALID);
 	expect_end_("request type", 1, INVALID);
 	expect_end_("request empty", 1, INVALID);
 	expect_end_("request damaged", 1, INVALID);
@@ -1728,6 +1902,8 @@ enum event {
 	EVENT_INTAKE_WAITS,
 	EVENT_STREAM_WAITS,
 	EVENT_SECOND_WAITS,
+	EVENT_TAGS,
+	EVENT_LET_GO,
 	EVENT_FINISHED,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
@@ -1811,6 +1987,8 @@ static struct {
 	int		 num_kinds;
 	int		 num_asked[NUM_PROGRAMS];
 	int		 has_ended[NUM_PROGRAMS][NUM_FIFOS];
+	int		 is_tags[NUM_FIFOS];	/* among the queries */
+	int		 is_let_go;		/* the last query */
 } model;
 
 static pid_t
@@ -1835,12 +2013,30 @@ model_clock_gettime_(clockid_t id, struct timespec *ts)
 }
 
 static int
+model_is_tags_(pid_t pid)
+{
+	int	i, number = 0;
+
+	for (i = 0; i < model.num_pids - model.num_processes; i++) {
+		if (STREAMER_QUERY != model.kinds[i])
+			continue;
+		if (pid == model.pids[model.num_processes + i])
+			return (model.is_tags[number]);
+		number++;
+	}
+
+	return (0);
+}
+
+static int
 model_kill_(pid_t pid, int sig)
 {
 	int	i;
 
-	ck_assert_int_eq((int)pid, 0);
 	ck_assert_int_eq(sig, SIGKILL);
+	if (model_is_tags_(pid))
+		return (kill(pid, sig));
+	ck_assert_int_eq((int)pid, 0);
 	ck_assert(!model.has_control);
 	for (i = 0; !model.all_killed && i < model.num_processes; i++) {
 		if (model.is_alive[i])
@@ -1906,19 +2102,34 @@ model_end_program_(int kind, int number, pid_t pid)
 }
 
 static void
-model_ask_(int kind)
+model_let_query_go_(void)
+{
+	const int	last = model.num_asked[STREAMER_QUERY] - 1;
+
+	if (0 <= last && model.is_tags[last])
+		model.has_ended[STREAMER_QUERY][last] = 1;
+}
+
+static void
+model_ask_(int kind, int is_tags)
 {
 	const char	*names[] = { "query ", "decoder", "encoder", "second" };
 	char		 order[ORDER_SIZE];
 	int		 i, num = 0;
+
+	if (STREAMER_QUERY == kind) {
+		model_let_query_go_();
+		model.is_tags[model.num_asked[kind]] = is_tags;
+		model.is_let_go = 0;
+	}
 
 	for (i = 0; i < NUM_PROGRAMS; i++)
 		num += model.num_asked[i];
 	model.kinds[num] = kind;
 	(void)snprintf(order, sizeof(order), "%s", names[kind]);
 	if (STREAMER_QUERY == kind)
-		(void)snprintf(&order[6], sizeof(order) - 6, "%d",
-		    model.num_asked[kind]);
+		(void)snprintf(order, sizeof(order), "%s%d",
+		    is_tags ? "tags " : names[kind], model.num_asked[kind]);
 	model.num_asked[kind]++;
 	model_order_(STREAMER_INTAKE, order);
 	model_wait_for_reply_();
@@ -1970,7 +2181,19 @@ model_do_(enum event event)
 	case EVENT_ENCODER:
 	case EVENT_SECOND_ENCODER:
 		if (model.is_alive[STREAMER_INTAKE])
-			model_ask_(kind);
+			model_ask_(kind, 0);
+		break;
+	case EVENT_TAGS:
+		if (model.is_alive[STREAMER_INTAKE])
+			model_ask_(STREAMER_QUERY, 1);
+		break;
+	case EVENT_LET_GO:
+		if (!model.is_alive[STREAMER_INTAKE])
+			break;
+		model_order_(STREAMER_INTAKE, "let go");
+		model_wait_for_reply_();
+		model_let_query_go_();
+		model.is_let_go = 1;
 		break;
 	case EVENT_QUERY_ENDS:
 	case EVENT_DECODER_ENDS:
@@ -2018,7 +2241,7 @@ model_state_(int kind)
 {
 	const int	last = model.num_asked[kind] - 1;
 
-	if (0 > last)
+	if (0 > last || (STREAMER_QUERY == kind && model.is_let_go))
 		return ('-');
 
 	return (model.has_ended[kind][last] ? 'e' : 'r');
@@ -2173,15 +2396,21 @@ model_restore_control_(void)
 	control[1] = fds[1];
 }
 
+/* If the worker ends first, it doesn't end the process that reads tags. */
 static void
 model_end_programs_(void)
 {
-	int	i, num[NUM_PROGRAMS] = { 0 };
+	siginfo_t	info;
+	pid_t		pid;
+	int		i, num[NUM_PROGRAMS] = { 0 };
 
 	for (i = 0; i < model.num_pids - model.num_processes; i++) {
-		model_end_program_(model.kinds[i], num[model.kinds[i]],
-		    model.pids[model.num_processes + i]);
+		pid = model.pids[model.num_processes + i];
+		model_end_program_(model.kinds[i], num[model.kinds[i]], pid);
 		num[model.kinds[i]]++;
+		if (model_is_tags_(pid) && 0 == waitid(P_PID, (id_t)pid,
+		    &info, WEXITED | WNOWAIT | WNOHANG))
+			(void)kill(pid, SIGKILL);
 	}
 	while (0 < waitpid(-1, NULL, 0))
 		;
@@ -2226,6 +2455,7 @@ try_events_(const enum event *before, int num_before, int first, int second,
 	model.warnings[0] = '\0';
 	memset(model.num_asked, 0, sizeof(model.num_asked));
 	memset(model.has_ended, 0, sizeof(model.has_ended));
+	model.is_let_go = 0;
 	for (i = 0; i < num_before; i++)
 		model.events[i] = before[i];
 	model.events[num_before] = (enum event)first;
@@ -2335,11 +2565,28 @@ is_about_second_(int event)
 	    (EVENT_SECOND_FAILS <= event && EVENT_SECOND_ERRS >= event));
 }
 
+static int
+is_request_(int event)
+{
+	return (EVENT_SECOND_ENCODER >= event || EVENT_TAGS == event);
+}
+
+/* The intake process waits for each answer. */
+static int
+can_be_at_once_(int first, int second)
+{
+	if (is_request_(second) || (EVENT_LET_GO == second &&
+	    (EVENT_QUERY == first || EVENT_TAGS == first)))
+		return (0);
+
+	return (is_request_(first) || first < second);
+}
+
 START_TEST(test_streamer_event_pairs)
 {
 	const enum event before[2][MAX_EVENTS] = {
 		{ EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY,
-		    EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY },
+		    EVENT_DECODER, EVENT_ENCODER, EVENT_TAGS },
 		{ EVENT_DECODER, EVENT_ENCODER, EVENT_SECOND_ENCODER,
 		    EVENT_QUERY, EVENT_SECOND_ENCODER }
 	};
@@ -2373,8 +2620,7 @@ START_TEST(test_streamer_event_pairs)
 			if (first < NUM_LASTING)
 				try_events_(before[is_second], num_before,
 				    first, second, 0);
-			/* The intake process waits for each answer. */
-			if (first < second && EVENT_SECOND_ENCODER < second)
+			if (can_be_at_once_(first, second))
 				try_events_(before[is_second], num_before,
 				    first, second, 1);
 		}
@@ -2516,6 +2762,8 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_query_output);
 	tcase_add_test(tc_streamer, test_streamer_queries_meanwhile);
 	tcase_add_test(tc_streamer, test_streamer_queries_refused);
+	tcase_add_test(tc_streamer, test_streamer_tags);
+	tcase_add_test(tc_streamer, test_streamer_tags_let_go);
 	tcase_add_test(tc_streamer, test_streamer_requests_invalid);
 	tcase_add_test(tc_streamer, test_streamer_control_gone);
 	tcase_add_test(tc_streamer, test_streamer_run_fails);

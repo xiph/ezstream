@@ -3328,6 +3328,10 @@ scenarios:
         run: "{ezstream} -S 0, as in intake-by-hand"
         expect: {exit: 1, log_contains: ["-S: only ezstream itself uses this
           option"]}
+      - id: tags-by-hand
+        run: "{ezstream} -T {media:tone8.ogg}, as in intake-by-hand"
+        expect: {exit: 1, log_contains: ["-T: only ezstream itself uses this
+          option"]}
       - id: malformed-config
         files: {bad.xml: "<ezstream><servers>\n"}
         run: "{ezstream} -c {dir}/bad.xml"

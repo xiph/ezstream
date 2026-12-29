@@ -58,8 +58,6 @@ static void	mdata_generate_songinfo_(struct mdata *);
 static void	mdata_normalize_string_(char **);
 static void	mdata_normalize_strings_(struct mdata *);
 static int	mdata_set_file_(struct mdata *, const char *);
-static struct mdata *
-		mdata_read_tags_(const char *);
 static void	mdata_take_tags_(struct mdata *, struct mdata *);
 
 static void
@@ -207,8 +205,8 @@ mdata_set_file_(struct mdata *md, const char *filename)
 	return (0);
 }
 
-static struct mdata *
-mdata_read_tags_(const char *filename)
+struct mdata *
+mdata_read_tags(const char *filename)
 {
 	TagLib_File			*tf;
 	TagLib_Tag			*tt;
@@ -303,7 +301,7 @@ mdata_parse_file(struct mdata *md, const char *filename)
 	if (0 > mdata_set_file_(md, filename))
 		return (-1);
 
-	tags = mdata_read_tags_(filename);
+	tags = mdata_read_tags(filename);
 	if (NULL == tags) {
 		log_info("%s: unable to extract metadata", filename);
 		md->songinfo = xstrdup(md->name);

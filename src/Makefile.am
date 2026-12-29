@@ -43,6 +43,7 @@ noinst_HEADERS	 = \
 	stream_private.h \
 	streamer.h \
 	streamer_private.h \
+	tags.h \
 	track.h \
 	util.h \
 	util_private.h \
@@ -89,6 +90,7 @@ libezstream_la_SOURCES = \
 	status.c \
 	stream.c \
 	streamer.c \
+	tags.c \
 	track.c \
 	worker.c
 libezstream_la_DEPENDENCIES = \

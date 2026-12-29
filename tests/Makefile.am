@@ -29,6 +29,7 @@ TESTS		 = \
 	check_status \
 	check_stream \
 	check_streamer \
+	check_tags \
 	check_track \
 	check_util \
 	check_worker \
@@ -168,6 +169,11 @@ check_streamer_SOURCES = check_streamer.c hooks.c hooks.h
 check_streamer_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_streamer_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_streamer_LDADD = $(check_streamer_DEPENDENCIES) @CHECK_LIBS@
+
+check_tags_SOURCES = check_tags.c hooks.c hooks.h
+check_tags_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_tags_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_tags_LDADD = $(check_tags_DEPENDENCIES) @CHECK_LIBS@
 
 check_track_SOURCES = check_track.c hooks.c hooks.h
 check_track_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
