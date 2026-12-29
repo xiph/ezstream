@@ -297,23 +297,6 @@ mdata_set_normalize_strings(struct mdata *md, int normalize_strings)
 	md->normalize_strings = normalize_strings ? 1 : 0;
 }
 
-int
-mdata_parse_file(struct mdata *md, const char *filename)
-{
-	struct mdata	*tags;
-
-	if (0 > mdata_set_file(md, filename))
-		return (-1);
-
-	tags = mdata_read_tags(filename);
-	if (NULL == tags)
-		log_info("%s: unable to extract metadata", filename);
-	mdata_set_tags(md, tags);
-	mdata_destroy(&tags);
-
-	return (0);
-}
-
 /* A metadata program describes the track, but not the file. */
 void
 mdata_set_unknown(struct mdata *md, const char *filename)

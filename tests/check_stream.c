@@ -23,6 +23,7 @@ static int	open_fail_(shout_t *);
 static int	open_record_(shout_t *);
 static int	open_unsupported_(shout_t *);
 static int	configure_again_(stream_t);
+static void	read_file_(mdata_t, const char *);
 static shout_t *
 		configure_(void);
 static int	shout_has_tls_(void);
@@ -87,6 +88,17 @@ static int
 open_unsupported_(shout_t *shout)
 {
 	return (shout_set_protocol(shout, UINT_MAX));
+}
+
+static void
+read_file_(mdata_t m, const char *path)
+{
+	mdata_t tags;
+
+	ck_assert_int_eq(mdata_set_file(m, path), 0);
+	tags = mdata_read_tags(path);
+	mdata_set_tags(m, tags);
+	mdata_destroy(&tags);
 }
 
 static int
@@ -234,7 +246,7 @@ START_TEST(test_stream)
 
 	m = mdata_create();
 
-	ck_assert_int_eq(mdata_parse_file(m, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(m, SRCDIR "/test01-artist+album+title.ogg");
 
 	cfg_set_metadata_no_updates("yes", NULL);
 	ck_assert_int_eq(stream_set_metadata(s, NULL, NULL), 0);
@@ -249,16 +261,16 @@ START_TEST(test_stream)
 	stream_set_metadata(s, m, &m_str);
 	xfree(m_str);
 	m_str = NULL;
-	ck_assert_int_eq(mdata_parse_file(m, SRCDIR "/test15-title.ogg"), 0);
+	read_file_(m, SRCDIR "/test15-title.ogg");
 	stream_set_metadata(s, m, &m_str);
 	xfree(m_str);
 	m_str = NULL;
-	ck_assert_int_eq(mdata_parse_file(m, SRCDIR "/test16-nometa.ogg"), 0);
+	read_file_(m, SRCDIR "/test16-nometa.ogg");
 	stream_set_metadata(s, m, &m_str);
 	xfree(m_str);
 	m_str = NULL;
 	cfg_set_metadata_format_str("test", NULL);
-	ck_assert_int_eq(mdata_parse_file(m, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(m, SRCDIR "/test01-artist+album+title.ogg");
 	stream_set_metadata(s, m, &m_str);
 	xfree(m_str);
 	m_str = NULL;
@@ -692,7 +704,7 @@ START_TEST(test_stream_metadata_unchanged)
 {
 	char	*m_str = NULL;
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(md, SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 	ck_assert_str_eq(m_str, "test artist - test title - test album");
@@ -731,7 +743,7 @@ START_TEST(test_stream_metadata_changed)
 {
 	char	*m_str = NULL;
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(md, SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 
@@ -745,24 +757,24 @@ START_TEST(test_stream_metadata_changed)
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 3);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	read_file_(md, SRCDIR "/test15-title.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 4);
 	ck_assert_str_eq(hooks_logged(), "stream metadata: song: test title");
 	ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	read_file_(md, SRCDIR "/test12-artist.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 5);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
+	read_file_(md, SRCDIR "/test16-nometa.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), 0);
 	ck_assert_uint_eq(set_metadata_calls, 6);
 	ck_assert_str_eq(m_str, "test16-nometa");
 	xfree(m_str);
 
 	ck_assert_int_eq(cfg_set_metadata_format_str("@t@ by @a@", NULL), 0);
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(md, SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 7);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
@@ -775,7 +787,7 @@ START_TEST(test_stream_metadata_failed)
 	char	*m_str = NULL;
 	char	 expected[BUFSIZ];
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(md, SRCDIR "/test01-artist+album+title.ogg");
 	set_metadata_ret = SHOUTERR_SOCKET;
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, &m_str), -1);
 	ck_assert_uint_eq(set_metadata_calls, 1);
@@ -793,7 +805,7 @@ END_TEST
 
 START_TEST(test_stream_metadata_connect)
 {
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(md, SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 
@@ -843,7 +855,7 @@ END_TEST
 
 START_TEST(test_stream_metadata_forget)
 {
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(md, SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);
 	ck_assert_uint_eq(set_metadata_calls, 1);
 	ck_assert_int_eq(stream_set_metadata(md_stream, md, NULL), 0);

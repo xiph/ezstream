@@ -2516,12 +2516,15 @@ END_TEST
 static size_t
 packed_len_(const char *name)
 {
-	mdata_t 	md = mdata_create();
+	mdata_t 	md = mdata_create(), tags;
 	char		path[PATH_MAX + 64], *data;
 	size_t		len;
 
 	(void)snprintf(path, sizeof(path), "%s%s", real, name);
-	ck_assert_int_eq(mdata_parse_file(md, path), 0);
+	ck_assert_int_eq(mdata_set_file(md, path), 0);
+	tags = mdata_read_tags(path);
+	mdata_set_tags(md, tags);
+	mdata_destroy(&tags);
 	data = mdata_pack(md, &len);
 	xfree(data);
 	mdata_destroy(&md);

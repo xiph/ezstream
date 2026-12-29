@@ -46,13 +46,24 @@ START_TEST(test_mdata_md)
 }
 END_TEST
 
-START_TEST(test_mdata_parse_file)
+static void
+read_file_(const char *path)
 {
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/nonexistent"), -1);
+	mdata_t tags;
+
+	ck_assert_int_eq(mdata_set_file(md, path), 0);
+	tags = mdata_read_tags(path);
+	mdata_set_tags(md, tags);
+	mdata_destroy(&tags);
+}
+
+START_TEST(test_mdata_file)
+{
+	ck_assert_int_eq(mdata_set_file(md, SRCDIR "/nonexistent"), -1);
 	ck_assert_ptr_eq(mdata_get_filename(md), NULL);
 	ck_assert_ptr_eq(mdata_get_name(md), NULL);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_str_eq(mdata_get_filename(md), SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_str_eq(mdata_get_name(md), "test01-artist+album+title");
 	ck_assert_str_eq(mdata_get_artist(md), "test artist");
@@ -62,64 +73,64 @@ START_TEST(test_mdata_parse_file)
 	ck_assert_int_eq(mdata_get_length(md), 1);
 
 	mdata_set_normalize_strings(md, 1);
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test02-whitespace.ogg"), 0);
+	read_file_(SRCDIR "/test02-whitespace.ogg");
 	ck_assert_str_eq(mdata_get_artist(md), "test artist");
 	ck_assert_str_eq(mdata_get_album(md), "test album");
 	ck_assert_str_eq(mdata_get_title(md), "test title");
 	mdata_set_normalize_strings(md, 0);
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test02-whitespace.ogg"), 0);
+	read_file_(SRCDIR "/test02-whitespace.ogg");
 	ck_assert_str_eq(mdata_get_artist(md), "  test  artist  ");
 	ck_assert_str_eq(mdata_get_album(md), "  test  album  ");
 	ck_assert_str_eq(mdata_get_title(md), "  test  title  ");
 
 	mdata_set_normalize_strings(md, 1);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test11-artist+album.ogg"), 0);
+	read_file_(SRCDIR "/test11-artist+album.ogg");
 	ck_assert_str_eq(mdata_get_artist(md), "test artist");
 	ck_assert_str_eq(mdata_get_album(md), "test album");
 	ck_assert_ptr_eq(mdata_get_title(md), NULL);
 	ck_assert_str_eq(mdata_get_songinfo(md), "test artist - test album");
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test13-album+title.ogg"), 0);
+	read_file_(SRCDIR "/test13-album+title.ogg");
 	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
 	ck_assert_str_eq(mdata_get_album(md), "test album");
 	ck_assert_str_eq(mdata_get_title(md), "test title");
 	ck_assert_str_eq(mdata_get_songinfo(md), "test title - test album");
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	read_file_(SRCDIR "/test12-artist.ogg");
 	ck_assert_str_eq(mdata_get_artist(md), "test artist");
 	ck_assert_ptr_eq(mdata_get_album(md), NULL);
 	ck_assert_ptr_eq(mdata_get_title(md), NULL);
 	ck_assert_str_eq(mdata_get_songinfo(md), "test artist");
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test14-album.ogg"), 0);
+	read_file_(SRCDIR "/test14-album.ogg");
 	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
 	ck_assert_str_eq(mdata_get_album(md), "test album");
 	ck_assert_ptr_eq(mdata_get_title(md), NULL);
 	ck_assert_str_eq(mdata_get_songinfo(md), "test album");
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	read_file_(SRCDIR "/test15-title.ogg");
 	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
 	ck_assert_ptr_eq(mdata_get_album(md), NULL);
 	ck_assert_str_eq(mdata_get_title(md), "test title");
 	ck_assert_str_eq(mdata_get_songinfo(md), "test title");
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
+	read_file_(SRCDIR "/test16-nometa.ogg");
 	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
 	ck_assert_ptr_eq(mdata_get_album(md), NULL);
 	ck_assert_ptr_eq(mdata_get_title(md), NULL);
 	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/.test17ogg"), 0);
+	read_file_(SRCDIR "/.test17ogg");
 	ck_assert_str_eq(mdata_get_name(md), "[unknown]");
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test18-emptymeta.ogg"), 0);
+	read_file_(SRCDIR "/test18-emptymeta.ogg");
 	ck_assert_ptr_eq(mdata_get_artist(md), NULL);
 	ck_assert_ptr_eq(mdata_get_album(md), NULL);
 	ck_assert_ptr_eq(mdata_get_title(md), NULL);
 	ck_assert_ptr_eq(mdata_get_songinfo(md), NULL);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test19-onlywhitespace.ogg"), 0);
+	read_file_(SRCDIR "/test19-onlywhitespace.ogg");
 	ck_assert_str_eq(mdata_get_artist(md), "");
 	ck_assert_str_eq(mdata_get_album(md), "");
 	ck_assert_str_eq(mdata_get_title(md), "");
@@ -127,17 +138,16 @@ START_TEST(test_mdata_parse_file)
 }
 END_TEST
 
-START_TEST(test_mdata_parse_file_unreadable)
+START_TEST(test_mdata_file_unreadable)
 {
 	const char	*start = SRCDIR "/nonexistent: ";
 	int		 fd;
 
-	ck_assert_int_eq(mdata_parse_file(md,
-	    SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(SRCDIR "/test01-artist+album+title.ogg");
 
 	hooks_capture_log();
 	fd = hooks_next_fd();
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/nonexistent"), -1);
+	ck_assert_int_eq(mdata_set_file(md, SRCDIR "/nonexistent"), -1);
 	ck_assert_ptr_ne(hooks_logged(), NULL);
 	ck_assert_int_eq(strncmp(hooks_logged(), start, strlen(start)), 0);
 	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
@@ -160,7 +170,7 @@ write_id3_frame_(FILE *fp, const char *id, char fill)
 		ck_assert_int_eq(fputc(fill, fp), fill);
 }
 
-START_TEST(test_mdata_parse_file_long_tags)
+START_TEST(test_mdata_long_tags)
 {
 	const char	*path = BUILDDIR "/check_mdata-long.mp3";
 	const char	*songinfo;
@@ -178,7 +188,7 @@ START_TEST(test_mdata_parse_file_long_tags)
 	write_id3_frame_(fp, "TALB", 'b');
 	ck_assert_int_eq(fclose(fp), 0);
 
-	ck_assert_int_eq(mdata_parse_file(md, path), 0);
+	read_file_(path);
 	songinfo = mdata_get_songinfo(md);
 	ck_assert_ptr_ne(songinfo, NULL);
 	ck_assert_uint_eq(strlen(songinfo), 3 * 50 + 2 * 3);
@@ -192,11 +202,10 @@ START_TEST(test_mdata_parse_file_long_tags)
 }
 END_TEST
 
-START_TEST(test_mdata_parse_file_invalid)
+START_TEST(test_mdata_no_tags)
 {
 	const char	*extensions[] = { "ogg", "flac", "opus", "m4a", "xyz" };
 	char		 path[PATH_MAX];
-	char		 logged[PATH_MAX + 64];
 	size_t		 i;
 	int		 fd;
 
@@ -214,20 +223,18 @@ START_TEST(test_mdata_parse_file_invalid)
 		ck_assert_int_ge(fputs("not audio\n", fp), 0);
 		ck_assert_int_eq(fclose(fp), 0);
 
-		ck_assert_int_eq(mdata_parse_file(md, path), 0);
+		ck_assert_ptr_eq(mdata_read_tags(path), NULL);
+		read_file_(path);
 		ck_assert_str_eq(mdata_get_name(md), "check_mdata-invalid");
 		ck_assert_str_eq(mdata_get_songinfo(md), "check_mdata-invalid");
 		ck_assert_ptr_eq(mdata_get_artist(md), NULL);
 		ck_assert_ptr_eq(mdata_get_album(md), NULL);
 		ck_assert_ptr_eq(mdata_get_title(md), NULL);
 		ck_assert_int_eq(mdata_get_length(md), -1);
-		(void)snprintf(logged, sizeof(logged),
-		    "%s: unable to extract metadata", path);
-		ck_assert_str_eq(hooks_logged(), logged);
-		ck_assert_int_eq(hooks_logged_priority(), LOG_INFO);
 		ck_assert_int_eq(unlink(path), 0);
 	}
 	ck_assert_int_eq(hooks_next_fd(), fd);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
 	log_set_verbosity(0);
 }
 END_TEST
@@ -251,8 +258,7 @@ describe_(const char *filename)
 START_TEST(test_mdata_set_answer)
 {
 	hooks_capture_log();
-	ck_assert_int_eq(mdata_parse_file(md,
-	    SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(SRCDIR "/test01-artist+album+title.ogg");
 	ck_assert_int_eq(mdata_get_length(md), 1);
 	mdata_set_unknown(md, "/music/a.ogg");
 	ck_assert_str_eq(mdata_get_filename(md), "/music/a.ogg");
@@ -373,7 +379,7 @@ START_TEST(test_mdata_format)
 	char	*track;
 	char	*str;
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(SRCDIR "/test01-artist+album+title.ogg");
 	str = mdata_format(md, "@a@/@b@/@t@/@s@");
 	ck_assert_str_eq(str,
 	    "test artist/test album/test title"
@@ -385,17 +391,17 @@ START_TEST(test_mdata_format)
 	xfree(str);
 	xfree(track);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test12-artist.ogg"), 0);
+	read_file_(SRCDIR "/test12-artist.ogg");
 	str = mdata_format(md, "@a@/@b@/@t@/@s@");
 	ck_assert_str_eq(str, "test artist///test artist");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	read_file_(SRCDIR "/test15-title.ogg");
 	str = mdata_format(md, "@a@/@b@/@t@/@s@");
 	ck_assert_str_eq(str, "//test title/test title");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test16-nometa.ogg"), 0);
+	read_file_(SRCDIR "/test16-nometa.ogg");
 	str = mdata_format(md, "@a@/@b@/@t@/@s@");
 	ck_assert_str_eq(str, "///");
 	xfree(str);
@@ -415,7 +421,7 @@ START_TEST(test_mdata_format)
 	ck_assert_str_eq(str, "  artist  /  album  /  title  //  songinfo  ");
 	xfree(str);
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test15-title.ogg"), 0);
+	read_file_(SRCDIR "/test15-title.ogg");
 
 	memset(xs, 'x', sizeof(xs) - 1);
 	xs[sizeof(xs) - 1] = '\0';
@@ -459,7 +465,7 @@ START_TEST(test_mdata_format_name)
 {
 	char	*str;
 
-	ck_assert_int_eq(mdata_parse_file(md, SRCDIR "/test01-artist+album+title.ogg"), 0);
+	read_file_(SRCDIR "/test01-artist+album+title.ogg");
 	str = mdata_format(md, "@n@");
 	ck_assert_str_eq(str, "test01-artist+album+title");
 	xfree(str);
@@ -579,10 +585,10 @@ mdata_suite(void)
 	tcase_add_test(tc_mdata, test_mdata_pack);
 	tcase_add_test(tc_mdata, test_mdata_unpack_damaged);
 	tcase_add_test(tc_mdata, test_mdata_md);
-	tcase_add_test(tc_mdata, test_mdata_parse_file);
-	tcase_add_test(tc_mdata, test_mdata_parse_file_unreadable);
-	tcase_add_test(tc_mdata, test_mdata_parse_file_long_tags);
-	tcase_add_test(tc_mdata, test_mdata_parse_file_invalid);
+	tcase_add_test(tc_mdata, test_mdata_file);
+	tcase_add_test(tc_mdata, test_mdata_file_unreadable);
+	tcase_add_test(tc_mdata, test_mdata_long_tags);
+	tcase_add_test(tc_mdata, test_mdata_no_tags);
 	tcase_add_test(tc_mdata, test_mdata_set_answer);
 	tcase_add_test(tc_mdata, test_mdata_set_answer_long);
 	tcase_add_test(tc_mdata, test_mdata_set_answer_failed);

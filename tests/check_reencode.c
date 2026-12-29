@@ -12,6 +12,7 @@
 
 #include "hooks.h"
 
+#define TAGGED		SRCDIR "/test01-artist+album+title.ogg"
 #define TRACK		"/music/a.ogg"
 #define SONGINFO	"'test artist - test title - test album'"
 #define SIZE_MAX_CMD	(128UL * 1024UL)
@@ -240,6 +241,8 @@ reencode_suite(void)
 void
 setup_checked(void)
 {
+	mdata_t tags;
+
 	if (0 < cfg_init() ||
 	    0 < cfg_set_program_name("check_reencode", NULL) ||
 	    0 < log_init(cfg_get_program_name()))
@@ -248,8 +251,10 @@ setup_checked(void)
 	hooks_capture_log();
 	hooks_codeset("UTF-8");
 	md = mdata_create();
-	ck_assert_int_eq(mdata_parse_file(md,
-	    SRCDIR "/test01-artist+album+title.ogg"), 0);
+	ck_assert_int_eq(mdata_set_file(md, TAGGED), 0);
+	tags = mdata_read_tags(TAGGED);
+	mdata_set_tags(md, tags);
+	mdata_destroy(&tags);
 }
 
 void
