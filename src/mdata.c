@@ -57,6 +57,10 @@ static char *	mdata_get_name_from_filename_(const char *);
 static void	mdata_generate_songinfo_(struct mdata *);
 static void	mdata_normalize_string_(char **);
 static void	mdata_normalize_strings_(struct mdata *);
+static int	mdata_set_file_(struct mdata *, const char *);
+static struct mdata *
+		mdata_read_tags_(const char *);
+static void	mdata_take_tags_(struct mdata *, struct mdata *);
 
 static void
 mdata_clear_(struct mdata *md)
@@ -188,6 +192,81 @@ mdata_normalize_strings_(struct mdata *md)
 	mdata_normalize_string_(&md->songinfo);
 }
 
+static int
+mdata_set_file_(struct mdata *md, const char *filename)
+{
+	if (0 > access(filename, R_OK)) {
+		log_error("%s: %s", filename, strerror(errno));
+		return (-1);
+	}
+
+	mdata_clear_(md);
+	md->filename = xstrdup(filename);
+	md->name = mdata_get_name_from_filename_(filename);
+
+	return (0);
+}
+
+static struct mdata *
+mdata_read_tags_(const char *filename)
+{
+	TagLib_File			*tf;
+	TagLib_Tag			*tt;
+	const TagLib_AudioProperties	*ta;
+	struct mdata			*tags;
+	char				*str;
+
+	//taglib_set_string_management_enabled(0);
+#ifdef HAVE_ICONV
+	taglib_set_strings_unicode(1);
+#else
+	taglib_set_strings_unicode(0);
+#endif /* HAVE_ICONV */
+
+	if ((tf = taglib_file_new(filename)) == NULL)
+		return (NULL);
+
+	if ((tt = taglib_file_tag(tf)) == NULL) {
+		taglib_file_free(tf);
+		return (NULL);
+	}
+
+	tags = mdata_create();
+	str = taglib_tag_artist(tt);
+	if (0 < strlen(str))
+		tags->artist = xstrdup(str);
+	str = taglib_tag_album(tt);
+	if (0 < strlen(str))
+		tags->album = xstrdup(str);
+	str = taglib_tag_title(tt);
+	if (0 < strlen(str))
+		tags->title = xstrdup(str);
+
+	taglib_tag_free_strings();
+
+	ta = taglib_file_audioproperties(tf);
+	assert(NULL != ta);
+	tags->length = taglib_audioproperties_length(ta);
+
+	taglib_file_free(tf);
+
+	return (tags);
+}
+
+static void
+mdata_take_tags_(struct mdata *md, struct mdata *tags)
+{
+	md->artist = tags->artist;
+	md->album = tags->album;
+	md->title = tags->title;
+	md->length = tags->length;
+	tags->artist = tags->album = tags->title = NULL;
+
+	if (md->normalize_strings)
+		mdata_normalize_strings_(md);
+	mdata_generate_songinfo_(md);
+}
+
 struct mdata *
 mdata_create(void)
 {
@@ -219,63 +298,19 @@ mdata_set_normalize_strings(struct mdata *md, int normalize_strings)
 int
 mdata_parse_file(struct mdata *md, const char *filename)
 {
-	TagLib_File			*tf;
-	TagLib_Tag			*tt;
-	const TagLib_AudioProperties	*ta;
-	char				*str;
+	struct mdata	*tags;
 
-	if (0 > access(filename, R_OK)) {
-		log_error("%s: %s", filename, strerror(errno));
+	if (0 > mdata_set_file_(md, filename))
 		return (-1);
-	}
 
-	//taglib_set_string_management_enabled(0);
-#ifdef HAVE_ICONV
-	taglib_set_strings_unicode(1);
-#else
-	taglib_set_strings_unicode(0);
-#endif /* HAVE_ICONV */
-
-	mdata_clear_(md);
-	md->filename = xstrdup(filename);
-	md->name = mdata_get_name_from_filename_(filename);
-
-	if ((tf = taglib_file_new(md->filename)) == NULL) {
-		log_info("%s: unable to extract metadata",
-		    md->filename);
+	tags = mdata_read_tags_(filename);
+	if (NULL == tags) {
+		log_info("%s: unable to extract metadata", filename);
 		md->songinfo = xstrdup(md->name);
 		return (0);
 	}
-
-	if ((tt = taglib_file_tag(tf)) == NULL) {
-		taglib_file_free(tf);
-		log_info("%s: unable to extract metadata",
-		    md->filename);
-		md->songinfo = xstrdup(md->name);
-		return (0);
-	}
-
-	str = taglib_tag_artist(tt);
-	if (0 < strlen(str))
-		md->artist = xstrdup(str);
-	str = taglib_tag_album(tt);
-	if (0 < strlen(str))
-		md->album = xstrdup(str);
-	str = taglib_tag_title(tt);
-	if (0 < strlen(str))
-		md->title = xstrdup(str);
-
-	taglib_tag_free_strings();
-
-	ta = taglib_file_audioproperties(tf);
-	assert(NULL != ta);
-	md->length = taglib_audioproperties_length(ta);
-
-	taglib_file_free(tf);
-
-	if (md->normalize_strings)
-		mdata_normalize_strings_(md);
-	mdata_generate_songinfo_(md);
+	mdata_take_tags_(md, tags);
+	mdata_destroy(&tags);
 
 	return (0);
 }
