@@ -215,7 +215,12 @@ streamer_introduce_(struct child c[])
 		if (STREAMER_STREAM < i)
 			cfg_set_program_rtstatus_output(0, NULL);
 		cfg_msg_compose_program(&c[i].channel);
-		cfg_msg_compose(&c[i].channel);
+		if (STREAMER_INTAKE == i)
+			cfg_msg_compose_intake(&c[i].channel,
+			    streamer_streams, num);
+		else
+			cfg_msg_compose_stream(&c[i].channel,
+			    streamer_streams[i - STREAMER_STREAM]);
 	}
 	for (i = 0; i < num; i++) {
 		if (0 > process_channel(pair)) {

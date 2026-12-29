@@ -60,6 +60,10 @@ static void	cfg_msg_send_encoder_(cfg_encoder_t, void *);
 static void	cfg_msg_send_intake_(cfg_intake_t, void *);
 static void	cfg_msg_send_server_(cfg_server_t, void *);
 static void	cfg_msg_send_stream_(cfg_stream_t, void *);
+static const char *
+		cfg_msg_name_(const char *);
+static void	cfg_msg_send_own_(struct imsgbuf *, cfg_stream_t);
+static void	cfg_msg_send_end_(struct imsgbuf *);
 static void	cfg_msg_collect_(struct imsg *);
 static const char *
 		cfg_msg_string_(void);
@@ -155,6 +159,37 @@ cfg_msg_send_stream_(cfg_stream_t s, void *buf)
 {
 	cfg_msg_send_str_(buf, CFG_MSG_STREAM, 0, cfg_stream_get_name(s));
 	cfg_msg_send_fields_(buf, s, &cfg_stream_fields);
+}
+
+static const char *
+cfg_msg_name_(const char *name)
+{
+	return (NULL != name ? name : CFG_DEFAULT);
+}
+
+static void
+cfg_msg_send_own_(struct imsgbuf *buf, cfg_stream_t s)
+{
+	const char		*const encoder = cfg_stream_get_encoder(s);
+	const cfg_intake_t	 i = cfg_intake_list_find(cfg_get_intakes(),
+				     cfg_msg_name_(cfg_stream_get_intake(s)));
+	cfg_encoder_t		 e = NULL;
+
+	if (NULL != encoder)
+		e = cfg_encoder_list_find(cfg_get_encoders(), encoder);
+	if (NULL != e)
+		cfg_msg_send_encoder_(e, buf);
+	if (NULL != i)
+		cfg_msg_send_intake_(i, buf);
+	cfg_msg_send_stream_(s, buf);
+}
+
+static void
+cfg_msg_send_end_(struct imsgbuf *buf)
+{
+	cfg_msg_send_(buf, CFG_MSG_METADATA, 0, NULL, 0);
+	cfg_msg_send_fields_(buf, cfg_metadata(), &cfg_metadata_fields);
+	cfg_msg_send_(buf, CFG_MSG_DONE, 0, NULL, 0);
 }
 
 static void
@@ -293,9 +328,39 @@ cfg_msg_compose(struct imsgbuf *buf)
 	cfg_intake_list_foreach(cfg_get_intakes(), cfg_msg_send_intake_, buf);
 	cfg_server_list_foreach(cfg_get_servers(), cfg_msg_send_server_, buf);
 	cfg_stream_list_foreach(cfg_get_streams(), cfg_msg_send_stream_, buf);
-	cfg_msg_send_(buf, CFG_MSG_METADATA, 0, NULL, 0);
-	cfg_msg_send_fields_(buf, cfg_metadata(), &cfg_metadata_fields);
-	cfg_msg_send_(buf, CFG_MSG_DONE, 0, NULL, 0);
+	cfg_msg_send_end_(buf);
+}
+
+void
+cfg_msg_compose_intake(struct imsgbuf *buf, const char *const *streams,
+    size_t num)
+{
+	cfg_stream_t	s;
+	size_t		i;
+
+	for (i = 0; i < num; i++) {
+		s = cfg_stream_list_find(cfg_get_streams(), streams[i]);
+		if (NULL != s)
+			cfg_msg_send_own_(buf, s);
+	}
+	cfg_msg_send_end_(buf);
+}
+
+void
+cfg_msg_compose_stream(struct imsgbuf *buf, const char *stream)
+{
+	const cfg_stream_t	s = cfg_stream_list_find(cfg_get_streams(),
+				    stream);
+	cfg_server_t		server = NULL;
+
+	if (NULL != s) {
+		cfg_msg_send_own_(buf, s);
+		server = cfg_server_list_find(cfg_get_servers(),
+		    cfg_msg_name_(cfg_stream_get_server(s)));
+	}
+	if (NULL != server)
+		cfg_msg_send_server_(server, buf);
+	cfg_msg_send_end_(buf);
 }
 
 void

@@ -67,6 +67,7 @@
 #define METADATA	BUILDDIR "/check_streamer-meta.sh"
 #define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
 #define PIDS		BUILDDIR "/check_streamer-pids"
+#define SERVERS_SIZE	64
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
 #define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
 #define RUNNING 	DECODING "intake: 6: running command: "
@@ -82,6 +83,9 @@ static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static int	signals_(void);
 static int	stream_stand_in_(const char *);
+static void	add_server_(cfg_server_t, void *);
+static const char *
+		servers_(void);
 static void	report_peers_(void);
 static void	report_settings_(void);
 static mdata_t	metadata_(const char *, size_t);
@@ -116,6 +120,7 @@ static void	expect_logged_(const char *);
 static void	expect_end_(const char *, int, const char *);
 static void	start_alone_(struct child *, const char *, const char *);
 static void	start_with_peers_(struct child *, int);
+static void	configure_servers_(void);
 static void	configure_(const char *);
 static void	configure_stream_(const char *, const char *, const char *);
 static pid_t	fork_once_(void);
@@ -173,18 +178,34 @@ signals_(void)
 }
 
 static void
+add_server_(cfg_server_t s, void *text)
+{
+	(void)strlcat(text, ", ", SERVERS_SIZE);
+	(void)strlcat(text, cfg_server_get_name(s), SERVERS_SIZE);
+}
+
+static const char *
+servers_(void)
+{
+	static char	text[SERVERS_SIZE];
+
+	text[0] = '\0';
+	cfg_server_list_foreach(cfg_get_servers(), add_server_, text);
+
+	return (text);
+}
+
+static void
 report_settings_(void)
 {
-	cfg_server_t	s = cfg_server_list_find(cfg_get_servers(), "s");
-	char		input[16];
-	ssize_t 	n;
+	char	input[16];
+	ssize_t n;
 
 	n = read(STDIN_FILENO, input, sizeof(input) - 1);
 	input[0 < n ? n : 0] = '\0';
-	log_error("%s, %u, %s, %s", NULL != s ? cfg_server_get_hostname(s) :
-	    "", cfg_get_program_verbosity(), input,
+	log_error("%u, %s, %s%s", cfg_get_program_verbosity(), input,
 	    FD_CLOEXEC != fcntl(worker_signals_fd(), F_GETFD) ? "no signals" :
-	    "signals");
+	    "signals", servers_());
 }
 
 static void
@@ -193,7 +214,7 @@ report_peers_(void)
 	int	i;
 
 	for (i = 0; i < num_peers; i++) {
-		log_error("%s", peers[i].stream);
+		log_error("%s%s", peers[i].stream, servers_());
 		child_send(&peers[i].channel, 1, 0, -1, peers[i].stream,
 		    strlen(peers[i].stream) + 1);
 		(void)imsgbuf_read(&peers[i].channel);
@@ -608,10 +629,10 @@ stream_stand_in_(const char *what)
 			descriptor = 0 <= imsg_get_fd(&msg);
 			if (0 == strcmp(what, "peers") &&
 			    0 == imsg_get_ibuf(&msg, &name)) {
-				log_error("%s, %s, %d%s", peers[0].stream,
+				log_error("%s, %s, %d%s%s", peers[0].stream,
 				    (char *)ibuf_data(&name), num_peers,
 				    cfg_get_program_rtstatus_output() ?
-				    ", status" : "");
+				    ", status" : "", servers_());
 				child_send(peer, 1, 0, -1, NULL, 0);
 			}
 			imsg_free(&msg);
@@ -922,15 +943,25 @@ START_TEST(test_streamer_requested)
 }
 END_TEST
 
+static void
+configure_servers_(void)
+{
+	size_t	i;
+
+	for (i = 0; i < sizeof(stream_names) / sizeof(stream_names[0]); i++) {
+		ck_assert_ptr_ne(cfg_server_list_get(cfg_get_servers(),
+		    stream_names[i]), NULL);
+		ck_assert_int_eq(cfg_stream_set_server(cfg_stream_list_get(
+		    cfg_get_streams(), stream_names[i]), cfg_get_streams(),
+		    stream_names[i], NULL), 0);
+	}
+}
+
 START_TEST(test_streamer_settings)
 {
-	cfg_server_t	s;
-	int		in[2], saved;
+	int	in[2], saved;
 
-	s = cfg_server_list_get(cfg_get_servers(), "s");
-	ck_assert_ptr_ne(s, NULL);
-	ck_assert_int_eq(cfg_server_set_hostname(s, cfg_get_servers(), "host",
-	    NULL), 0);
+	configure_servers_();
 	ck_assert_int_eq(cfg_set_program_verbosity(2, NULL), 0);
 	saved = dup(STDIN_FILENO);
 	ck_assert_int_eq(pipe(in), 0);
@@ -939,8 +970,9 @@ START_TEST(test_streamer_settings)
 	ck_assert_int_eq(close(in[1]), 0);
 
 	stream_does_("settings");
-	expect_end_("settings", 3, "intake: 3: host, 2, input, signals\n"
-	    "stream: 3: host, 2, , no signals\nstream: 3: a descriptor\n");
+	expect_end_("settings", 3, "intake: 3: 2, input, signals\n"
+	    "stream: 3: 2, , no signals, default\n"
+	    "stream: 3: a descriptor\n");
 
 	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
 	ck_assert_int_eq(close(saved), 0);
@@ -953,11 +985,13 @@ START_TEST(test_streamer_peers)
 	char	expected[256] = "";
 	size_t	i, len = 0;
 
+	configure_servers_();
 	num_streams = (size_t)_i;
 	for (i = 0; i < num_streams; i++)
 		len += (size_t)snprintf(&expected[len], sizeof(expected) -
-		    len, "intake: 3: %s\nstream: 3: %s, %s, 1\n",
-		    stream_names[i], stream_names[i], stream_names[i]);
+		    len, "intake: 3: %s\nstream: 3: %s, %s, 1, %s\n",
+		    stream_names[i], stream_names[i], stream_names[i],
+		    stream_names[i]);
 	stream_does_("peers");
 	expect_end_("peers", 0, expected);
 }

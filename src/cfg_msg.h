@@ -17,11 +17,15 @@
 #ifndef EZ_CFG_MSG_H
 #define EZ_CFG_MSG_H
 
+#include <stddef.h>
+
 struct imsg;
 struct imsgbuf;
 
 void	cfg_msg_compose(struct imsgbuf *);
 void	cfg_msg_compose_program(struct imsgbuf *);
+void	cfg_msg_compose_intake(struct imsgbuf *, const char *const *, size_t);
+void	cfg_msg_compose_stream(struct imsgbuf *, const char *);
 int	cfg_msg_receive(struct imsg *);
 
 #endif /* EZ_CFG_MSG_H */
