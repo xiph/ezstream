@@ -7,6 +7,10 @@
 
 #include <sys/types.h>
 
+#ifndef HAVE_CLOSEFROM
+void	closefrom(int);
+#endif /* !HAVE_CLOSEFROM */
+
 #ifndef HAVE_EXPLICIT_BZERO
 void	explicit_bzero(void *, size_t);
 #endif /* !HAVE_EXPLICIT_BZERO */

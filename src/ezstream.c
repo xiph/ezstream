@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <imsg.h>
 #include <stdint.h>
+#include <unistd.h>
 
 #include "cfg.h"
 #include "cmdline.h"
@@ -152,6 +153,12 @@ main(int argc, char *argv[])
 		log_syserr(ERROR, errno, "/dev/null");
 		return (1);
 	}
+
+	if (process_is_watcher(argc, argv))
+		closefrom(STDERR_FILENO + 1);
+	if (parser_is_requested(argc, argv) ||
+	    STREAMER_STREAM == streamer_requested(argc, argv))
+		closefrom(PROCESS_PARENT_CHANNEL + 1);
 
 	ret = 1;
 	if (0 > cfg_init() ||

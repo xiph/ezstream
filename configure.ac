@@ -203,6 +203,7 @@ AC_CHECK_FUNCS([ \
 ])
 
 AC_REPLACE_FUNCS([ \
+	closefrom \
 	explicit_bzero \
 	freezero \
 	getopt \
@@ -210,6 +211,17 @@ AC_REPLACE_FUNCS([ \
 	strlcat \
 	strlcpy \
 	strtonum \
+])
+
+AS_IF([test x"${ac_cv_func_closefrom}" != "xyes"], [
+	AC_CHECK_HEADERS([dirent.h fcntl.h libproc.h])
+	AC_CHECK_FUNCS([dirfd proc_pidinfo sysconf])
+	AC_MSG_CHECKING([for /proc/PID])
+	AS_IF([test x"${cross_compiling}" = "xno" && test -d "/proc/$$"], [
+		AC_DEFINE([HAVE_PROC_PID], [1],
+			[Define to 1 if /proc has a directory for each process.])
+		AC_MSG_RESULT([yes])
+	], [AC_MSG_RESULT([no])])
 ])
 
 AC_CHECK_FUNC([clock_gettime], [], [

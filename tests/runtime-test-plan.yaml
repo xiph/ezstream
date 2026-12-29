@@ -2379,8 +2379,15 @@ scenarios:
         run: "with a FIFO as configuration that nobody writes to; list them
           while the parser waits"
         expect:
-          notes: "the parser was started with the configuration, its channel,
-            standard output and standard error"
+          notes: "the parser has the configuration, its channel, standard
+            output and standard error, and no longer what the caller left open"
+      - id: extra
+        run: "the same, with 7<{dir}/extra and 40<&7"
+        expect:
+          notes: "Control, the worker, the intake process and the programs have
+            it, because somebody may wait for its end, and a playlist's names
+            may lead there. The watcher and the streams close it before
+            anything else."
 
   - id: one-stream-stays-connected
     title: One stream alone keeps its connection, however long it is silent
