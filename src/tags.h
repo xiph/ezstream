@@ -29,6 +29,9 @@
  */
 #define TAGS_ANSWER	1
 
+/* The exit status of a process that couldn't be confined, and has said so */
+#define TAGS_NOT_CONFINED	2
+
 int	tags_start(const char *, const char *, pid_t *);
 
 /* 0 if there is more of the answer to come. NULL stands for no tags. */

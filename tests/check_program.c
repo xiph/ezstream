@@ -549,6 +549,21 @@ START_TEST(test_program_tags_long)
 }
 END_TEST
 
+/* The process has already said why, so there is no cause. */
+START_TEST(test_program_tags_not_confined)
+{
+	const int	fd = start_tags_();
+	char		cause[64] = "untouched";
+
+	ck_assert_int_eq(close(fd), 0);
+	program_read(query);
+	end_(STREAMER_QUERY, TAGS_NOT_CONFINED << 8);
+	ck_assert_int_eq(program_is_done(query), 1);
+	ck_assert_int_eq(program_check_tags(query, cause, sizeof(cause)), -2);
+	ck_assert_str_eq(cause, "untouched");
+}
+END_TEST
+
 START_TEST(test_program_tags_fail)
 {
 	int	fd = start_tags_();
@@ -557,6 +572,12 @@ START_TEST(test_program_tags_fail)
 	send_tags_(fd, TAGS_ANSWER, NULL, 0);
 	program_read(query);
 	expect_tags_(SIGSEGV, "signal 11");
+	ck_assert_int_eq(close(fd), 0);
+
+	fd = start_tags_();
+	send_tags_(fd, TAGS_ANSWER, NULL, 0);
+	program_read(query);
+	expect_tags_(TAGS_NOT_CONFINED, "signal 2");
 	ck_assert_int_eq(close(fd), 0);
 
 	fd = start_tags_();
@@ -704,6 +725,7 @@ program_suite(void)
 	tcase_add_test(tc_program, test_program_tags);
 	tcase_add_test(tc_program, test_program_tags_long);
 	tcase_add_test(tc_program, test_program_tags_fail);
+	tcase_add_test(tc_program, test_program_tags_not_confined);
 	tcase_add_test(tc_program, test_program_let_query_go);
 	tcase_add_test(tc_program, test_program_let_query_go_unanswered);
 	tcase_add_test(tc_program, test_program_receive_fails);

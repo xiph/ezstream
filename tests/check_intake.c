@@ -2643,6 +2643,21 @@ START_TEST(test_intake_tags_fail)
 }
 END_TEST
 
+/* The process has said why, and ezstream doesn't go on without it. */
+START_TEST(test_intake_tags_not_confined)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	write_list_("ab");
+	tags_status = system("exit 2");
+	expect_(steps, 1, START GOODBYE(0));
+}
+END_TEST
+
 /* Nobody warns about tags that nobody needs any more. */
 START_TEST(test_intake_tags_skipped)
 {
@@ -8034,6 +8049,7 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_tags);
 	tcase_add_test(tc_intake, test_intake_tags_time_out);
 	tcase_add_test(tc_intake, test_intake_tags_fail);
+	tcase_add_test(tc_intake, test_intake_tags_not_confined);
 	tcase_add_test(tc_intake, test_intake_tags_skipped);
 	tcase_add_test(tc_intake, test_intake_tags_resolved);
 	tcase_add_test(tc_intake, test_intake_encoder_cut_off);

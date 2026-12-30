@@ -258,7 +258,8 @@ static enum intake_result
 static enum intake_result
 		intake_ask_(struct intake *, const char *, mdata_t *);
 static void	intake_ask_for_tags_(struct intake *, const char *);
-static void	intake_take_tags_(struct intake *, const char *, mdata_t);
+static enum intake_result
+		intake_take_tags_(struct intake *, const char *, mdata_t);
 static enum intake_result
 		intake_read_tags_(struct intake *, const char *, mdata_t);
 static enum intake_result
@@ -1270,21 +1271,24 @@ intake_ask_for_tags_(struct intake *s, const char *filename)
 	xfree(path);
 }
 
-static void
+static enum intake_result
 intake_take_tags_(struct intake *s, const char *filename, mdata_t md)
 {
 	const struct program	*query = &s->programs.kinds[STREAMER_QUERY];
 	char			 cause[128] = "timeout";
+	int			 ret = -1;
 
-	if (!program_is_done(query) ||
-	    0 > program_check_tags(query, cause, sizeof(cause))) {
+	if (program_is_done(query))
+		ret = program_check_tags(query, cause, sizeof(cause));
+	if (-2 == ret)
+		return (INTAKE_FAILED);
+	if (0 > ret)
 		log_warning("%s: failed to read tags: %s", filename, cause);
-		mdata_set_tags(md, NULL);
-		return;
-	}
-	if (NULL == query->tags)
+	else if (NULL == query->tags)
 		log_info("%s: unable to extract metadata", filename);
-	mdata_set_tags(md, query->tags);
+	mdata_set_tags(md, 0 > ret ? NULL : query->tags);
+
+	return (INTAKE_OK);
 }
 
 static enum intake_result
@@ -1302,7 +1306,7 @@ intake_read_tags_(struct intake *s, const char *filename, mdata_t md)
 	    !program_is_done(query) && 0 < (left = intake_ms_until_(&due)))
 		ret = intake_turn_(s, left);
 	if (INTAKE_OK == ret && !intake_is_over_(s))
-		intake_take_tags_(s, filename, md);
+		ret = intake_take_tags_(s, filename, md);
 	if (!program_is_done(query))
 		program_let_query_go(&s->programs);
 

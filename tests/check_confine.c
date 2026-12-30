@@ -165,12 +165,14 @@ make_folder_(void)
 
 static int	pledge_(const char *, const char *);
 static int	unveil_(const char *, const char *);
+static int	unveil_never_(const char *, const char *);
 static int	may_read_(const char *);
 static void	again_(void);
 
 static struct {
 	int		 pledge_error;
 	int		 failing_unveil;	/* which call, or -1 */
+	int		 unveil_error;
 	const char	*promises;
 	char		 unveiled[4096];	/* a line for each path */
 	int		 num_unveiled, num_readable;
@@ -204,7 +206,17 @@ unveil_(const char *path, const char *permissions)
 	}
 	if (kernel.failing_unveil != kernel.num_unveiled++)
 		return (0);
-	errno = EPERM;
+	errno = kernel.unveil_error;
+
+	return (-1);
+}
+
+static int
+unveil_never_(const char *path, const char *permissions)
+{
+	(void)path;
+	(void)permissions;
+	errno = ENOENT;
 
 	return (-1);
 }
@@ -259,6 +271,31 @@ START_TEST(test_confine_hides_target)
 	(void)snprintf(text, sizeof(text), "r /\n %s\n", real);
 	ck_assert_int_eq(confine_programme(FOLDER "/link/cert.pem"), 0);
 	ck_assert_str_eq(kernel.unveiled, text);
+}
+END_TEST
+
+/* Then nothing can be read, and that is no failure of ezstream. */
+START_TEST(test_confine_track_gone)
+{
+	kernel.failing_unveil = 0;
+	kernel.unveil_error = ENOENT;
+	ck_assert_int_eq(confine_tags(TRACK), 0);
+	ck_assert_str_eq(kernel.unveiled, "r " TRACK "\n /\n");
+	ck_assert_str_eq(kernel.promises, "stdio rpath wpath");
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+}
+END_TEST
+
+START_TEST(test_confine_track_gone_failed)
+{
+	char	text[256];
+
+	(void)snprintf(text, sizeof(text), "confinement failed: unveil: %s",
+	    strerror(ENOENT));
+	confine_libc.unveil = unveil_never_;
+	ck_assert_int_eq(confine_tags(TRACK), -1);
+	ck_assert_ptr_eq(kernel.promises, NULL);
+	ck_assert_str_eq(hooks_logged(), text);
 }
 END_TEST
 
@@ -845,6 +882,8 @@ confine_suite(void)
 	tcase_add_loop_test(tc_confine, test_confine_promises, 0,
 	    NUM_PROCESSES);
 	tcase_add_test(tc_confine, test_confine_hides_target);
+	tcase_add_test(tc_confine, test_confine_track_gone);
+	tcase_add_test(tc_confine, test_confine_track_gone_failed);
 	tcase_add_test(tc_confine, test_confine_no_pidfile);
 	tcase_add_loop_test(tc_confine, test_confine_pledge_failed, 0,
 	    NUM_PROCESSES);
@@ -891,6 +930,7 @@ setup_checked(void)
 #ifdef HAVE_PROMISES
 	memset(&kernel, 0, sizeof(kernel));
 	kernel.failing_unveil = -1;
+	kernel.unveil_error = EPERM;
 	confine_libc.pledge = pledge_;
 	confine_libc.unveil = unveil_;
 #endif

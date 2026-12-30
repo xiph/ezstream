@@ -340,6 +340,8 @@ program_check_tags(const struct program *p, char *cause, size_t size)
 		(void)snprintf(cause, size, "%s", strerror(p->error));
 	else if (WIFSIGNALED(p->status))
 		(void)snprintf(cause, size, "signal %d", WTERMSIG(p->status));
+	else if (TAGS_NOT_CONFINED == WEXITSTATUS(p->status))
+		return (-2);
 	else if (0 != p->status || !p->has_answer)
 		(void)snprintf(cause, size, "invalid");
 	else

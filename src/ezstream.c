@@ -190,7 +190,7 @@ main(int argc, char *argv[])
 	}
 	if (tags_is_requested(argc, argv)) {
 		if (0 > confine_tags(argv[2]))
-			return (ez_shutdown_(1));
+			return (ez_shutdown_(TAGS_NOT_CONFINED));
 		return (ez_shutdown_(tags_run(argv)));
 	}
 	switch (streamer_requested(argc, argv)) {

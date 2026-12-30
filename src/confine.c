@@ -257,13 +257,17 @@ confine_parser(void)
 
 /*
  * TagLib tries to open the file for writing first. Without wpath, pledge(2)
- * ends the process for that; with it, unveil(2) refuses it.
+ * ends the process for that; with it, unveil(2) refuses it. If the file's
+ * directory has gone meanwhile, there is nothing to read.
  */
 int
 confine_tags(const char *filename)
 {
-	return (0 > confine_unveil_(NULL, filename, "r") ? -1 :
-	    confine_pledge_(NULL, "stdio rpath wpath"));
+	if (0 > confine_libc.unveil(filename, "r") &&
+	    (ENOENT != errno || 0 > confine_libc.unveil("/", "")))
+		return (confine_fail_(NULL, "unveil"));
+
+	return (confine_pledge_(NULL, "stdio rpath wpath"));
 }
 
 int

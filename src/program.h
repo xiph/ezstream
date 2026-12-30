@@ -73,6 +73,8 @@ void	program_read(struct program *);
 int	program_is_done(const struct program *);
 const char *
 	program_line(const struct program *);
+
+/* -2 if ezstream is to end, and -1 if the cause says what is wrong. */
 int	program_check_tags(const struct program *, char *, size_t);
 void	program_forget(struct program *);
 

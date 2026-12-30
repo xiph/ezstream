@@ -2548,12 +2548,12 @@ scenarios:
           log_contains: ["confinement failed: pledge: Invalid argument"]
           server: "no connection"
       - id: tags-fails
-        run: "the unveil(2) of the process for tags fails"
+        run: "the pledge(2) of the process for tags fails"
         expect:
-          exit: 0
-          log_contains: ["confinement failed: unveil: Invalid argument",
-            "failed to read tags: invalid"]
-          notes: "the track plays under its file's name"
+          exit: 1
+          log_contains: ["confinement failed: pledge: Invalid argument"]
+          log_absent: ["failed to read tags"]
+          server: "no data"
 
   - id: confined-first
     title: A process is confined before it reads what others have written
