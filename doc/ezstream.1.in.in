@@ -1033,3 +1033,15 @@ was written by:
 .An -nosplit
 This manual was written by
 .An Moritz Grimm .
+.Sh CAVEATS
+Where available,
+.Nm
+confines the processes that handle its files and connections to what they
+need, for increased resiliency.
+On Linux, best results are only achieved if the configuration
+.Pq Fl c
+and client certificates
+.Pq Sy \&<client_cert\ /\&>
+are kept outside of
+.Pa /etc ,
+with each client certificate in a directory of its own.
