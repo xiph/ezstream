@@ -137,7 +137,7 @@ landlock_handle_(struct landlock_ruleset *handled, int abi, int may_read,
 		handled->scoped &= ~SCOPE_SIGNAL;
 }
 
-/* What isn't there needs no rule. */
+/* What nobody can reach under its name needs no rule. */
 static int
 landlock_allow_(int ruleset, const char *path, uint64_t rights)
 {
@@ -148,7 +148,8 @@ landlock_allow_(int ruleset, const char *path, uint64_t rights)
 
 	rule.fd = landlock_libc.open(path, O_PATH | O_CLOEXEC);
 	if (0 > rule.fd)
-		return (0);
+		return (ENOENT == errno || ENOTDIR == errno ||
+		    EACCES == errno || ELOOP == errno ? 0 : -1);
 	memset(&st, 0, sizeof(st));
 	(void)fstat(rule.fd, &st);
 	if (!S_ISDIR(st.st_mode))

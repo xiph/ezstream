@@ -2601,9 +2601,10 @@ scenarios:
       - id: ca-dir
         config: {server: "HTTPS, with a ca_dir that has a link to the
           certificate elsewhere"}
-        run: "trace a stream's process"
-        expect: {notes: "it lists the names in ca_dir, to see where links
-          lead; it reads the certificate and connects after it is confined"}
+        run: "trace a stream's process, with a directory in $SSL_CERT_DIR"
+        expect: {notes: "it lists the names in both directories, to see where
+          links lead; it reads the certificate and connects after it is
+          confined"}
       - id: watcher
         run: "trace the watcher"
         expect: {notes: "the worker's PID, after it is confined"}

@@ -108,6 +108,22 @@ static const struct {
 };
 #define NUM_ENTRIES	(int)(sizeof(folder) / sizeof(folder[0]))
 
+/* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
+static const struct {
+	const char	*name;
+	int		 is_list;
+}	variables[] = {
+	{ "LOCPATH", 1 },
+	{ "GCONV_PATH", 1 },
+	{ "HOSTALIASES", 0 },
+	{ "OPENSSL_CONF", 0 },
+	{ "OPENSSL_CONF_INCLUDE", 0 },
+	{ "OPENSSL_ENGINES", 0 },
+	{ "OPENSSL_MODULES", 0 },
+	{ "SSL_CERT_DIR", 1 },
+	{ "SSL_CERT_FILE", 0 }
+};
+#define NUM_VARIABLES	(int)(sizeof(variables) / sizeof(variables[0]))
 
 static int
 tags_(void)
@@ -349,6 +365,7 @@ END_TEST
 # define MAX_PORTS	4
 
 static int	open_(const char *, int, ...);
+static int	open_last_(const char *, int, ...);
 static long	system_(long, ...);
 static int	prctl_(int, ...);
 static int	was_asked_(const char *);
@@ -373,6 +390,17 @@ open_(const char *path, int flags, ...)
 	(void)strlcat(kernel.asked, "\n", sizeof(kernel.asked));
 
 	return (open(path, flags));
+}
+
+/* The ruleset has got the last descriptor. */
+static int
+open_last_(const char *path, int flags, ...)
+{
+	(void)path;
+	(void)flags;
+	errno = EMFILE;
+
+	return (-1);
 }
 
 static long
@@ -722,6 +750,21 @@ START_TEST(test_confine_failed_alone)
 }
 END_TEST
 
+START_TEST(test_confine_no_descriptor)
+{
+	char	text[512];
+
+	landlock_libc.open = open_last_;
+	(void)snprintf(text, sizeof(text), TRACK
+	    ": confinement degraded: Landlock: %s", strerror(EMFILE));
+	ck_assert_int_eq(confine_tags(TRACK), 0);
+	ck_assert_int_eq(kernel.num_rulesets, 1);
+	ck_assert_int_eq(kernel.num_lists, 1);
+	ck_assert_str_eq(hooks_logged(), text);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
+}
+END_TEST
+
 START_TEST(test_confine_describe)
 {
 	static const struct {
@@ -839,23 +882,6 @@ START_TEST(test_confine_stream_certificates)
 }
 END_TEST
 
-/* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
-static const struct {
-	const char	*name;
-	int		 is_list;
-}	variables[] = {
-	{ "LOCPATH", 1 },
-	{ "GCONV_PATH", 1 },
-	{ "HOSTALIASES", 0 },
-	{ "OPENSSL_CONF", 0 },
-	{ "OPENSSL_CONF_INCLUDE", 0 },
-	{ "OPENSSL_ENGINES", 0 },
-	{ "OPENSSL_MODULES", 0 },
-	{ "SSL_CERT_DIR", 1 },
-	{ "SSL_CERT_FILE", 0 }
-};
-# define NUM_VARIABLES	(int)(sizeof(variables) / sizeof(variables[0]))
-
 START_TEST(test_confine_stream_environment)
 {
 	const char	*name = variables[_i].name;
@@ -970,6 +996,7 @@ confine_suite(void)
 	tcase_add_test(tc_confine, test_confine_describe);
 	tcase_add_loop_test(tc_confine, test_confine_failed, 0, NUM_FAILURES);
 	tcase_add_loop_test(tc_confine, test_confine_failed_alone, 0, 12);
+	tcase_add_test(tc_confine, test_confine_no_descriptor);
 	tcase_add_loop_test(tc_confine, test_confine_missing, 0, 4);
 #endif
 	suite_add_tcase(s, tc_confine);
@@ -981,9 +1008,12 @@ void
 setup_checked(void)
 {
 	FILE	*file = fopen(TRACK, "w");
+	int	 i;
 
 	ck_assert_ptr_ne(file, NULL);
 	ck_assert_int_eq(fclose(file), 0);
+	for (i = 0; i < NUM_VARIABLES; i++)
+		ck_assert_int_eq(unsetenv(variables[i].name), 0);
 	hooks_capture_log();
 	server = cfg_server_create("radio");
 	make_folder_();

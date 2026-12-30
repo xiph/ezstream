@@ -77,7 +77,7 @@ static void	expect_port_(int, uint64_t, uint64_t);
 
 static struct {
 	long		abi, failing;
-	int		error, set, no_new_privs, is_restricted;
+	int		error, open_error, set, no_new_privs, is_restricted;
 	int		num_rules, num_ports, failing_rule;
 	char		opened[64];
 	uint64_t	fs, net, scoped;
@@ -90,6 +90,10 @@ static int
 open_(const char *path, int flags, ...)
 {
 	(void)snprintf(kernel.opened, sizeof(kernel.opened), "%s", path);
+	if (0 != kernel.open_error) {
+		errno = kernel.open_error;
+		return (-1);
+	}
 	if (0 == strncmp(path, "/run/", 5) || 0 == strncmp(path, "/var/", 5))
 		path = DIRECTORY;
 
@@ -319,6 +323,35 @@ START_TEST(test_landlock_readable)
 }
 END_TEST
 
+/* What nobody can reach under its name needs no rule. */
+START_TEST(test_landlock_out_of_reach)
+{
+	static const int	errors[] = { ENOENT, ENOTDIR, EACCES, ELOOP };
+	const char *const	readable[] = { FILE_ONE, NULL };
+
+	kernel.open_error = errors[_i];
+	ck_assert_int_eq(landlock_confine(readable, NULL, 0), 1);
+	ck_assert_int_eq(kernel.num_rules, 0);
+	ck_assert_int_eq(kernel.is_restricted, 1);
+}
+END_TEST
+
+/* Then a rule would be missing for a file that is there. */
+START_TEST(test_landlock_open_failed)
+{
+	static const int	errors[] = { EMFILE, ENFILE, ENOMEM, EIO };
+	const char *const	readable[] = { FILE_ONE, NULL };
+	const int		fd = hooks_next_fd();
+
+	kernel.open_error = errors[_i];
+	ck_assert_int_eq(landlock_confine(readable, NULL, 0), -2);
+	ck_assert_int_eq(errno, errors[_i]);
+	ck_assert_int_eq(kernel.num_rules, 0);
+	ck_assert_int_eq(kernel.is_restricted, 0);
+	ck_assert_int_eq(hooks_next_fd(), fd);
+}
+END_TEST
+
 /* A server's ports, and what it takes to look up its name. */
 START_TEST(test_landlock_ports)
 {
@@ -477,6 +510,8 @@ landlock_suite(void)
 	tcase_add_loop_test(tc_landlock, test_landlock_signals, 0, NUM_ABIS);
 	tcase_add_loop_test(tc_landlock, test_landlock_reads_all, 0, NUM_ABIS);
 	tcase_add_test(tc_landlock, test_landlock_readable);
+	tcase_add_loop_test(tc_landlock, test_landlock_out_of_reach, 0, 4);
+	tcase_add_loop_test(tc_landlock, test_landlock_open_failed, 0, 4);
 	tcase_add_loop_test(tc_landlock, test_landlock_ports, 0, NUM_ABIS);
 	tcase_add_loop_test(tc_landlock, test_landlock_rule_failed, 0, 9);
 	tcase_add_test(tc_landlock, test_landlock_log);
