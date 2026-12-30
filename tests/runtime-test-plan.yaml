@@ -2577,6 +2577,12 @@ scenarios:
         run: "trace a stream's process"
         expect: {notes: "its settings, its password and the system's own
           files; after it is confined, everything else, and connections"}
+      - id: ca-dir
+        config: {server: "HTTPS, with a ca_dir that has a link to the
+          certificate elsewhere"}
+        run: "trace a stream's process"
+        expect: {notes: "it lists the names in ca_dir, to see where links
+          lead; it reads the certificate and connects after it is confined"}
       - id: watcher
         run: "trace the watcher"
         expect: {notes: "the worker's PID, after it is confined"}
@@ -2634,11 +2640,18 @@ scenarios:
     run: "$SSL_CERT_FILE names the certificate"
     expect: {exit: 0, data: "A.ogg, whole", notes: "as in 1.1.0"}
     variants:
+      - id: colon
+        run: "$SSL_CERT_FILE names the certificate, whose name has a colon"
       - id: ssl-cert-dir
         run: "$SSL_CERT_DIR names two directories, and the second one has it"
       - id: openssl-conf
         run: "$OPENSSL_CONF names a file that allows no version of TLS that the
           server has"
+        expect: {exit: 1, data: "none"}
+      - id: openssl-conf-include
+        run: "$OPENSSL_CONF names a file in a directory whose name has a colon,
+          and it includes the one of openssl-conf from the directory in
+          $OPENSSL_CONF_INCLUDE"
         expect: {exit: 1, data: "none"}
       - id: link
         config: {server: "ca_file is a link to the certificate"}

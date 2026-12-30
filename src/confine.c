@@ -49,7 +49,8 @@ static void	confine_add_(struct confine_paths *, const char *);
 static void	confine_add_around_(struct confine_paths *, const char *);
 static void	confine_add_file_(struct confine_paths *, const char *);
 static void	confine_add_path_(struct confine_paths *, const char *);
-static void	confine_add_variable_(struct confine_paths *, const char *);
+static void	confine_add_variable_(struct confine_paths *, const char *,
+		    const char *);
 static void	confine_find_paths_(struct confine_paths *,
 		    const char *const [], cfg_server_t);
 static void	confine_forget_paths_(struct confine_paths *);
@@ -100,7 +101,8 @@ confine_add_path_(struct confine_paths *paths, const char *path)
 }
 
 static void
-confine_add_variable_(struct confine_paths *paths, const char *variable)
+confine_add_variable_(struct confine_paths *paths, const char *variable,
+    const char *separators)
 {
 	const char	*value = getenv(variable);
 	char		*list, *path;
@@ -108,7 +110,8 @@ confine_add_variable_(struct confine_paths *paths, const char *variable)
 	if (NULL == value)
 		return;
 	list = xstrdup(value);
-	for (path = strtok(list, ":"); NULL != path; path = strtok(NULL, ":"))
+	for (path = strtok(list, separators); NULL != path;
+	    path = strtok(NULL, separators))
 		confine_add_path_(paths, path);
 	xfree(list);
 }
@@ -119,9 +122,12 @@ confine_find_paths_(struct confine_paths *paths, const char *const system[],
     cfg_server_t server)
 {
 	/* By the manuals of the C library and OpenSSL */
-	static const char *const	variables[] = {
-		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
-		"SSL_CERT_DIR", "SSL_CERT_FILE", NULL
+	static const char *const	lists[] = {
+		"LOCPATH", "GCONV_PATH", "SSL_CERT_DIR", NULL
+	};
+	static const char *const	single[] = {
+		"HOSTALIASES", "OPENSSL_CONF", "OPENSSL_CONF_INCLUDE",
+		"OPENSSL_ENGINES", "OPENSSL_MODULES", "SSL_CERT_FILE", NULL
 	};
 	const char *const		certificates[] = {
 		cfg_server_get_ca_file(server), cfg_server_get_ca_dir(server),
@@ -131,8 +137,10 @@ confine_find_paths_(struct confine_paths *paths, const char *const system[],
 
 	for (i = 0; NULL != system[i]; i++)
 		confine_add_(paths, system[i]);
-	for (i = 0; NULL != variables[i]; i++)
-		confine_add_variable_(paths, variables[i]);
+	for (i = 0; NULL != lists[i]; i++)
+		confine_add_variable_(paths, lists[i], ":");
+	for (i = 0; NULL != single[i]; i++)
+		confine_add_variable_(paths, single[i], "");
 	for (i = 0; i < sizeof(certificates) / sizeof(certificates[0]); i++)
 		if (NULL != certificates[i])
 			confine_add_path_(paths, certificates[i]);

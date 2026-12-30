@@ -98,7 +98,9 @@ static const struct {
 	{ FOLDER "/hashed", NULL },
 	{ FOLDER "/other", NULL },
 	{ FOLDER "/other/below", NULL },
+	{ FOLDER "/a:b", NULL },
 	{ FOLDER "/real/cert.pem", "" },
+	{ FOLDER "/a:b/cert.pem", "" },
 	{ FOLDER "/link/cert.pem", "../real/cert.pem" },
 	{ FOLDER "/hashed/0a1b2c3d.0", "../real/cert.pem" },
 	{ FOLDER "/hashed/directory", "../other/below" },
@@ -696,6 +698,8 @@ again_(void)
 {
 # ifdef HAVE_PROMISES
 	kernel.promises = NULL;
+# else
+	kernel.num_ports = 0;
 # endif
 }
 
@@ -740,26 +744,45 @@ START_TEST(test_confine_stream_certificates)
 END_TEST
 
 /* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
+static const struct {
+	const char	*name;
+	int		 is_list;
+}	variables[] = {
+	{ "LOCPATH", 1 },
+	{ "GCONV_PATH", 1 },
+	{ "HOSTALIASES", 0 },
+	{ "OPENSSL_CONF", 0 },
+	{ "OPENSSL_CONF_INCLUDE", 0 },
+	{ "OPENSSL_ENGINES", 0 },
+	{ "OPENSSL_MODULES", 0 },
+	{ "SSL_CERT_DIR", 1 },
+	{ "SSL_CERT_FILE", 0 }
+};
+# define NUM_VARIABLES	(int)(sizeof(variables) / sizeof(variables[0]))
+
 START_TEST(test_confine_stream_environment)
 {
-	static const char *const	names[] = {
-		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
-		"SSL_CERT_DIR", "SSL_CERT_FILE"
-	};
+	const char	*name = variables[_i].name;
+	const int	 is_list = variables[_i].is_list;
 
-	ck_assert_int_eq(setenv(names[_i], FOLDER "/real/cert.pem", 1), 0);
+	ck_assert_int_eq(setenv(name, FOLDER "/real/cert.pem", 1), 0);
 	ck_assert_int_eq(stream_(), 0);
 	ck_assert_int_eq(may_read_(CERT_IN("/real")), 1);
 	ck_assert_int_eq(may_read_(FOLDER "/link"), 0);
 	again_();
 
-	ck_assert_int_eq(setenv(names[_i], FOLDER "/nowhere::" FOLDER "/link:"
+	ck_assert_int_eq(setenv(name, FOLDER "/nowhere::" FOLDER "/link:"
 	    FOLDER "/other", 1), 0);
 	ck_assert_int_eq(stream_(), 0);
-	ck_assert_int_eq(may_read_(FOLDER "/link"), 1);
-	ck_assert_int_eq(may_read_(FOLDER "/other"), 1);
+	ck_assert_int_eq(may_read_(FOLDER "/link"), is_list);
+	ck_assert_int_eq(may_read_(FOLDER "/other"), is_list);
 	ck_assert_int_eq(may_read_(FOLDER), 0);
-	ck_assert_int_eq(unsetenv(names[_i]), 0);
+	again_();
+
+	ck_assert_int_eq(setenv(name, FOLDER "/a:b/cert.pem", 1), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(CERT_IN("/a:b")), !is_list);
+	ck_assert_int_eq(unsetenv(name), 0);
 }
 END_TEST
 
@@ -832,7 +855,7 @@ confine_suite(void)
 	tcase_add_loop_test(tc_confine, test_confine_stream_certificates, 0,
 	    5);
 	tcase_add_loop_test(tc_confine, test_confine_stream_environment, 0,
-	    6);
+	    NUM_VARIABLES);
 #endif
 #ifdef HAVE_BOTH
 	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0,
