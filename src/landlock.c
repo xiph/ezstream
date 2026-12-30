@@ -94,7 +94,7 @@ struct landlock_libc	landlock_libc = {
 	syscall
 };
 
-static void	landlock_handle_(struct landlock_ruleset *, long, int);
+static void	landlock_handle_(struct landlock_ruleset *, int, int);
 static int	landlock_allow_(int, const char *, uint64_t);
 static int	landlock_allow_log_(int);
 static int	landlock_apply_(int, const struct landlock_ruleset *,
@@ -102,7 +102,7 @@ static int	landlock_apply_(int, const struct landlock_ruleset *,
 
 /* The kernel refuses a ruleset with rights that it doesn't know. */
 static void
-landlock_handle_(struct landlock_ruleset *handled, long abi, int may_signal)
+landlock_handle_(struct landlock_ruleset *handled, int abi, int may_signal)
 {
 	int	i;
 
@@ -174,16 +174,27 @@ landlock_apply_(int ruleset, const struct landlock_ruleset *handled,
 }
 
 int
-landlock_confine(const char *const readable[], int may_signal)
+landlock_find(void)
 {
-	struct landlock_ruleset handled;
-	long			abi;
-	int			ruleset, ret, error;
+	const long	abi = landlock_libc.syscall(
+			    SYS_landlock_create_ruleset, (void *)NULL,
+			    (size_t)0, CREATE_RULESET_VERSION);
 
-	abi = landlock_libc.syscall(SYS_landlock_create_ruleset, (void *)NULL,
-	    (size_t)0, CREATE_RULESET_VERSION);
 	if (0 > abi)
 		return (ENOSYS == errno || EOPNOTSUPP == errno ? 0 : -1);
+
+	return ((int)abi);
+}
+
+int
+landlock_confine(const char *const readable[], int may_signal)
+{
+	const int		abi = landlock_find();
+	struct landlock_ruleset handled;
+	int			ruleset, ret, error;
+
+	if (0 >= abi)
+		return (abi);
 
 	landlock_handle_(&handled, abi, may_signal);
 	ruleset = (int)landlock_libc.syscall(SYS_landlock_create_ruleset,
@@ -198,6 +209,12 @@ landlock_confine(const char *const readable[], int may_signal)
 	return (0 > ret ? -1 : 1);
 }
 #else
+int
+landlock_find(void)
+{
+	return (0);
+}
+
 int
 landlock_confine(const char *const readable[], int may_signal)
 {

@@ -17,6 +17,9 @@
 #ifndef EZ_LANDLOCK_H
 #define EZ_LANDLOCK_H
 
+/* The version of the kernel's Landlock, 0 if it has none, or -1 with errno. */
+int	landlock_find(void);
+
 /*
  * Refuses what the kernel's Landlock can, except reading these files and
  * directories, the log, and signals if they are allowed. Returns 1, 0 if the

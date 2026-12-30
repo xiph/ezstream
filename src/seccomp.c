@@ -115,7 +115,6 @@ static void		seccomp_refuse_unless_(struct sock_fprog *,
 			    unsigned int, unsigned int, unsigned int,
 			    unsigned int);
 static unsigned int	seccomp_log_type_(void);
-static int		seccomp_is_missing_(void);
 
 static void
 seccomp_add_(struct sock_fprog *list, unsigned int code, unsigned int value,
@@ -175,13 +174,15 @@ seccomp_log_type_(void)
 }
 
 /* As in PR_SET_SECCOMP(2): a kernel without it never looks at the list. */
-static int
-seccomp_is_missing_(void)
+int
+seccomp_find(void)
 {
 	(void)seccomp_libc.prctl(PR_SET_SECCOMP,
 	    (unsigned long)SECCOMP_MODE_FILTER, (void *)NULL, 0UL, 0UL);
+	if (EINVAL == errno)
+		return (0);
 
-	return (EINVAL == errno);
+	return (EFAULT == errno ? 1 : -1);
 }
 
 int
@@ -189,12 +190,11 @@ seccomp_confine(int may_signal)
 {
 	struct sock_filter	filter[SECCOMP_MAX_LEN];
 	struct sock_fprog	list = { 0, filter };
+	const int		found = seccomp_find();
 	size_t			i;
 
-	if (seccomp_is_missing_())
-		return (0);
-	if (EFAULT != errno)
-		return (-1);
+	if (0 >= found)
+		return (found);
 
 	seccomp_load_(&list, offsetof(struct seccomp_data, arch));
 	seccomp_add_(&list, BPF_JMP | BPF_JEQ | BPF_K, SECCOMP_ARCH, 1, 0);
@@ -231,6 +231,12 @@ seccomp_confine(int may_signal)
 	return (1);
 }
 #else
+int
+seccomp_find(void)
+{
+	return (0);
+}
+
 int
 seccomp_confine(int may_signal)
 {
