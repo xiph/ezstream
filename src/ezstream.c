@@ -62,7 +62,8 @@ ez_shutdown_(int exitval)
 static int
 run_control_(char *argv[])
 {
-	int	cfg_fd;
+	char	*self;
+	int	 cfg_fd, ret;
 
 	if (0 > (cfg_fd = cfg_file_open(cfg_get_program_config_file())))
 		return (ez_shutdown_(1));
@@ -73,6 +74,13 @@ run_control_(char *argv[])
 		log_syserr(ERROR, errno, cfg_get_program_pid_file());
 		return (ez_shutdown_(1));
 	}
+	/* If there is none, control_run() says so. */
+	self = process_path(argv[0]);
+	ret = NULL == self ? 0 :
+	    confine_control(self, cfg_get_program_pid_file());
+	xfree(self);
+	if (0 > ret)
+		return (ez_shutdown_(1));
 
 	return (ez_shutdown_(control_run(argv, cfg_fd)));
 }
@@ -85,7 +93,8 @@ run_worker_(const char *path, int cfg_fd)
 	size_t		  num;
 	int		  ret;
 
-	if (0 > parser_load(path, cfg_fd))
+	if (0 > confine_worker(path, cfg_get_program_config_file()) ||
+	    0 > parser_load(path, cfg_fd))
 		return (ez_shutdown_(1));
 
 	log_set_verbosity(cfg_get_program_verbosity());
@@ -111,7 +120,7 @@ run_intake_(char *argv[])
 	struct streamer_peer	*streams;
 	int			 num, ret;
 
-	if (0 > confine_programme() ||
+	if (0 > confine_programme(argv[4]) ||
 	    0 > playlist_init() ||
 	    0 > (num = streamer_init(argv, &worker, &streams)))
 		return (ez_shutdown_(1));

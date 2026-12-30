@@ -56,118 +56,29 @@
 
 #define TRACK	BUILDDIR "/check_confine-track.ogg"
 #define FOLDER	BUILDDIR "/check_confine-folder"
+#define CONFIG	"/etc/radio.xml"
+#define PROGRAM "/usr/local/bin/ezstream"
+#define PIDFILE "/var/run/radio.pid"
 
 Suite * confine_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
 static int	tags_(void);
+static int	programme_(void);
 static int	stream_(void);
+static int	control_(void);
+static int	worker_(void);
+static void	make_folder_(void);
 
 static int	(*const processes[])(void) = {
-	confine_watcher, confine_parser, tags_, confine_programme, stream_
+	confine_watcher, confine_parser, tags_, programme_, stream_, control_,
+	worker_
 };
+#define NUM_PROCESSES	(int)(sizeof(processes) / sizeof(processes[0]))
+/* On Linux, the last two keep everything. */
+#define NUM_CONFINED	5
 static cfg_server_t	server;
-
-static int
-tags_(void)
-{
-	return (confine_tags(TRACK));
-}
-
-static int
-stream_(void)
-{
-	return (confine_stream("radio", server));
-}
-
-#ifdef HAVE_PROMISES
-static int	pledge_(const char *, const char *);
-static int	unveil_(const char *, const char *);
-
-static struct {
-	int		 pledge_error, unveil_error;
-	const char	*promises, *path;
-}	kernel;
-
-static int
-pledge_(const char *promises, const char *execpromises)
-{
-	ck_assert_ptr_eq(execpromises, NULL);
-	ck_assert_ptr_eq(kernel.promises, NULL);
-	kernel.promises = promises;
-	errno = kernel.pledge_error;
-
-	return (0 == kernel.pledge_error ? 0 : -1);
-}
-
-static int
-unveil_(const char *path, const char *permissions)
-{
-	/* It would change nothing any more. */
-	ck_assert_ptr_eq(kernel.promises, NULL);
-	ck_assert_ptr_eq(kernel.path, NULL);
-	ck_assert_str_eq(permissions, "r");
-	kernel.path = path;
-	errno = kernel.unveil_error;
-
-	return (0 == kernel.unveil_error ? 0 : -1);
-}
-
-START_TEST(test_confine_promises)
-{
-	static const char *const	promises[] = {
-		"stdio proc", "stdio sendfd", "stdio rpath wpath"
-	};
-
-	ck_assert_int_eq(processes[_i](), 0);
-	ck_assert_str_eq(kernel.promises, promises[_i]);
-	if (2 == _i)
-		ck_assert_str_eq(kernel.path, TRACK);
-	else
-		ck_assert_ptr_eq(kernel.path, NULL);
-	ck_assert_ptr_eq(hooks_logged(), NULL);
-}
-END_TEST
-
-START_TEST(test_confine_pledge_failed)
-{
-	char	text[256];
-
-	kernel.pledge_error = EINVAL;
-	(void)snprintf(text, sizeof(text), "confinement failed: pledge: %s",
-	    strerror(EINVAL));
-	ck_assert_int_eq(processes[_i](), -1);
-	ck_assert_str_eq(hooks_logged(), text);
-	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-}
-END_TEST
-
-START_TEST(test_confine_unveil_failed)
-{
-	char	text[256];
-
-	kernel.unveil_error = EPERM;
-	(void)snprintf(text, sizeof(text), "confinement failed: unveil: %s",
-	    strerror(EPERM));
-	ck_assert_int_eq(confine_tags(TRACK), -1);
-	ck_assert_ptr_eq(kernel.promises, NULL);
-	ck_assert_str_eq(hooks_logged(), text);
-	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
-}
-END_TEST
-#endif /* HAVE_PROMISES */
-
-#ifdef HAVE_BOTH
-# define MAX_RULES	64
-# define MAX_PORTS	4
-
-static int	open_(const char *, int, ...);
-static long	system_(long, ...);
-static int	prctl_(int, ...);
-static int	was_asked_(const char *);
-static int	may_read_(const char *);
-static void	make_folder_(void);
 
 /* Directories, a file, and links with their targets */
 static const struct {
@@ -185,7 +96,217 @@ static const struct {
 	{ FOLDER "/hashed/directory", "../other/below" },
 	{ FOLDER "/hashed/gone", "nowhere" }
 };
-# define NUM_ENTRIES	(int)(sizeof(folder) / sizeof(folder[0]))
+#define NUM_ENTRIES	(int)(sizeof(folder) / sizeof(folder[0]))
+
+
+static int
+tags_(void)
+{
+	return (confine_tags(TRACK));
+}
+
+static int
+programme_(void)
+{
+	return (confine_programme(CONFIG));
+}
+
+static int
+stream_(void)
+{
+	return (confine_stream("radio", server));
+}
+
+static int
+control_(void)
+{
+	return (confine_control(PROGRAM, PIDFILE));
+}
+
+static int
+worker_(void)
+{
+	return (confine_worker(PROGRAM, CONFIG));
+}
+
+static void
+make_folder_(void)
+{
+	FILE	*file;
+	int	 i;
+
+	for (i = 0; i < NUM_ENTRIES; i++) {
+		if (NULL == folder[i].target)
+			ck_assert(0 == mkdir(folder[i].path, 0700) ||
+			    EEXIST == errno);
+		else if ('\0' != folder[i].target[0])
+			ck_assert(0 == symlink(folder[i].target,
+			    folder[i].path) || EEXIST == errno);
+		else {
+			file = fopen(folder[i].path, "w");
+			ck_assert_ptr_ne(file, NULL);
+			ck_assert_int_eq(fclose(file), 0);
+		}
+	}
+}
+
+#ifdef HAVE_PROMISES
+# define MAX_PATHS	32
+
+static int	pledge_(const char *, const char *);
+static int	unveil_(const char *, const char *);
+static int	may_read_(const char *);
+static void	again_(void);
+
+static struct {
+	int		 pledge_error;
+	int		 failing_unveil;	/* which call, or -1 */
+	const char	*promises;
+	char		 unveiled[4096];	/* a line for each path */
+	int		 num_unveiled, num_readable;
+	ino_t		 readable[MAX_PATHS];
+}	kernel;
+
+static int
+pledge_(const char *promises, const char *execpromises)
+{
+	ck_assert_ptr_eq(execpromises, NULL);
+	ck_assert_ptr_eq(kernel.promises, NULL);
+	kernel.promises = promises;
+	errno = kernel.pledge_error;
+
+	return (0 == kernel.pledge_error ? 0 : -1);
+}
+
+static int
+unveil_(const char *path, const char *permissions)
+{
+	const size_t	len = strlen(kernel.unveiled);
+	struct stat	st;
+
+	/* It would change nothing any more. */
+	ck_assert_ptr_eq(kernel.promises, NULL);
+	(void)snprintf(kernel.unveiled + len, sizeof(kernel.unveiled) - len,
+	    "%s %s\n", permissions, path);
+	if (0 == strcmp(permissions, "r") && 0 == stat(path, &st)) {
+		ck_assert_int_lt(kernel.num_readable, MAX_PATHS);
+		kernel.readable[kernel.num_readable++] = st.st_ino;
+	}
+	if (kernel.failing_unveil != kernel.num_unveiled++)
+		return (0);
+	errno = EPERM;
+
+	return (-1);
+}
+
+static int
+may_read_(const char *path)
+{
+	struct stat	st;
+	int		i;
+
+	ck_assert_int_eq(stat(path, &st), 0);
+	for (i = 0; i < kernel.num_readable; i++)
+		if (kernel.readable[i] == st.st_ino)
+			return (1);
+
+	return (0);
+}
+
+/* In the order of processes[]. An empty permission hides the file. */
+static const struct {
+	const char	*promises, *unveiled;
+	int		 num_unveiled;
+}	needs[NUM_PROCESSES] = {
+	{ "stdio proc", "", 0 },
+	{ "stdio sendfd", "", 0 },
+	{ "stdio rpath wpath", "r " TRACK "\n", 1 },
+	{ "stdio rpath sendfd recvfd", "r /\n " CONFIG "\n", 2 },
+	{ "stdio rpath inet dns recvfd",
+	    "r /etc/ssl\nr /usr/share/locale\n", 2 },
+	{ "stdio rpath wpath cpath proc exec",
+	    "rx " PROGRAM "\nrw /dev/null\nc " PIDFILE "\n", 3 },
+	{ "stdio rpath wpath proc exec sendfd recvfd",
+	    "r /\n " CONFIG "\nrw /dev/null\nrx /bin/sh\nrx " PROGRAM
+	    "\n", 5 }
+};
+
+START_TEST(test_confine_promises)
+{
+	ck_assert_int_eq(processes[_i](), 0);
+	ck_assert_str_eq(kernel.promises, needs[_i].promises);
+	ck_assert_str_eq(kernel.unveiled, needs[_i].unveiled);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+}
+END_TEST
+
+/* unveil(2) doesn't say whether it follows a link. */
+START_TEST(test_confine_hides_target)
+{
+	char	real[PATH_MAX], text[PATH_MAX + 32];
+
+	ck_assert_ptr_ne(realpath(FOLDER "/real/cert.pem", real), NULL);
+	(void)snprintf(text, sizeof(text), "r /\n %s\n", real);
+	ck_assert_int_eq(confine_programme(FOLDER "/link/cert.pem"), 0);
+	ck_assert_str_eq(kernel.unveiled, text);
+}
+END_TEST
+
+START_TEST(test_confine_no_pidfile)
+{
+	ck_assert_int_eq(confine_control(PROGRAM, NULL), 0);
+	ck_assert_str_eq(kernel.unveiled, "rx " PROGRAM "\nrw /dev/null\n");
+	ck_assert_str_eq(kernel.promises, needs[5].promises);
+}
+END_TEST
+
+START_TEST(test_confine_pledge_failed)
+{
+	char	text[256];
+
+	kernel.pledge_error = EINVAL;
+	(void)snprintf(text, sizeof(text),
+	    "%sconfinement failed: pledge: %s",
+	    stream_ == processes[_i] ? "stream: radio: " : "",
+	    strerror(EINVAL));
+	ck_assert_int_eq(processes[_i](), -1);
+	ck_assert_str_eq(hooks_logged(), text);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+}
+END_TEST
+
+START_TEST(test_confine_unveil_failed)
+{
+	char	text[256];
+	int	i;
+
+	(void)snprintf(text, sizeof(text),
+	    "%sconfinement failed: unveil: %s",
+	    stream_ == processes[_i] ? "stream: radio: " : "",
+	    strerror(EPERM));
+	for (i = 0; i < needs[_i].num_unveiled; i++) {
+		kernel.num_unveiled = 0;
+		kernel.failing_unveil = i;
+		ck_assert_int_eq(processes[_i](), -1);
+		ck_assert_int_eq(kernel.num_unveiled, i + 1);
+		ck_assert_ptr_eq(kernel.promises, NULL);
+		ck_assert_str_eq(hooks_logged(), text);
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	}
+}
+END_TEST
+#endif /* HAVE_PROMISES */
+
+#ifdef HAVE_BOTH
+# define MAX_RULES	64
+# define MAX_PORTS	4
+
+static int	open_(const char *, int, ...);
+static long	system_(long, ...);
+static int	prctl_(int, ...);
+static int	was_asked_(const char *);
+static int	may_read_(const char *);
+static void	again_(void);
 
 static struct {
 	int		landlock, ports_error, seccomp; /* 0, or the error */
@@ -303,27 +424,6 @@ may_read_(const char *path)
 	return (0);
 }
 
-static void
-make_folder_(void)
-{
-	FILE	*file;
-	int	 i;
-
-	for (i = 0; i < NUM_ENTRIES; i++) {
-		if (NULL == folder[i].target)
-			ck_assert(0 == mkdir(folder[i].path, 0700) ||
-			    EEXIST == errno);
-		else if ('\0' != folder[i].target[0])
-			ck_assert(0 == symlink(folder[i].target,
-			    folder[i].path) || EEXIST == errno);
-		else {
-			file = fopen(folder[i].path, "w");
-			ck_assert_ptr_ne(file, NULL);
-			ck_assert_int_eq(fclose(file), 0);
-		}
-	}
-}
-
 START_TEST(test_confine_watcher)
 {
 	unsigned short	len;
@@ -364,7 +464,7 @@ END_TEST
 /* A playlist may name any file. */
 START_TEST(test_confine_programme)
 {
-	ck_assert_int_eq(confine_programme(), 0);
+	ck_assert_int_eq(programme_(), 0);
 	ck_assert_int_eq(kernel.num_rulesets, 1);
 	ck_assert_int_eq(kernel.num_rules, 0);
 	ck_assert_uint_eq(kernel.fs & 0xe, 0x2);
@@ -397,7 +497,7 @@ START_TEST(test_confine_stream)
 	len = kernel.len;
 
 	/* Its list has no sockets. */
-	ck_assert_int_eq(confine_programme(), 0);
+	ck_assert_int_eq(programme_(), 0);
 	ck_assert_uint_lt(len, kernel.len);
 }
 END_TEST
@@ -433,63 +533,12 @@ START_TEST(test_confine_stream_ports)
 }
 END_TEST
 
-/*
- * A certificate may be replaced, or a link to it. FOLDER/link leads to
- * FOLDER/real, and in FOLDER/hashed one leads there, one to a directory, and
- * one nowhere.
- */
-START_TEST(test_confine_stream_certificates)
+/* Every program would inherit what is refused. */
+START_TEST(test_confine_keeps_all)
 {
-	static const struct {
-		int		(*set)(cfg_server_t, cfg_server_list_t,
-				    const char *, const char **);
-		const char	*path, *readable[2];
-	}	certificates[] = {
-		{ cfg_server_set_ca_file, FOLDER "/real/cert.pem",
-		    { FOLDER "/real", FOLDER "/real" } },
-		{ cfg_server_set_client_cert, FOLDER "/real/cert.pem",
-		    { FOLDER "/real", FOLDER "/real" } },
-		{ cfg_server_set_ca_file, FOLDER "/link/cert.pem",
-		    { FOLDER "/link", FOLDER "/real" } },
-		{ cfg_server_set_client_cert, FOLDER "/link/cert.pem",
-		    { FOLDER "/link", FOLDER "/real" } },
-		{ cfg_server_set_ca_dir, FOLDER "/hashed",
-		    { FOLDER "/hashed", FOLDER "/real" } }
-	};
-
-	ck_assert_int_eq(stream_(), 0);
-	ck_assert_int_eq(may_read_(FOLDER "/real"), 0);
-
-	ck_assert_int_eq(certificates[_i].set(server, NULL,
-	    certificates[_i].path, NULL), 0);
-	ck_assert_int_eq(stream_(), 0);
-	ck_assert_int_eq(may_read_(certificates[_i].readable[0]), 1);
-	ck_assert_int_eq(may_read_(certificates[_i].readable[1]), 1);
-	ck_assert_int_eq(may_read_(FOLDER), 0);
-	ck_assert_int_eq(may_read_(FOLDER "/other"), 0);
-}
-END_TEST
-
-/* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
-START_TEST(test_confine_stream_environment)
-{
-	static const char *const	names[] = {
-		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
-		"SSL_CERT_DIR", "SSL_CERT_FILE"
-	};
-
-	ck_assert_int_eq(setenv(names[_i], FOLDER "/real/cert.pem", 1), 0);
-	ck_assert_int_eq(stream_(), 0);
-	ck_assert_int_eq(may_read_(FOLDER "/real"), 1);
-	ck_assert_int_eq(may_read_(FOLDER "/link"), 0);
-
-	ck_assert_int_eq(setenv(names[_i], FOLDER "/nowhere::" FOLDER "/link:"
-	    FOLDER "/other", 1), 0);
-	ck_assert_int_eq(stream_(), 0);
-	ck_assert_int_eq(may_read_(FOLDER "/link"), 1);
-	ck_assert_int_eq(may_read_(FOLDER "/other"), 1);
-	ck_assert_int_eq(may_read_(FOLDER), 0);
-	ck_assert_int_eq(unsetenv(names[_i]), 0);
+	ck_assert_int_eq(processes[_i](), 0);
+	ck_assert_int_eq(kernel.num_rulesets, 0);
+	ck_assert_int_eq(kernel.num_lists, 0);
 }
 END_TEST
 
@@ -559,7 +608,7 @@ START_TEST(test_confine_failed)
 	/* The others fail the same way. */
 	ck_assert_int_eq(confine_watcher(), 0);
 	ck_assert_int_eq(confine_tags(TRACK), 0);
-	ck_assert_int_eq(confine_programme(), 0);
+	ck_assert_int_eq(programme_(), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 	ck_assert_int_eq(confine_parser(), 0);
 	ck_assert_str_eq(hooks_logged(), text);
@@ -632,6 +681,80 @@ START_TEST(test_confine_missing)
 END_TEST
 #endif /* HAVE_BOTH */
 
+#if defined(HAVE_PROMISES) || defined(HAVE_BOTH)
+/* As if another process did it */
+static void
+again_(void)
+{
+# ifdef HAVE_PROMISES
+	kernel.promises = NULL;
+# endif
+}
+
+/*
+ * A certificate may be replaced, or a link to it. FOLDER/link leads to
+ * FOLDER/real, and in FOLDER/hashed one leads there, one to a directory, and
+ * one nowhere.
+ */
+START_TEST(test_confine_stream_certificates)
+{
+	static const struct {
+		int		(*set)(cfg_server_t, cfg_server_list_t,
+				    const char *, const char **);
+		const char	*path, *readable[2];
+	}	certificates[] = {
+		{ cfg_server_set_ca_file, FOLDER "/real/cert.pem",
+		    { FOLDER "/real", FOLDER "/real" } },
+		{ cfg_server_set_client_cert, FOLDER "/real/cert.pem",
+		    { FOLDER "/real", FOLDER "/real" } },
+		{ cfg_server_set_ca_file, FOLDER "/link/cert.pem",
+		    { FOLDER "/link", FOLDER "/real" } },
+		{ cfg_server_set_client_cert, FOLDER "/link/cert.pem",
+		    { FOLDER "/link", FOLDER "/real" } },
+		{ cfg_server_set_ca_dir, FOLDER "/hashed",
+		    { FOLDER "/hashed", FOLDER "/real" } }
+	};
+
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/real"), 0);
+	again_();
+
+	ck_assert_int_eq(certificates[_i].set(server, NULL,
+	    certificates[_i].path, NULL), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(certificates[_i].readable[0]), 1);
+	ck_assert_int_eq(may_read_(certificates[_i].readable[1]), 1);
+	ck_assert_int_eq(may_read_(FOLDER), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/other"), 0);
+}
+END_TEST
+
+/* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
+START_TEST(test_confine_stream_environment)
+{
+	static const char *const	names[] = {
+		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
+		"SSL_CERT_DIR", "SSL_CERT_FILE"
+	};
+
+	ck_assert_int_eq(setenv(names[_i], FOLDER "/real/cert.pem", 1), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/real"), 1);
+	ck_assert_int_eq(may_read_(FOLDER "/link"), 0);
+	again_();
+
+	ck_assert_int_eq(setenv(names[_i], FOLDER "/nowhere::" FOLDER "/link:"
+	    FOLDER "/other", 1), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/link"), 1);
+	ck_assert_int_eq(may_read_(FOLDER "/other"), 1);
+	ck_assert_int_eq(may_read_(FOLDER), 0);
+	ck_assert_int_eq(unsetenv(names[_i]), 0);
+}
+END_TEST
+
+#endif /* HAVE_PROMISES || HAVE_BOTH */
+
 START_TEST(test_confine_works)
 {
 	ck_assert_int_eq(processes[_i](), 0);
@@ -680,27 +803,38 @@ confine_suite(void)
 
 	tc_confine = tcase_create("Confine");
 	tcase_add_checked_fixture(tc_confine, setup_checked, teardown_checked);
-	tcase_add_loop_test(tc_confine, test_confine_works, 0, 5);
+	tcase_add_loop_test(tc_confine, test_confine_works, 0,
+	    NUM_PROCESSES);
 #ifndef HAVE_BOTH
 	tcase_add_test(tc_confine, test_confine_describe_other);
 #endif
 #ifdef HAVE_PROMISES
-	tcase_add_loop_test(tc_confine, test_confine_promises, 0, 3);
-	tcase_add_loop_test(tc_confine, test_confine_pledge_failed, 0, 3);
-	tcase_add_test(tc_confine, test_confine_unveil_failed);
+	tcase_add_loop_test(tc_confine, test_confine_promises, 0,
+	    NUM_PROCESSES);
+	tcase_add_test(tc_confine, test_confine_hides_target);
+	tcase_add_test(tc_confine, test_confine_no_pidfile);
+	tcase_add_loop_test(tc_confine, test_confine_pledge_failed, 0,
+	    NUM_PROCESSES);
+	tcase_add_loop_test(tc_confine, test_confine_unveil_failed, 2,
+	    NUM_PROCESSES);
+#endif
+#if defined(HAVE_PROMISES) || defined(HAVE_BOTH)
+	tcase_add_loop_test(tc_confine, test_confine_stream_certificates, 0,
+	    5);
+	tcase_add_loop_test(tc_confine, test_confine_stream_environment, 0,
+	    6);
 #endif
 #ifdef HAVE_BOTH
-	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 5);
+	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0,
+	    NUM_CONFINED);
 	tcase_add_test(tc_confine, test_confine_watcher);
 	tcase_add_test(tc_confine, test_confine_parser);
 	tcase_add_test(tc_confine, test_confine_tags);
 	tcase_add_test(tc_confine, test_confine_programme);
 	tcase_add_test(tc_confine, test_confine_stream);
 	tcase_add_test(tc_confine, test_confine_stream_ports);
-	tcase_add_loop_test(tc_confine, test_confine_stream_certificates, 0,
-	    5);
-	tcase_add_loop_test(tc_confine, test_confine_stream_environment, 0,
-	    6);
+	tcase_add_loop_test(tc_confine, test_confine_keeps_all, NUM_CONFINED,
+	    NUM_PROCESSES);
 	tcase_add_loop_test(tc_confine, test_confine_stream_failed, 0, 5);
 	tcase_add_test(tc_confine, test_confine_describe);
 	tcase_add_loop_test(tc_confine, test_confine_failed, 0, NUM_FAILURES);
@@ -720,8 +854,10 @@ setup_checked(void)
 	ck_assert_int_eq(fclose(file), 0);
 	hooks_capture_log();
 	server = cfg_server_create("radio");
+	make_folder_();
 #ifdef HAVE_PROMISES
 	memset(&kernel, 0, sizeof(kernel));
+	kernel.failing_unveil = -1;
 	confine_libc.pledge = pledge_;
 	confine_libc.unveil = unveil_;
 #endif
@@ -732,25 +868,20 @@ setup_checked(void)
 	landlock_libc.syscall = system_;
 	landlock_libc.prctl = prctl_;
 	seccomp_libc.prctl = prctl_;
-	make_folder_();
 #endif
 }
 
 void
 teardown_checked(void)
 {
-#ifdef HAVE_BOTH
 	int	i;
 
-#endif
 	hooks_restore();
 	(void)unsetenv("TZ");
 	(void)unlink(TRACK);
 	cfg_server_destroy(&server);
-#ifdef HAVE_BOTH
 	for (i = NUM_ENTRIES; 0 < i; i--)
 		(void)remove(folder[i - 1].path);
-#endif
 }
 
 int

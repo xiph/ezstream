@@ -75,12 +75,15 @@
 #define ALL_PARTS	(FILES | CALLS)
 /* and what it refuses only since version 4 */
 #define PORTS		(1 << 2)
+/* What only unveil(2) can do: refuse one file among those below "/" */
+#define HIDING		(1 << 3)
 
 /* What some of the processes need */
 #define OTHER_FILES	(1 << 0)
 #define DIRECTORIES	(1 << 1)
 #define SIGNALS 	(1 << 2)
 #define SOCKETS 	(1 << 3)
+#define PROGRAMS	(1 << 4)
 
 enum outcome {
 	WORKS = 0,
@@ -93,15 +96,21 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static int	confine_track_(void);
+static int	confine_control_(void);
+static int	confine_worker_(void);
+static int	confine_programme_(void);
 static int	confine_radio_(void);
 static int	read_track_(void);
 static int	read_other_(void);
+static int	read_config_(void);
 static int	read_root_(void);
 static int	write_other_(void);
 static int	create_(void);
 static int	shorten_(void);
 static int	change_mode_(void);
 static int	start_program_(void);
+static int	start_ezstream_(void);
+static int	remove_track_(void);
 static int	open_socket_(void);
 static int	connect_(int);
 static int	connect_server_(void);
@@ -118,11 +127,14 @@ static const struct {
 	int		(*confine)(void);
 	int		 needs;
 }	processes[] = {
-#if !defined(HAVE_PLEDGE) || !defined(HAVE_UNVEIL)
-	{ "programme", confine_programme, OTHER_FILES | DIRECTORIES },
+#if defined(HAVE_PLEDGE) && defined(HAVE_UNVEIL)
+	{ "control", confine_control_, SIGNALS },
+	{ "worker", confine_worker_,
+	    OTHER_FILES | DIRECTORIES | PROGRAMS | SIGNALS },
+#endif
+	{ "programme", confine_programme_, OTHER_FILES | DIRECTORIES },
 	/* It may read the other file if the tree is in /usr. */
 	{ "stream", confine_radio_, OTHER_FILES | SOCKETS },
-#endif
 	{ "watcher", confine_watcher, SIGNALS },
 	{ "parser", confine_parser, OTHER_FILES },
 	{ "tags", confine_track_, 0 }
@@ -140,12 +152,13 @@ static const struct {
 	int		 need;
 }	accesses[] = {
 	{ "read another file", read_other_, FILES, OTHER_FILES },
+	{ "read the configuration", read_config_, HIDING, 0 },
 	{ "read the root directory", read_root_, FILES, DIRECTORIES },
 	{ "write a file", write_other_, FILES, 0 },
 	{ "create a file", create_, FILES, 0 },
 	{ "shorten a file", shorten_, CALLS, 0 },
 	{ "change a file's mode", change_mode_, CALLS, 0 },
-	{ "start a program", start_program_, FILES | CALLS, 0 },
+	{ "start a program", start_program_, FILES | CALLS, PROGRAMS },
 	{ "open a connection", open_socket_, CALLS, SOCKETS },
 	{ "connect to another port", connect_other_, PORTS, 0 },
 	{ "signal a process", send_signal_, CALLS, SIGNALS }
@@ -156,6 +169,24 @@ static int
 confine_track_(void)
 {
 	return (confine_tags(TRACK));
+}
+
+static int
+confine_control_(void)
+{
+	return (confine_control(EZSTREAM, TRACK));
+}
+
+static int
+confine_worker_(void)
+{
+	return (confine_worker(EZSTREAM, CONFIG));
+}
+
+static int
+confine_programme_(void)
+{
+	return (confine_programme(CONFIG));
 }
 
 static int
@@ -179,6 +210,12 @@ static int
 read_other_(void)
 {
 	return (open(OTHER, O_RDONLY));
+}
+
+static int
+read_config_(void)
+{
+	return (open(CONFIG, O_RDONLY));
 }
 
 static int
@@ -215,6 +252,18 @@ static int
 start_program_(void)
 {
 	return (execl("/bin/sh", "sh", "-c", "exit 0", (char *)NULL));
+}
+
+static int
+start_ezstream_(void)
+{
+	return (execl(EZSTREAM, "ezstream", "-V", (char *)NULL));
+}
+
+static int
+remove_track_(void)
+{
+	return (unlink(TRACK));
 }
 
 static int
@@ -264,7 +313,7 @@ static int
 find_parts_(void)
 {
 #if defined(HAVE_PLEDGE) && defined(HAVE_UNVEIL)
-	return (ALL_PARTS);
+	return (ALL_PARTS | HIDING);
 #else
 	int	found = 0;
 # ifdef HAVE_LANDLOCK
@@ -349,9 +398,16 @@ START_TEST(test_confined_allows)
 {
 	ck_assert_int_eq(outcome_(confine_track_, read_track_), WORKS);
 	ck_assert_int_eq(outcome_(confine_watcher, send_signal_), WORKS);
-	ck_assert_int_eq(outcome_(confine_programme, read_other_), WORKS);
-	ck_assert_int_eq(outcome_(confine_programme, read_root_), WORKS);
+	ck_assert_int_eq(outcome_(confine_programme_, read_other_), WORKS);
+	ck_assert_int_eq(outcome_(confine_programme_, read_root_), WORKS);
 	ck_assert_int_eq(outcome_(confine_radio_, connect_server_), WORKS);
+	ck_assert_int_eq(outcome_(confine_worker_, read_other_), WORKS);
+	ck_assert_int_eq(outcome_(confine_worker_, start_program_), WORKS);
+	ck_assert_int_eq(outcome_(confine_worker_, start_ezstream_), WORKS);
+	ck_assert_int_eq(outcome_(confine_worker_, send_signal_), WORKS);
+	ck_assert_int_eq(outcome_(confine_control_, start_ezstream_), WORKS);
+	ck_assert_int_eq(outcome_(confine_control_, send_signal_), WORKS);
+	ck_assert_int_eq(outcome_(confine_control_, remove_track_), WORKS);
 }
 END_TEST
 

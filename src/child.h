@@ -29,7 +29,7 @@ struct child {
 };
 
 int	child_start(struct child *, const char *, const char *, const char *,
-	    const char *, int);
+	    const char *const [], int);
 int	child_end(struct child *);
 void	child_kill(struct child *);
 

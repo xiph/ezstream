@@ -26,11 +26,18 @@
  * can. Returns -1 if it failed and the process must end, which has been
  * logged. On Linux, it never must, and confine_parser() logs what failed for
  * all processes, confine_stream() what failed only for this stream.
+ *
+ * Control and the worker need the path of ezstream itself, control also its
+ * pidfile or NULL. They keep everything on Linux, where programs would inherit
+ * what is refused. The worker and the programme can't read the configuration
+ * on OpenBSD.
  */
+int	confine_control(const char *, const char *);
+int	confine_worker(const char *, const char *);
 int	confine_watcher(void);
 int	confine_parser(void);
 int	confine_tags(const char *);
-int	confine_programme(void);
+int	confine_programme(const char *);
 int	confine_stream(const char *, cfg_server_t);
 
 /* What the system has for that, for users. Takes nothing away. */

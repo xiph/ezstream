@@ -45,7 +45,7 @@ static int	no_message_(struct imsgbuf *, uint32_t, uint32_t, pid_t, int,
 static pid_t	waitpid_interrupted_(pid_t, int *, int);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
-static void	start_(struct child *, const char *, const char *);
+static void	start_(struct child *, const char *, const char *const []);
 static void	expect_message_(struct child *, const char *);
 static void	expect_logged_(const char *);
 static void	expect_end_(const char *, int, const char *);
@@ -140,8 +140,9 @@ stand_in_(int argc, char *argv[])
 
 	n = read(STDIN_FILENO, input, sizeof(input) - 1);
 	input[0 < n ? n : 0] = '\0';
-	(void)snprintf(text, sizeof(text), "%d, %s, %s, %s, %s, %s, %d", argc,
-	    argv[0], argv[1], argv[2], 3 < argc ? argv[3] : "", input,
+	(void)snprintf(text, sizeof(text), "%d, %s, %s, %s, %s, %s, %s, %d",
+	    argc, argv[0], argv[1], argv[2], 3 < argc ? argv[3] : "",
+	    4 < argc ? argv[4] : "", input,
 	    FD_CLOEXEC == fcntl(channel.fd, F_GETFD));
 	if (0 == strcmp(what, "no message"))
 		child_libc.imsg_compose = no_message_;
@@ -163,7 +164,7 @@ open_fds_(void)
 }
 
 static void
-start_(struct child *c, const char *what, const char *arg)
+start_(struct child *c, const char *what, const char *const args[])
 {
 	int	in[2];
 
@@ -173,7 +174,7 @@ start_(struct child *c, const char *what, const char *arg)
 	ck_assert_int_eq(pipe(in), 0);
 	ck_assert_int_eq(write(in[1], "input", 5), 5);
 	(void)fflush(NULL);
-	ck_assert_int_eq(child_start(c, self, "test", "-t", arg, in[0]), 0);
+	ck_assert_int_eq(child_start(c, self, "test", "-t", args, in[0]), 0);
 	ck_assert_str_eq(c->name, "test");
 	ck_assert_int_eq(close(in[0]), 0);
 	ck_assert_int_eq(close(in[1]), 0);
@@ -231,17 +232,25 @@ expect_end_(const char *what, int status, const char *logged)
 
 START_TEST(test_child_start)
 {
-	struct child	c;
+	const char	*const one[] = { "argument", NULL };
+	const char	*const two[] = { "argument", "another", NULL };
+	struct child	 c;
 
-	start_(&c, "", "argument");
+	start_(&c, "", one);
 	expect_message_(&c, "4, ezstream: test, -t, " PACKAGE_VERSION
-	    ", argument, input, 1");
+	    ", argument, , input, 1");
+	child_kill(&c);
+	expect_nothing_left_();
+
+	start_(&c, "", two);
+	expect_message_(&c, "5, ezstream: test, -t, " PACKAGE_VERSION
+	    ", argument, another, input, 1");
 	child_kill(&c);
 	expect_nothing_left_();
 
 	start_(&c, "", NULL);
 	expect_message_(&c, "3, ezstream: test, -t, " PACKAGE_VERSION
-	    ", , input, 1");
+	    ", , , input, 1");
 	child_kill(&c);
 	expect_nothing_left_();
 	expect_logged_("");

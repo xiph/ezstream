@@ -144,6 +144,7 @@ static const char *const	stream_names[] = {
 };
 static size_t		num_streams;
 static const char	*role = "worker";
+static const char	*config;
 static char		*self;
 static char		**worker_args;
 static int		control[2];
@@ -218,9 +219,10 @@ report_settings_(void)
 		n = read(STDIN_FILENO, input, sizeof(input) - 1);
 		input[0 < n ? n : 0] = '\0';
 	}
-	log_error("%u, %s, %s%s", cfg_get_program_verbosity(), input,
+	log_error("%u, %s, %s%s%s%s", cfg_get_program_verbosity(), input,
 	    FD_CLOEXEC != fcntl(worker_signals_fd(), F_GETFD) ? "no signals" :
-	    "signals", servers_());
+	    "signals", servers_(), NULL != config ? ", " : "",
+	    NULL != config ? config : "");
 }
 
 static void
@@ -872,6 +874,8 @@ stand_in_(int argc, char *argv[])
 		return (100);
 	if (STREAMER_STREAM == requested)
 		what = getenv(STREAM_ENV);
+	else
+		config = argv[4];
 
 	if (0 == strcmp(what, "raise early"))
 		(void)raise(SIGKILL);
@@ -1057,15 +1061,15 @@ START_TEST(test_streamer_requested)
 	argv[1] = intake;
 	argv[2] = argv[3] = argv[4] = text;
 	argv[5] = NULL;
-	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_INTAKE);
+	ck_assert_int_eq((int)streamer_requested(5, argv), STREAMER_INTAKE);
 	ck_assert_int_eq((int)streamer_requested(3, argv), STREAMER_NONE);
-	ck_assert_int_eq((int)streamer_requested(5, argv), STREAMER_NONE);
+	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_NONE);
 	argv[1] = stream;
 	ck_assert_int_eq((int)streamer_requested(3, argv), STREAMER_STREAM);
 	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_NONE);
 	ck_assert_int_eq((int)streamer_requested(1, argv), STREAMER_NONE);
 	argv[1] = other;
-	ck_assert_int_eq((int)streamer_requested(4, argv), STREAMER_NONE);
+	ck_assert_int_eq((int)streamer_requested(5, argv), STREAMER_NONE);
 	ck_assert_int_eq((int)streamer_requested(3, argv), STREAMER_NONE);
 }
 END_TEST
@@ -1100,7 +1104,7 @@ START_TEST(test_streamer_settings)
 	ck_assert_int_eq(close(in[1]), 0);
 
 	stream_does_("settings");
-	expect_end_("settings", 3, "intake: 3: 2, input, signals\n"
+	expect_end_("settings", 3, "intake: 3: 2, input, signals, radio.xml\n"
 	    "stream: 3: 2, none, no signals, default:default\n"
 	    "stream: 3: a descriptor\n");
 
@@ -1400,11 +1404,13 @@ END_TEST
 static void
 start_alone_(struct child *c, const char *what, const char *fd)
 {
+	const char	*const args[] = { fd, "config", NULL };
+
 	ck_assert_int_eq(fcntl(control[0], F_SETFD, 0), 0);
 	ck_assert_int_eq(setenv(ROLE_ENV, what, 1), 0);
 	(void)unlink(LOG);
 	(void)fflush(NULL);
-	ck_assert_int_eq(child_start(c, self, "intake", "-I", fd,
+	ck_assert_int_eq(child_start(c, self, "intake", "-I", args,
 	    STDIN_FILENO), 0);
 	imsgbuf_allow_fdpass(&c->channel);
 }
@@ -2764,6 +2770,7 @@ setup_checked(void)
 	if (0 < log_init("check_streamer") || 0 > cfg_init() ||
 	    0 > cfg_set_program_verbosity(0, NULL) ||
 	    0 > cfg_set_program_quiet_stderr(0, NULL) ||
+	    0 > cfg_set_program_config_file("radio.xml", NULL) ||
 	    0 > worker_pipe(control))
 		ck_abort_msg("setup_checked failed");
 	worker_args = args = worker_argv_create(argv, self, control[0],

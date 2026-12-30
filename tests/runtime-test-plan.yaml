@@ -2496,17 +2496,45 @@ scenarios:
 
   - id: confinement-openbsd
     title: On OpenBSD, ezstream's processes promise what they need, or end
-    refs: ["multi-output story 12, part 12c"]
+    refs: ["multi-output story 12, parts 12c and 12d"]
     status: expected
-    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"}
-    run: "built with stand-ins for pledge(2) and unveil(2) that write down who
-      asks for what"
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>",
+             server: "client_cert {dir}/keys/key.pem"}
+    run: "with a pidfile, built with stand-ins for pledge(2) and unveil(2) that
+      write down who asks for what"
     expect:
       exit: 0
       log_absent: ["confinement"]
-      notes: "watcher: stdio proc; parser: stdio sendfd; process for tags:
-        stdio rpath wpath, with only its file unveiled, for reading"
+      notes: "each process asks for what test_confinement.py lists. The worker
+        and the process that reads the playlist hide the configuration from
+        themselves; the pidfile is gone at the end"
     variants:
+      - id: control-fails
+        run: "the first process's pledge(2) fails"
+        expect:
+          exit: 1
+          log_contains: ["confinement failed: pledge: Invalid argument"]
+          server: "no connection"
+          notes: "the pidfile is gone"
+      - id: worker-fails
+        run: "the pledge(2) of the process that starts the others fails"
+        expect:
+          exit: 1
+          log_contains: ["confinement failed: pledge: Invalid argument"]
+          server: "no connection"
+      - id: programme-fails
+        run: "the pledge(2) of the process that reads the playlist fails"
+        expect:
+          exit: 1
+          log_contains: ["confinement failed: pledge: Invalid argument"]
+          server: "no data"
+      - id: stream-fails
+        run: "a stream's pledge(2) fails"
+        expect:
+          exit: 1
+          log_contains: ["stream: default: confinement failed: pledge: Invalid
+            argument"]
+          server: "no connection"
       - id: watcher-fails
         run: "the watcher's pledge(2) fails"
         expect:
@@ -3604,7 +3632,7 @@ scenarios:
         expect: {exit: 1, log_contains: ["ezstream 0.0 started it; use the full
           path to start ezstream"]}
       - id: intake-by-hand
-        run: "{ezstream} -I 0 0, with /dev/null as descriptor 3"
+        run: "{ezstream} -I 0 0 x, with /dev/null as descriptor 3"
         expect: {exit: 1, log_contains: ["-I: only ezstream itself uses this
           option"], notes: "without that, descriptor 3 may be the socket to
           syslog"}

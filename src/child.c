@@ -38,7 +38,8 @@
 #include "process.h"
 #include "xalloc.h"
 
-#define CHILD_NUM_ARGS	4
+#define CHILD_NUM_ARGS	3
+#define CHILD_MAX_ARGS	(CHILD_NUM_ARGS + 2)
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -70,22 +71,23 @@ child_close_(struct child *c)
 
 int
 child_start(struct child *c, const char *path, const char *name,
-    const char *option, const char *arg, int in)
+    const char *option, const char *const more[], int in)
 {
 	struct process_child	 started;
 	char			 title[32];
-	char			*args[CHILD_NUM_ARGS + 1];
-	int			 ret, error, i;
+	char			*args[CHILD_MAX_ARGS + 1];
+	int			 ret, error, i, num = CHILD_NUM_ARGS;
 
 	(void)snprintf(title, sizeof(title), "ezstream: %s", name);
 	args[0] = xstrdup(title);
 	args[1] = xstrdup(option);
 	args[2] = xstrdup(PACKAGE_VERSION);
-	args[3] = NULL != arg ? xstrdup(arg) : NULL;
-	args[4] = NULL;
+	for (i = 0; NULL != more && NULL != more[i]; i++)
+		args[num++] = xstrdup(more[i]);
+	args[num] = NULL;
 	ret = process_start_child(&started, path, args, in);
 	error = errno;
-	for (i = 0; i < CHILD_NUM_ARGS; i++)
+	for (i = 0; i < num; i++)
 		xfree(args[i]);
 	if (0 > ret) {
 		log_error("cannot start the %s process: %s", name,

@@ -40,147 +40,18 @@
 #include "seccomp.h"
 #include "xalloc.h"
 
-#if defined(HAVE_PLEDGE) && defined(HAVE_UNVEIL)
-# ifndef EZ_TEST_HOOKS
-static const
-# endif
-struct confine_libc	confine_libc = {
-	pledge,
-	unveil
-};
-
-static int	confine_fail_(const char *);
-static int	confine_(const char *, const char *);
-
-static int
-confine_fail_(const char *call)
-{
-	log_error("confinement failed: %s: %s", call, strerror(errno));
-
-	return (-1);
-}
-
-static int
-confine_(const char *promises, const char *readable)
-{
-	if (NULL != readable && 0 > confine_libc.unveil(readable, "r"))
-		return (confine_fail_("unveil"));
-	if (0 > confine_libc.pledge(promises, NULL))
-		return (confine_fail_("pledge"));
-
-	return (0);
-}
-
-int
-confine_watcher(void)
-{
-	return (confine_("stdio proc", NULL));
-}
-
-int
-confine_parser(void)
-{
-	return (confine_("stdio sendfd", NULL));
-}
-
-/*
- * TagLib tries to open the file for writing first. Without wpath, pledge(2)
- * ends the process for that; with it, unveil(2) refuses it.
- */
-int
-confine_tags(const char *filename)
-{
-	return (confine_("stdio rpath wpath", filename));
-}
-
-int
-confine_stream(const char *name, cfg_server_t server)
-{
-	(void)name;
-	(void)server;
-
-	return (0);
-}
-
-int
-confine_programme(void)
-{
-	return (0);
-}
-
-void
-confine_describe(char *text, size_t size)
-{
-	(void)snprintf(text, size, "enabled: pledge, unveil");
-}
-#else
-# define CONFINE_NUM_PARTS	2
-
-struct confine_part {
-	const char	*name;
-	int		 state;		/* 1, 0 if it is missing, or less */
-	int		 error;
-};
-
 struct confine_paths {
 	char	**names;		/* up to a NULL */
 	size_t	  num;
 };
 
-/* The C library also loads conversions of encodings from there. */
-static const char *const	confine_libraries[] = {
-	"/usr", "/lib", "/lib64", "/nix/store", "/gnu/store", NULL
-};
-
-static void	confine_(struct confine_part *, const char *const [],
-		    const unsigned short [], int);
-static void	confine_log_(const char *, const struct confine_part *);
 static void	confine_add_(struct confine_paths *, const char *);
 static void	confine_add_around_(struct confine_paths *, const char *);
 static void	confine_add_path_(struct confine_paths *, const char *);
 static void	confine_add_variable_(struct confine_paths *, const char *);
-
-static void
-confine_(struct confine_part *parts, const char *const readable[],
-    const unsigned short ports[], int may_signal)
-{
-	/* The log needs the time zone, whose file may be out of reach later. */
-	tzset();
-
-	parts[0].name = "Landlock";
-	parts[0].state = landlock_confine(readable, ports, may_signal);
-	parts[0].error = errno;
-	parts[1].name = "seccomp";
-	parts[1].state = seccomp_confine(NULL != ports, may_signal);
-	parts[1].error = errno;
-}
-
-static void
-confine_log_(const char *stream, const struct confine_part *parts)
-{
-	char	text[256] = "";
-	size_t	len;
-	int	i, num_working = 0, num_failed = 0;
-
-	for (i = 0; i < CONFINE_NUM_PARTS; i++) {
-		if (0 < parts[i].state) {
-			num_working++;
-			continue;
-		}
-		if (0 > parts[i].state)
-			num_failed++;
-		len = strlen(text);
-		(void)snprintf(text + len, sizeof(text) - len, "%s%s%s%s",
-		    0 < len ? ", " : "", parts[i].name,
-		    0 > parts[i].state ? ": " : " missing",
-		    0 > parts[i].state ? strerror(parts[i].error) : "");
-	}
-	if (0 < num_failed)
-		log_warning("%s%s%sconfinement %s: %s",
-		    NULL != stream ? "stream: " : "",
-		    NULL != stream ? stream : "", NULL != stream ? ": " : "",
-		    0 < num_working ? "degraded" : "failed", text);
-}
+static void	confine_find_paths_(struct confine_paths *,
+		    const char *const [], cfg_server_t);
+static void	confine_forget_paths_(struct confine_paths *);
 
 static void
 confine_add_(struct confine_paths *paths, const char *name)
@@ -241,6 +112,246 @@ confine_add_variable_(struct confine_paths *paths, const char *variable)
 	xfree(list);
 }
 
+/* What a stream reads: these directories, and what leads it to others */
+static void
+confine_find_paths_(struct confine_paths *paths, const char *const system[],
+    cfg_server_t server)
+{
+	/* By the manuals of the C library and OpenSSL */
+	static const char *const	variables[] = {
+		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
+		"SSL_CERT_DIR", "SSL_CERT_FILE", NULL
+	};
+	const char *const		certificates[] = {
+		cfg_server_get_ca_file(server), cfg_server_get_ca_dir(server),
+		cfg_server_get_client_cert(server)
+	};
+	size_t				i;
+
+	for (i = 0; NULL != system[i]; i++)
+		confine_add_(paths, system[i]);
+	for (i = 0; NULL != variables[i]; i++)
+		confine_add_variable_(paths, variables[i]);
+	for (i = 0; i < sizeof(certificates) / sizeof(certificates[0]); i++)
+		if (NULL != certificates[i])
+			confine_add_path_(paths, certificates[i]);
+}
+
+static void
+confine_forget_paths_(struct confine_paths *paths)
+{
+	size_t	i;
+
+	for (i = 0; i < paths->num; i++)
+		xfree(paths->names[i]);
+	xfree(paths->names);
+}
+
+#if defined(HAVE_PLEDGE) && defined(HAVE_UNVEIL)
+# ifndef EZ_TEST_HOOKS
+static const
+# endif
+struct confine_libc	confine_libc = {
+	pledge,
+	unveil
+};
+
+static int	confine_fail_(const char *, const char *);
+static int	confine_unveil_(const char *, const char *, const char *);
+static int	confine_pledge_(const char *, const char *);
+static int	confine_hide_(const char *);
+
+static int
+confine_fail_(const char *stream, const char *call)
+{
+	log_error("%s%s%sconfinement failed: %s: %s",
+	    NULL != stream ? "stream: " : "", NULL != stream ? stream : "",
+	    NULL != stream ? ": " : "", call, strerror(errno));
+
+	return (-1);
+}
+
+static int
+confine_unveil_(const char *stream, const char *path, const char *permissions)
+{
+	return (0 > confine_libc.unveil(path, permissions) ?
+	    confine_fail_(stream, "unveil") : 0);
+}
+
+static int
+confine_pledge_(const char *stream, const char *promises)
+{
+	return (0 > confine_libc.pledge(promises, NULL) ?
+	    confine_fail_(stream, "pledge") : 0);
+}
+
+/* Any file can be read, except this one, also if a link leads to it. */
+static int
+confine_hide_(const char *config)
+{
+	char	real[PATH_MAX];
+
+	if (NULL == realpath(config, real))
+		(void)strlcpy(real, config, sizeof(real));
+
+	return (0 > confine_unveil_(NULL, "/", "r") ||
+	    0 > confine_unveil_(NULL, real, "") ? -1 : 0);
+}
+
+int
+confine_control(const char *self, const char *pidfile)
+{
+	if (0 > confine_unveil_(NULL, self, "rx") ||
+	    0 > confine_unveil_(NULL, "/dev/null", "rw") ||
+	    (NULL != pidfile && 0 > confine_unveil_(NULL, pidfile, "c")))
+		return (-1);
+
+	return (confine_pledge_(NULL, "stdio rpath wpath cpath proc exec"));
+}
+
+int
+confine_worker(const char *self, const char *config)
+{
+	if (0 > confine_hide_(config) ||
+	    0 > confine_unveil_(NULL, "/dev/null", "rw") ||
+	    0 > confine_unveil_(NULL, "/bin/sh", "rx") ||
+	    0 > confine_unveil_(NULL, self, "rx"))
+		return (-1);
+
+	return (confine_pledge_(NULL,
+	    "stdio rpath wpath proc exec sendfd recvfd"));
+}
+
+int
+confine_watcher(void)
+{
+	return (confine_pledge_(NULL, "stdio proc"));
+}
+
+int
+confine_parser(void)
+{
+	return (confine_pledge_(NULL, "stdio sendfd"));
+}
+
+/*
+ * TagLib tries to open the file for writing first. Without wpath, pledge(2)
+ * ends the process for that; with it, unveil(2) refuses it.
+ */
+int
+confine_tags(const char *filename)
+{
+	return (0 > confine_unveil_(NULL, filename, "r") ? -1 :
+	    confine_pledge_(NULL, "stdio rpath wpath"));
+}
+
+int
+confine_programme(const char *config)
+{
+	return (0 > confine_hide_(config) ? -1 :
+	    confine_pledge_(NULL, "stdio rpath sendfd recvfd"));
+}
+
+int
+confine_stream(const char *name, cfg_server_t server)
+{
+	static const char *const	system[] = {
+		"/etc/ssl", "/usr/share/locale", NULL
+	};
+	struct confine_paths		paths = { NULL, 0 };
+	size_t				i;
+	int				ret = 0;
+
+	confine_find_paths_(&paths, system, server);
+	for (i = 0; i < paths.num && 0 == ret; i++)
+		ret = confine_unveil_(name, paths.names[i], "r");
+	confine_forget_paths_(&paths);
+
+	return (0 > ret ? -1 :
+	    confine_pledge_(name, "stdio rpath inet dns recvfd"));
+}
+
+void
+confine_describe(char *text, size_t size)
+{
+	(void)snprintf(text, size, "enabled: pledge, unveil");
+}
+#else
+# define CONFINE_NUM_PARTS	2
+/* The C library also loads conversions of encodings from there. */
+# define CONFINE_LIBRARIES	\
+	"/usr", "/lib", "/lib64", "/nix/store", "/gnu/store"
+
+struct confine_part {
+	const char	*name;
+	int		 state;		/* 1, 0 if it is missing, or less */
+	int		 error;
+};
+
+static void	confine_(struct confine_part *, const char *const [],
+		    const unsigned short [], int);
+static void	confine_log_(const char *, const struct confine_part *);
+
+static void
+confine_(struct confine_part *parts, const char *const readable[],
+    const unsigned short ports[], int may_signal)
+{
+	/* The log needs the time zone, whose file may be out of reach later. */
+	tzset();
+
+	parts[0].name = "Landlock";
+	parts[0].state = landlock_confine(readable, ports, may_signal);
+	parts[0].error = errno;
+	parts[1].name = "seccomp";
+	parts[1].state = seccomp_confine(NULL != ports, may_signal);
+	parts[1].error = errno;
+}
+
+static void
+confine_log_(const char *stream, const struct confine_part *parts)
+{
+	char	text[256] = "";
+	size_t	len;
+	int	i, num_working = 0, num_failed = 0;
+
+	for (i = 0; i < CONFINE_NUM_PARTS; i++) {
+		if (0 < parts[i].state) {
+			num_working++;
+			continue;
+		}
+		if (0 > parts[i].state)
+			num_failed++;
+		len = strlen(text);
+		(void)snprintf(text + len, sizeof(text) - len, "%s%s%s%s",
+		    0 < len ? ", " : "", parts[i].name,
+		    0 > parts[i].state ? ": " : " missing",
+		    0 > parts[i].state ? strerror(parts[i].error) : "");
+	}
+	if (0 < num_failed)
+		log_warning("%s%s%sconfinement %s: %s",
+		    NULL != stream ? "stream: " : "",
+		    NULL != stream ? stream : "", NULL != stream ? ": " : "",
+		    0 < num_working ? "degraded" : "failed", text);
+}
+
+int
+confine_control(const char *self, const char *pidfile)
+{
+	(void)self;
+	(void)pidfile;
+
+	return (0);
+}
+
+int
+confine_worker(const char *self, const char *config)
+{
+	(void)self;
+	(void)config;
+
+	return (0);
+}
+
 int
 confine_watcher(void)
 {
@@ -255,9 +366,12 @@ confine_watcher(void)
 int
 confine_parser(void)
 {
-	struct confine_part	parts[CONFINE_NUM_PARTS];
+	static const char *const	libraries[] = {
+		CONFINE_LIBRARIES, NULL
+	};
+	struct confine_part		parts[CONFINE_NUM_PARTS];
 
-	confine_(parts, confine_libraries, NULL, 0);
+	confine_(parts, libraries, NULL, 0);
 	confine_log_(NULL, parts);
 
 	return (0);
@@ -275,10 +389,11 @@ confine_tags(const char *filename)
 }
 
 int
-confine_programme(void)
+confine_programme(const char *config)
 {
 	struct confine_part	parts[CONFINE_NUM_PARTS];
 
+	(void)config;
 	/* A playlist may name any file. */
 	confine_(parts, NULL, NULL, 0);
 
@@ -289,34 +404,15 @@ int
 confine_stream(const char *name, cfg_server_t server)
 {
 	/* OpenSSL looks in the last one whether the system wants FIPS mode. */
-	static const char *const	settings[] = {
-		"/etc", "/proc/sys/crypto", NULL
-	};
-	/* They lead the C library and OpenSSL to files. */
-	static const char *const	variables[] = {
-		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
-		"SSL_CERT_DIR", "SSL_CERT_FILE", NULL
-	};
-	const char *const		certificates[] = {
-		cfg_server_get_ca_file(server), cfg_server_get_ca_dir(server),
-		cfg_server_get_client_cert(server)
+	static const char *const	system[] = {
+		CONFINE_LIBRARIES, "/etc", "/proc/sys/crypto", NULL
 	};
 	struct confine_paths		paths = { NULL, 0 };
 	struct confine_part		parts[CONFINE_NUM_PARTS];
 	unsigned short			ports[] = { 0, 0, 0 };
-	size_t				i;
 
-	for (i = 0; NULL != confine_libraries[i]; i++)
-		confine_add_(&paths, confine_libraries[i]);
-	for (i = 0; NULL != settings[i]; i++)
-		confine_add_(&paths, settings[i]);
+	confine_find_paths_(&paths, system, server);
 	confine_add_around_(&paths, "/etc/resolv.conf");
-	for (i = 0; NULL != variables[i]; i++)
-		confine_add_variable_(&paths, variables[i]);
-	for (i = 0; i < sizeof(certificates) / sizeof(certificates[0]); i++)
-		if (NULL != certificates[i])
-			confine_add_path_(&paths, certificates[i]);
-
 	ports[0] = (unsigned short)cfg_server_get_port(server);
 	/* libshout sends the stream to the next one. */
 	if (CFG_PROTO_ICY == cfg_server_get_protocol(server) &&
@@ -326,10 +422,7 @@ confine_stream(const char *name, cfg_server_t server)
 	confine_(parts, (const char *const *)paths.names, ports, 0);
 	if (-2 == parts[0].state)
 		confine_log_(name, parts);
-
-	for (i = 0; i < paths.num; i++)
-		xfree(paths.names[i]);
-	xfree(paths.names);
+	confine_forget_paths_(&paths);
 
 	return (0);
 }

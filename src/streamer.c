@@ -64,7 +64,7 @@ static const struct {
 	const char	*option;
 	int		 argc;
 }			streamer_roles[] = {
-	{ "intake", "-I", 4 },
+	{ "intake", "-I", 5 },
 	{ "stream", "-S", 3 }
 };
 
@@ -189,6 +189,9 @@ streamer_start_(struct child c[], const char *path)
 	const int		fd = worker_signals_fd();
 	enum streamer_role	role = STREAMER_INTAKE;
 	char			signals[16];
+	const char		*const args[] = {
+		signals, cfg_get_program_config_file(), NULL
+	};
 	size_t			i;
 	int			ret = 0;
 
@@ -198,7 +201,7 @@ streamer_start_(struct child c[], const char *path)
 		    STREAMER_INTAKE == role ? 0 : FD_CLOEXEC);
 		ret = child_start(&c[i], path, streamer_roles[role].name,
 		    streamer_roles[role].option,
-		    STREAMER_INTAKE == role ? signals : NULL,
+		    STREAMER_INTAKE == role ? args : NULL,
 		    STREAMER_INTAKE == role ? STDIN_FILENO : PROCESS_NO_INPUT);
 		role = STREAMER_STREAM;
 	}

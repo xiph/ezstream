@@ -120,11 +120,14 @@ parser_send_(struct imsgbuf *channel)
 int
 parser_load(const char *path, int cfg_fd)
 {
-	struct child	parser;
-	int		ret, complete;
+	const char	*const args[] = {
+		cfg_get_program_config_file(), NULL
+	};
+	struct child	 parser;
+	int		 ret, complete;
 
-	ret = child_start(&parser, path, "parser", PARSER_OPTION,
-	    cfg_get_program_config_file(), cfg_fd);
+	ret = child_start(&parser, path, "parser", PARSER_OPTION, args,
+	    cfg_fd);
 	(void)close(cfg_fd);
 	if (0 > ret)
 		return (-1);
