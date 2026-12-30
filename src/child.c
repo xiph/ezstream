@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "child.h"
@@ -40,6 +41,8 @@
 
 #define CHILD_NUM_ARGS	3
 #define CHILD_MAX_ARGS	(CHILD_NUM_ARGS + 2)
+#define CHILD_MAX_TRIES	200
+#define CHILD_PAUSE_NS	50000000L
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -47,11 +50,14 @@ static const
 struct child_libc	 child_libc = {
 	imsgbuf_init,
 	imsg_compose,
+	imsgbuf_flush,
+	nanosleep,
 	waitpid
 };
 
 static void	child_close_(struct child *);
 static int	child_wait_(const struct child *);
+static int	child_is_gone_(int);
 
 void
 child_open(struct imsgbuf *channel, int fd)
@@ -175,11 +181,40 @@ child_compose(struct imsgbuf *channel, uint32_t type, uint32_t id, int fd,
 	}
 }
 
+static int
+child_is_gone_(int error)
+{
+	return (EPIPE == error || ECONNRESET == error || ENOTCONN == error);
+}
+
+/*
+ * A system refuses to send a descriptor while too many are on their way, which
+ * Linux counts for all processes of a user.
+ */
+int
+child_flush(struct imsgbuf *channel)
+{
+	const struct timespec	pause = { 0, CHILD_PAUSE_NS };
+	int			tries = 1;
+
+	while (0 > child_libc.imsgbuf_flush(channel)) {
+		if (child_is_gone_(errno) || CHILD_MAX_TRIES == tries)
+			return (-1);
+		(void)child_libc.nanosleep(&pause, NULL);
+		tries++;
+	}
+
+	return (0);
+}
+
 /* If nobody is at the other end, reading from the channel tells. */
 void
 child_send(struct imsgbuf *channel, uint32_t type, uint32_t id, int fd,
     const void *data, size_t len)
 {
 	child_compose(channel, type, id, fd, data, len);
-	(void)imsgbuf_flush(channel);
+	if (0 > child_flush(channel) && !child_is_gone_(errno)) {
+		log_syserr(ALERT, errno, "sendmsg");
+		exit(1);
+	}
 }

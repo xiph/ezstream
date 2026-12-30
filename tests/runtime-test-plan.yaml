@@ -3651,6 +3651,25 @@ scenarios:
       log_contains: ["no \\(more\\) data available on standard input"]
       server: {bytes: 0}
 
+  - id: descriptors-on-their-way
+    title: ezstream starts although the system refuses to pass descriptors on
+      for a moment
+    refs: ["found before multi-output story 13"]
+    status: expected
+    config:
+      intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"
+    run:
+      setup: "Linux, not as root: another process of the same user has sent
+        200 descriptors that nobody has received, and closes the socket after
+        1 s"
+      limits: "64 descriptors for each process of ezstream (ulimit -n)"
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 1}
+      server: {bytes: "size of A.ogg"}
+      notes: "until then, sendmsg() fails with ETOOMANYREFS, which a control
+        with the same limit has to show"
+
   - id: startup-failures
     title: ezstream refuses to start
     refs: ["coverage, 2026-12-11"]

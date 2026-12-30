@@ -20,6 +20,7 @@
 #include <sys/types.h>
 
 #include <stdint.h>
+#include <time.h>
 
 struct imsgbuf;
 
@@ -27,6 +28,8 @@ struct child_libc {
 	int	(*imsgbuf_init)(struct imsgbuf *, int);
 	int	(*imsg_compose)(struct imsgbuf *, uint32_t, uint32_t, pid_t,
 		    int, const void *, size_t);
+	int	(*imsgbuf_flush)(struct imsgbuf *);
+	int	(*nanosleep)(const struct timespec *, struct timespec *);
 	pid_t	(*waitpid)(pid_t, int *, int);
 };
 

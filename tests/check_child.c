@@ -32,6 +32,7 @@
 #define NUM_FDS 	64
 #define LOG		BUILDDIR "/check_child-messages"
 #define ROLE_ENV	"CHECK_CHILD_ROLE"
+#define MAX_TRIES	200
 
 Suite * child_suite(void);
 void	setup_checked(void);
@@ -42,6 +43,8 @@ static void	report_log_(int, const char *, va_list)
 static int	no_memory_(struct imsgbuf *, int);
 static int	no_message_(struct imsgbuf *, uint32_t, uint32_t, pid_t, int,
 		    const void *, size_t);
+static int	flush_refused_(struct imsgbuf *);
+static int	note_pause_(const struct timespec *, struct timespec *);
 static pid_t	waitpid_interrupted_(pid_t, int *, int);
 static int	stand_in_(int, char *[]);
 static int	open_fds_(void);
@@ -50,11 +53,15 @@ static void	expect_message_(struct child *, const char *);
 static void	expect_logged_(const char *);
 static void	expect_end_(const char *, int, const char *);
 static void	expect_nothing_left_(void);
+static void	open_channel_(struct imsgbuf *, struct imsgbuf *);
+static void	close_channel_(struct imsgbuf *);
 
 static const char		*role = "parent";
 static char			*self;
 static struct child_libc	 saved_libc;
 static int			 num_fds, num_waits, was_open;
+static int			 num_refusals, refusal, num_flushes;
+static long			 paused_ms;
 static struct child		 killed;
 
 static void
@@ -91,6 +98,26 @@ no_message_(struct imsgbuf *buf, uint32_t type, uint32_t id, pid_t pid, int fd,
 	(void)len;
 
 	return (no_memory_(buf, fd));
+}
+
+static int
+flush_refused_(struct imsgbuf *buf)
+{
+	if (num_refusals < ++num_flushes)
+		return (imsgbuf_flush(buf));
+	errno = refusal;
+
+	return (-1);
+}
+
+static int
+note_pause_(const struct timespec *pause, struct timespec *left)
+{
+	(void)left;
+	paused_ms += (long)pause->tv_sec * 1000 + pause->tv_nsec / 1000000;
+	errno = EINTR;
+
+	return (-1);
 }
 
 /* What a system may do when SIGCHLD is caught, with any status. */
@@ -146,6 +173,12 @@ stand_in_(int argc, char *argv[])
 	    FD_CLOEXEC == fcntl(channel.fd, F_GETFD));
 	if (0 == strcmp(what, "no message"))
 		child_libc.imsg_compose = no_message_;
+	if (0 == strcmp(what, "refused")) {
+		child_libc.imsgbuf_flush = flush_refused_;
+		child_libc.nanosleep = note_pause_;
+		num_refusals = MAX_TRIES;
+		refusal = EMFILE;
+	}
 	child_send(&channel, 1, 2, -1, text, strlen(text) + 1);
 	(void)signal(SIGTERM, SIG_IGN);
 	for (;;)
@@ -375,17 +408,34 @@ START_TEST(test_child_kill)
 }
 END_TEST
 
+static void
+open_channel_(struct imsgbuf *from, struct imsgbuf *to)
+{
+	int	pair[2];
+
+	(void)unlink(LOG);
+	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+	ck_assert_int_eq(imsgbuf_init(from, pair[0]), 0);
+	ck_assert_int_eq(imsgbuf_init(to, pair[1]), 0);
+	imsgbuf_allow_fdpass(from);
+	imsgbuf_allow_fdpass(to);
+}
+
+static void
+close_channel_(struct imsgbuf *channel)
+{
+	imsgbuf_clear(channel);
+	ck_assert_int_eq(close(channel->fd), 0);
+}
+
 START_TEST(test_child_compose)
 {
 	struct imsgbuf	from, to;
 	struct imsg	msg;
 	struct pollfd	fds;
-	int		pair[2];
 
-	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
-	ck_assert_int_eq(imsgbuf_init(&from, pair[0]), 0);
-	ck_assert_int_eq(imsgbuf_init(&to, pair[1]), 0);
-	fds.fd = pair[1];
+	open_channel_(&from, &to);
+	fds.fd = to.fd;
 	fds.events = POLLIN;
 
 	child_compose(&from, 1, 2, -1, "a", 2);
@@ -402,10 +452,108 @@ START_TEST(test_child_compose)
 	ck_assert_uint_eq(imsg_get_type(&msg), 3);
 	imsg_free(&msg);
 
-	imsgbuf_clear(&from);
-	imsgbuf_clear(&to);
-	ck_assert_int_eq(close(pair[0]), 0);
-	ck_assert_int_eq(close(pair[1]), 0);
+	close_channel_(&from);
+	close_channel_(&to);
+}
+END_TEST
+
+START_TEST(test_child_send_refused)
+{
+	const int	tries[] = { 1, 2, MAX_TRIES };
+	struct imsgbuf	from, to;
+	struct imsg	msg;
+	int		i, fd;
+
+	child_libc.imsgbuf_flush = flush_refused_;
+	child_libc.nanosleep = note_pause_;
+	refusal = EMFILE;
+	num_fds = open_fds_();
+	for (i = 0; i < 3; i++) {
+		open_channel_(&from, &to);
+		num_refusals = tries[i] - 1;
+		num_flushes = 0;
+		paused_ms = 0;
+		fd = open("/dev/null", O_RDONLY);
+		ck_assert_int_ge(fd, 0);
+		child_send(&from, 1, 2, fd, "a", 2);
+		ck_assert_int_eq(num_flushes, tries[i]);
+		ck_assert_int_eq(paused_ms, 50 * num_refusals);
+		ck_assert_uint_eq(imsgbuf_queuelen(&from), 0);
+
+		ck_assert_int_eq(fcntl(to.fd, F_SETFL, O_NONBLOCK), 0);
+		ck_assert_int_eq(imsgbuf_read(&to), 1);
+		ck_assert_int_eq(imsgbuf_get(&to, &msg), 1);
+		ck_assert_uint_eq(imsg_get_type(&msg), 1);
+		ck_assert_int_eq(close(imsg_get_fd(&msg)), 0);
+		imsg_free(&msg);
+		ck_assert_int_eq(imsgbuf_read(&to), 1);
+		ck_assert_int_eq(imsgbuf_get(&to, &msg), 0);
+		close_channel_(&from);
+		close_channel_(&to);
+		ck_assert_int_eq(open_fds_(), num_fds);
+		expect_logged_("");
+	}
+}
+END_TEST
+
+START_TEST(test_child_send_refused_for_good)
+{
+	char	expected[256];
+
+	(void)snprintf(expected, sizeof(expected), "child: 1: sendmsg: %s\n",
+	    strerror(EMFILE));
+	expect_end_("refused", 1, expected);
+}
+END_TEST
+
+START_TEST(test_child_send_nobody_there)
+{
+	const int	errors[] = { EPIPE, ECONNRESET, ENOTCONN };
+	struct imsgbuf	from, to;
+	int		i;
+
+	child_libc.imsgbuf_flush = flush_refused_;
+	child_libc.nanosleep = note_pause_;
+	num_refusals = MAX_TRIES;
+	for (i = 0; i < 3; i++) {
+		open_channel_(&from, &to);
+		refusal = errors[i];
+		num_flushes = 0;
+		child_send(&from, 1, 2, -1, NULL, 0);
+		ck_assert_int_eq(num_flushes, 1);
+		ck_assert_int_eq(paused_ms, 0);
+		ck_assert_uint_eq(imsgbuf_queuelen(&from), 1);
+		close_channel_(&from);
+		close_channel_(&to);
+		expect_logged_("");
+	}
+}
+END_TEST
+
+START_TEST(test_child_flush)
+{
+	struct imsgbuf	from, to;
+
+	child_libc.imsgbuf_flush = flush_refused_;
+	child_libc.nanosleep = note_pause_;
+	open_channel_(&from, &to);
+	child_compose(&from, 1, 2, -1, NULL, 0);
+	num_refusals = MAX_TRIES;
+	refusal = EMFILE;
+	ck_assert_int_eq(child_flush(&from), -1);
+	ck_assert_int_eq(errno, EMFILE);
+	ck_assert_int_eq(num_flushes, MAX_TRIES);
+	refusal = EPIPE;
+	num_flushes = 0;
+	ck_assert_int_eq(child_flush(&from), -1);
+	ck_assert_int_eq(errno, EPIPE);
+	ck_assert_int_eq(num_flushes, 1);
+	num_refusals = 0;
+	ck_assert_int_eq(child_flush(&from), 0);
+	ck_assert_uint_eq(imsgbuf_queuelen(&from), 0);
+	close_channel_(&from);
+	close_channel_(&to);
+	expect_logged_("");
 }
 END_TEST
 
@@ -429,6 +577,10 @@ child_suite(void)
 	tcase_add_test(tc_child, test_child_init_fails);
 	tcase_add_test(tc_child, test_child_kill);
 	tcase_add_test(tc_child, test_child_compose);
+	tcase_add_test(tc_child, test_child_send_refused);
+	tcase_add_test(tc_child, test_child_send_refused_for_good);
+	tcase_add_test(tc_child, test_child_send_nobody_there);
+	tcase_add_test(tc_child, test_child_flush);
 	suite_add_tcase(s, tc_child);
 
 	return (s);
@@ -442,6 +594,8 @@ setup_checked(void)
 	hooks_capture_log();
 	log_libc.vsyslog = report_log_;
 	saved_libc = child_libc;
+	num_refusals = num_flushes = 0;
+	paused_ms = 0;
 }
 
 void

@@ -109,7 +109,7 @@ parser_send_(struct imsgbuf *channel)
 		return (-1);
 	imsgbuf_allow_fdpass(channel);
 	cfg_msg_compose(channel);
-	if (0 > imsgbuf_flush(channel)) {
+	if (0 > child_flush(channel)) {
 		log_syserr(ERROR, errno, "cannot send the settings");
 		return (-1);
 	}

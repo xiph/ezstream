@@ -60,6 +60,7 @@ void	teardown_checked(void);
 static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static int	no_memory_(struct imsgbuf *, int);
+static int	refuse_once_(struct imsgbuf *);
 static int	no_socket_(int, char *[]);
 static void	send_settings_(int);
 static void	send_unknown_(void);
@@ -71,6 +72,7 @@ static int	load_(const char *, const char *, const char *);
 static void	expect_(const char *, const char *, int, const char *);
 static void	expect_logged_(const char *);
 static void	expect_error_(const char *, int);
+static void	expect_passwords_(const char *);
 
 static const char		*role = "worker";
 static char			*self;
@@ -97,6 +99,16 @@ no_memory_(struct imsgbuf *buf, int fd)
 	(void)buf;
 	(void)fd;
 	errno = ENOMEM;
+
+	return (-1);
+}
+
+static int
+refuse_once_(struct imsgbuf *buf)
+{
+	child_libc.imsgbuf_flush = imsgbuf_flush;
+	(void)buf;
+	errno = EMFILE;
 
 	return (-1);
 }
@@ -164,6 +176,8 @@ stand_in_(char *argv[])
 		return (no_socket_(open("/dev/null", O_RDWR), argv));
 	if (0 == strcmp(what, "no memory"))
 		child_libc.imsgbuf_init = no_memory_;
+	if (0 == strcmp(what, "refused"))
+		child_libc.imsgbuf_flush = refuse_once_;
 	if (0 == strcmp(what, "no worker"))
 		(void)shutdown(PROCESS_PARENT_CHANNEL, SHUT_WR);
 	if (0 == strcmp(what, "stop"))
@@ -371,18 +385,30 @@ START_TEST(test_parser_settings)
 }
 END_TEST
 
-START_TEST(test_parser_passwords)
+static void
+expect_passwords_(const char *what)
 {
 	cfg_server_t	server;
 
 	num_passwords = 2;
-	expect_("", STREAMS, 0, "");
+	expect_(what, STREAMS, 0, "");
 	ck_assert_uint_eq(cfg_stream_list_nentries(cfg_get_streams()), 2);
 	server = cfg_server_list_find(cfg_get_servers(), CFG_DEFAULT);
 	ck_assert_ptr_ne(server, NULL);
 	ck_assert_ptr_eq(cfg_server_get_password(server), NULL);
 	ck_assert_int_eq(cfg_msg_read_passwords(), 0);
 	ck_assert_str_eq(cfg_server_get_password(server), "secret");
+}
+
+START_TEST(test_parser_passwords)
+{
+	expect_passwords_("");
+}
+END_TEST
+
+START_TEST(test_parser_send_refused)
+{
+	expect_passwords_("refused");
 }
 END_TEST
 
@@ -519,6 +545,7 @@ parser_suite(void)
 	tcase_add_test(tc_parser, test_parser_is_requested);
 	tcase_add_test(tc_parser, test_parser_settings);
 	tcase_add_test(tc_parser, test_parser_passwords);
+	tcase_add_test(tc_parser, test_parser_send_refused);
 	tcase_add_test(tc_parser, test_parser_arguments);
 	tcase_add_test(tc_parser, test_parser_bad_config);
 	tcase_add_test(tc_parser, test_parser_dies);
