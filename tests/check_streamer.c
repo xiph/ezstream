@@ -407,14 +407,19 @@ closes_input_(void)
 {
 	mdata_t md = metadata_(TRACK, 0);
 	int	input[2], is_closed;
-	char	c;
+	char	c, buf[4096] = "";
+	ssize_t	num;
 
 	if (0 > pipe(input) || 0 > start_encoder_(md, input[0]))
 		return (8);
 	mdata_destroy(&md);
 	if (1 != read(encoder->output, &c, 1))
 		return (9);
-	is_closed = -1 == write(input[1], "x", 1) && EPIPE == errno;
+	/* The worker says that the encoder runs, then it closes its copy. */
+	do
+		num = write(input[1], buf, sizeof(buf));
+	while (0 < num);
+	is_closed = 0 > num && EPIPE == errno;
 	(void)close(encoder->output);
 	encoder->output = -1;
 	while (is_running_())
