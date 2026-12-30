@@ -52,26 +52,60 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 #ifdef HAVE_LANDLOCK
-# define MAX_RULES	8
+# define MAX_RULES	16
 
 struct rule {
 	uint64_t	allowed;
 	dev_t		dev;
 	ino_t		ino;
+	char		path[64];
 };
 
+struct port_rule {
+	uint64_t	allowed;
+	uint64_t	port;
+};
+
+static int	open_(const char *, int, ...);
+static long	rule_result_(void);
 static long	system_(long, ...);
 static int	prctl_(int, ...);
 static char *	log_link_(const char *, char *);
 static char *	no_link_(const char *, char *);
 static void	expect_rule_(int, const char *, uint64_t);
+static void	expect_port_(int, uint64_t, uint64_t);
 
 static struct {
 	long		abi, failing;
-	int		error, set, no_new_privs, is_restricted, num_rules;
+	int		error, set, no_new_privs, is_restricted;
+	int		num_rules, num_ports, failing_rule;
+	char		opened[64];
 	uint64_t	fs, net, scoped;
 	struct rule	rules[MAX_RULES];
+	struct port_rule ports[MAX_RULES];
 }	kernel;
+
+/* What answers lookups may not be on this system. */
+static int
+open_(const char *path, int flags, ...)
+{
+	(void)snprintf(kernel.opened, sizeof(kernel.opened), "%s", path);
+	if (0 == strncmp(path, "/run/", 5) || 0 == strncmp(path, "/var/", 5))
+		path = DIRECTORY;
+
+	return (open(path, flags));
+}
+
+static long
+rule_result_(void)
+{
+	if (SYS_landlock_add_rule != kernel.failing &&
+	    kernel.failing_rule != kernel.num_rules + kernel.num_ports - 1)
+		return (0);
+	errno = kernel.error;
+
+	return (-1);
+}
 
 /* A kernel with the ABI that the test wants, which records what it is told. */
 static long
@@ -87,6 +121,7 @@ system_(long number, ...)
 	va_list 	 ap;
 	size_t		 size;
 	long		 ret = 0;
+	int		 type;
 
 	va_start(ap, number);
 	if (SYS_landlock_create_ruleset == number) {
@@ -110,16 +145,29 @@ system_(long number, ...)
 			ret = kernel.set = open("/dev/null", O_RDONLY);
 	} else if (SYS_landlock_add_rule == number) {
 		ck_assert_int_eq(va_arg(ap, int), kernel.set);
-		ck_assert_int_eq(va_arg(ap, int), 1);
-		memcpy(&rule, va_arg(ap, const void *), sizeof(rule));
+		type = va_arg(ap, int);
+		data = va_arg(ap, const void *);
 		ck_assert_uint_eq(va_arg(ap, unsigned int), 0);
+		if (2 == type) {
+			ck_assert_int_lt(kernel.num_ports, MAX_RULES);
+			memcpy(&kernel.ports[kernel.num_ports++], data,
+			    sizeof(kernel.ports[0]));
+			va_end(ap);
+			return (rule_result_());
+		}
+		ck_assert_int_eq(type, 1);
+		memcpy(&rule, data, sizeof(rule));
 		ck_assert_int_eq(fcntl(rule.fd, F_GETFL) & O_PATH, O_PATH);
 		ck_assert_int_eq(fstat(rule.fd, &st), 0);
 		ck_assert_int_lt(kernel.num_rules, MAX_RULES);
 		kernel.rules[kernel.num_rules].allowed = rule.allowed;
 		kernel.rules[kernel.num_rules].dev = st.st_dev;
 		kernel.rules[kernel.num_rules].ino = st.st_ino;
+		memcpy(kernel.rules[kernel.num_rules].path, kernel.opened,
+		    sizeof(kernel.opened));
 		kernel.num_rules++;
+		va_end(ap);
+		return (rule_result_());
 	} else {
 		ck_assert_int_eq(number, SYS_landlock_restrict_self);
 		ck_assert_int_eq(va_arg(ap, int), kernel.set);
@@ -189,6 +237,14 @@ expect_rule_(int num, const char *path, uint64_t allowed)
 	ck_assert_uint_eq(kernel.rules[num].allowed, allowed);
 }
 
+static void
+expect_port_(int num, uint64_t port, uint64_t allowed)
+{
+	ck_assert_int_lt(num, kernel.num_ports);
+	ck_assert_uint_eq(kernel.ports[num].port, port);
+	ck_assert_uint_eq(kernel.ports[num].allowed, allowed);
+}
+
 /* What each ABI knows, by the kernel's documentation. */
 static const struct {
 	long		abi;
@@ -213,7 +269,7 @@ START_TEST(test_landlock_refuses_all_it_can)
 	const int		fd = hooks_next_fd();
 
 	kernel.abi = abis[_i].abi;
-	ck_assert_int_eq(landlock_confine(none, 0), 1);
+	ck_assert_int_eq(landlock_confine(none, NULL, 0), 1);
 	ck_assert_uint_eq(kernel.fs, abis[_i].fs);
 	ck_assert_uint_eq(kernel.net, abis[_i].net);
 	ck_assert_uint_eq(kernel.scoped, abis[_i].scoped);
@@ -228,7 +284,7 @@ START_TEST(test_landlock_signals)
 	const char *const	none[] = { NULL };
 
 	kernel.abi = abis[_i].abi;
-	ck_assert_int_eq(landlock_confine(none, 1), 1);
+	ck_assert_int_eq(landlock_confine(none, NULL, 1), 1);
 	ck_assert_uint_eq(kernel.fs, abis[_i].fs);
 	ck_assert_uint_eq(kernel.scoped, abis[_i].scoped & 0x1);
 	ck_assert_int_eq(kernel.is_restricted, 1);
@@ -238,7 +294,7 @@ END_TEST
 START_TEST(test_landlock_reads_all)
 {
 	kernel.abi = abis[_i].abi;
-	ck_assert_int_eq(landlock_confine(NULL, 0), 1);
+	ck_assert_int_eq(landlock_confine(NULL, NULL, 0), 1);
 	ck_assert_uint_eq(kernel.fs, abis[_i].fs & ~(uint64_t)0xc);
 	ck_assert_uint_eq(kernel.net, abis[_i].net);
 	ck_assert_uint_eq(kernel.scoped, abis[_i].scoped);
@@ -254,11 +310,71 @@ START_TEST(test_landlock_readable)
 	};
 	const int		fd = hooks_next_fd();
 
-	ck_assert_int_eq(landlock_confine(readable, 0), 1);
+	ck_assert_int_eq(landlock_confine(readable, NULL, 0), 1);
 	ck_assert_int_eq(kernel.num_rules, 2);
 	expect_rule_(0, FILE_ONE, 0x4);
 	expect_rule_(1, DIRECTORY, 0xc);
 	ck_assert_int_eq(kernel.is_restricted, 1);
+	ck_assert_int_eq(hooks_next_fd(), fd);
+}
+END_TEST
+
+/* A server's ports, and what it takes to look up its name. */
+START_TEST(test_landlock_ports)
+{
+	const char *const		none[] = { NULL };
+	const unsigned short		ports[] = { 8000, 65535, 0 };
+	static const char *const	lookups[] = {
+		"/run/nscd", "/run/avahi-daemon", "/run/systemd/resolve",
+		"/var/lib/sss/pipes"
+	};
+	const int			fd = hooks_next_fd();
+	uint64_t			connects;
+	int				i;
+
+	kernel.abi = abis[_i].abi;
+	connects = abis[_i].net & 0xa;
+	ck_assert_int_eq(landlock_confine(none, ports, 0), 1);
+	ck_assert_uint_eq(kernel.fs, abis[_i].fs);
+	ck_assert_uint_eq(kernel.net, abis[_i].net);
+	ck_assert_int_eq(kernel.is_restricted, 1);
+	ck_assert_int_eq(hooks_next_fd(), fd);
+
+	ck_assert_int_eq(kernel.num_rules, 9 <= kernel.abi ? 5 : 0);
+	for (i = 1; i < kernel.num_rules; i++) {
+		ck_assert_str_eq(kernel.rules[i].path, lookups[i - 1]);
+		ck_assert_uint_eq(kernel.rules[i].allowed, 0x10000);
+	}
+	ck_assert_int_eq(kernel.num_ports, 10 <= kernel.abi ? 4 :
+	    4 <= kernel.abi ? 3 : 0);
+	if (4 > kernel.abi)
+		return;
+	expect_port_(0, 53, connects);
+	expect_port_(1, 8000, connects);
+	expect_port_(2, 65535, connects);
+	if (10 <= kernel.abi)
+		expect_port_(3, 0, 0x4);
+}
+END_TEST
+
+/*
+ * A file, the log, four places for lookups and three ports: the caller can
+ * tell what only a process with ports asks for.
+ */
+START_TEST(test_landlock_rule_failed)
+{
+	const char *const	readable[] = { FILE_ONE, NULL };
+	const unsigned short	ports[] = { 8000, 0 };
+	const int		fd = hooks_next_fd();
+
+	kernel.abi = 10;
+	kernel.failing_rule = _i;
+	kernel.error = EINVAL;
+	ck_assert_int_eq(landlock_confine(readable, ports, 0),
+	    2 > _i ? -1 : -2);
+	ck_assert_int_eq(errno, EINVAL);
+	ck_assert_int_eq(kernel.num_rules + kernel.num_ports, _i + 1);
+	ck_assert_int_eq(kernel.is_restricted, 0);
 	ck_assert_int_eq(hooks_next_fd(), fd);
 }
 END_TEST
@@ -269,7 +385,7 @@ START_TEST(test_landlock_log)
 	const char *const	none[] = { NULL };
 
 	kernel.abi = 9;
-	ck_assert_int_eq(landlock_confine(none, 0), 1);
+	ck_assert_int_eq(landlock_confine(none, NULL, 0), 1);
 	ck_assert_int_eq(kernel.num_rules, 1);
 	expect_rule_(0, DIRECTORY, 0x10000);
 }
@@ -281,7 +397,7 @@ START_TEST(test_landlock_no_log)
 
 	kernel.abi = 9;
 	landlock_libc.realpath = no_link_;
-	ck_assert_int_eq(landlock_confine(none, 0), 1);
+	ck_assert_int_eq(landlock_confine(none, NULL, 0), 1);
 	ck_assert_int_eq(kernel.num_rules, 1);
 	expect_rule_(0, "/dev", 0x10000);
 }
@@ -294,7 +410,7 @@ START_TEST(test_landlock_log_failed)
 	kernel.abi = 9;
 	kernel.failing = SYS_landlock_add_rule;
 	kernel.error = ENOMEM;
-	ck_assert_int_eq(landlock_confine(none, 0), -1);
+	ck_assert_int_eq(landlock_confine(none, NULL, 0), -1);
 	ck_assert_int_eq(errno, ENOMEM);
 	ck_assert_int_eq(kernel.is_restricted, 0);
 }
@@ -307,7 +423,7 @@ START_TEST(test_landlock_missing)
 
 	kernel.abi = -1;
 	kernel.error = errors[_i];
-	ck_assert_int_eq(landlock_confine(none, 0), 0);
+	ck_assert_int_eq(landlock_confine(none, NULL, 0), 0);
 	ck_assert_int_eq(kernel.no_new_privs, 0);
 	ck_assert_int_eq(kernel.is_restricted, 0);
 }
@@ -327,7 +443,7 @@ START_TEST(test_landlock_failed)
 	if (0 == calls[_i])
 		kernel.abi = -1;
 	errno = 0;
-	ck_assert_int_eq(landlock_confine(readable, 0), -1);
+	ck_assert_int_eq(landlock_confine(readable, NULL, 0), -1);
 	ck_assert_int_eq(errno, E2BIG);
 	ck_assert_int_eq(kernel.is_restricted, 0);
 	ck_assert_int_eq(hooks_next_fd(), fd);
@@ -338,7 +454,7 @@ START_TEST(test_landlock_not_built)
 {
 	const char *const	none[] = { NULL };
 
-	ck_assert_int_eq(landlock_confine(none, 0), 0);
+	ck_assert_int_eq(landlock_confine(none, NULL, 0), 0);
 }
 END_TEST
 #endif /* HAVE_LANDLOCK */
@@ -360,6 +476,8 @@ landlock_suite(void)
 	tcase_add_loop_test(tc_landlock, test_landlock_signals, 0, NUM_ABIS);
 	tcase_add_loop_test(tc_landlock, test_landlock_reads_all, 0, NUM_ABIS);
 	tcase_add_test(tc_landlock, test_landlock_readable);
+	tcase_add_loop_test(tc_landlock, test_landlock_ports, 0, NUM_ABIS);
+	tcase_add_loop_test(tc_landlock, test_landlock_rule_failed, 0, 9);
 	tcase_add_test(tc_landlock, test_landlock_log);
 	tcase_add_test(tc_landlock, test_landlock_no_log);
 	tcase_add_test(tc_landlock, test_landlock_log_failed);
@@ -385,6 +503,8 @@ setup_checked(void)
 	memset(&kernel, 0, sizeof(kernel));
 	kernel.abi = 7;
 	kernel.failing = -1;
+	kernel.failing_rule = -1;
+	landlock_libc.open = open_;
 	landlock_libc.syscall = system_;
 	landlock_libc.prctl = prctl_;
 	landlock_libc.realpath = log_link_;

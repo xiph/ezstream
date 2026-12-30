@@ -21,10 +21,10 @@
 int	seccomp_find(void);
 
 /*
- * Refuses a list of system calls. Signals to other processes are on it unless
- * they are allowed. Returns 1, 0 if the system has no seccomp, or -1 with
- * errno.
+ * Refuses a list of system calls. New sockets, except for the log, and signals
+ * to other processes are on it unless they are allowed. Returns 1, 0 if the
+ * system has no seccomp, or -1 with errno.
  */
-int	seccomp_confine(int);
+int	seccomp_confine(int, int);
 
 #endif /* EZ_SECCOMP_H */

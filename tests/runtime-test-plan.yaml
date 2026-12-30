@@ -2488,6 +2488,11 @@ scenarios:
         expect:
           log_absent: ["confinement"]
           notes: "-V: disabled"
+      - id: stream-failed
+        run: "the system refuses only the rules for a server's ports (EINVAL)"
+        expect:
+          log_contains: ["stream: default: confinement degraded: Landlock:
+            Invalid argument"]
 
   - id: confinement-openbsd
     title: On OpenBSD, ezstream's processes promise what they need, or end
@@ -2540,9 +2545,79 @@ scenarios:
         run: "trace the process that reads the playlist"
         expect: {notes: "the settings, the playlist and the tracks, after it
           is confined"}
+      - id: stream
+        run: "trace a stream's process"
+        expect: {notes: "its settings, its password and the system's own
+          files; after it is confined, everything else, and connections"}
       - id: watcher
         run: "trace the watcher"
         expect: {notes: "the worker's PID, after it is confined"}
+
+  - id: confined-port
+    title: On Linux, a stream reaches its server's port, and with ICY the next
+      one
+    refs: ["multi-output story 12, part 12d"]
+    status: expected
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>",
+             server: "HTTP at port 65535, which has no next one"}
+    run: "{ezstream} -vv -c {dir}/ezstream.xml"
+    expect: {exit: 0, data: "A.ogg, whole"}
+    variants:
+      - id: icy-next
+        config: {server: "ICY", intake: "{media:a44.mp3}"}
+        expect: {notes: "the stream arrives at the port after the server's, and
+          titles at the server's own"}
+      - id: http-next-refused
+        run: "once the stream is confined, it tries another port and its
+          server's"
+        expect: {notes: "the first one is refused (Permission denied)"}
+
+  - id: confined-locale
+    title: A confined stream converts titles with the user's locale
+    refs: ["multi-output story 12, part 12d"]
+    status: expected
+    config: {intake: "{dir}/list.m3u", blocks: "<metadata><format_str>@n@</format_str></metadata>"}
+    files: {list.m3u: "a44.mp3 as {dir}/caf<0xE9>.mp3"}
+    run: "in an ISO-8859-1 locale that $LOCPATH leads to"
+    expect: {exit: 0, metadata: "song=caf\u00e9"}
+    variants:
+      - id: list
+        run: "$LOCPATH names an empty directory first"
+
+  - id: confined-keys
+    title: On Linux, a stream reads another one's key only if both lie in one
+      directory
+    refs: ["multi-output story 12, part 12d"]
+    status: expected
+    config: "two streams to two servers, each with a client_cert in a
+      directory of its own"
+    run: "once confined, each stream tries to read both keys"
+    expect: {exit: 0, notes: "its own one works, the other one is refused"}
+    variants:
+      - id: shared
+        config: "both keys are in one directory"
+        expect: {notes: "both work"}
+
+  - id: confined-names
+    title: Variables and links lead a confined stream to certificates
+    refs: ["multi-output story 12, part 12d"]
+    status: expected
+    config: {server: "HTTPS, tls Required, with a certificate of its own"}
+    run: "$SSL_CERT_FILE names the certificate"
+    expect: {exit: 0, data: "A.ogg, whole", notes: "as in 1.1.0"}
+    variants:
+      - id: ssl-cert-dir
+        run: "$SSL_CERT_DIR names two directories, and the second one has it"
+      - id: openssl-conf
+        run: "$OPENSSL_CONF names a file that allows no version of TLS that the
+          server has"
+        expect: {exit: 1, data: "none"}
+      - id: link
+        config: {server: "ca_file is a link to the certificate"}
+      - id: link-directory
+        config: {server: "ca_file is below a link to its directory"}
+      - id: ca-dir-links
+        config: {server: "ca_dir has a link to the certificate elsewhere"}
 
   - id: config-encoding
     title: The configuration may be in an encoding whose conversion the C

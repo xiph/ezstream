@@ -218,7 +218,7 @@ START_TEST(test_seccomp_refused)
 {
 	const int	fd = hooks_next_fd();
 
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	ck_assert_uint_eq(call_(refused[_i], 0, 0, 0), REFUSED);
 	ck_assert_int_eq(hooks_next_fd(), fd);
 }
@@ -233,7 +233,7 @@ START_TEST(test_seccomp_allowed)
 	};
 	size_t			i;
 
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	for (i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++)
 		ck_assert_uint_eq(call_(allowed[i], 1, 1, 1),
 		    SECCOMP_RET_ALLOW);
@@ -243,7 +243,7 @@ END_TEST
 /* The same calls by the numbers of another processor. */
 START_TEST(test_seccomp_other_numbers)
 {
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	ck_assert_uint_eq(ask_(AUDIT_ARCH_S390, SYS_read, 0, 0, 0), REFUSED);
 # ifdef __x86_64__
 	ck_assert_uint_eq(call_(0x40000000 | SYS_read, 0, 0, 0), REFUSED);
@@ -254,7 +254,7 @@ END_TEST
 
 START_TEST(test_seccomp_open)
 {
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	ck_assert_uint_eq(call_(SYS_openat, (uint64_t)AT_FDCWD, 0, O_RDWR),
 	    SECCOMP_RET_ALLOW);
 	ck_assert_uint_eq(call_(SYS_openat, O_TRUNC, O_TRUNC,
@@ -283,7 +283,7 @@ START_TEST(test_seccomp_sockets)
 	int	type;
 
 	kernel.log_error = logs[_i].error;
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	for (type = SOCK_STREAM; type <= SOCK_SEQPACKET; type++) {
 		ck_assert_uint_eq(call_(SYS_socket, AF_UNIX, (uint64_t)type,
 		    0), type == logs[_i].type ? SECCOMP_RET_ALLOW : REFUSED);
@@ -300,6 +300,27 @@ START_TEST(test_seccomp_sockets)
 }
 END_TEST
 
+START_TEST(test_seccomp_connects)
+{
+	static const uint64_t	families[] = {
+		AF_UNIX, AF_INET, AF_INET6, AF_NETLINK
+	};
+	size_t			i;
+
+	ck_assert_int_eq(seccomp_confine(1, 0), 1);
+	for (i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
+		ck_assert_uint_eq(call_(SYS_socket, families[i], SOCK_STREAM,
+		    0), SECCOMP_RET_ALLOW);
+		ck_assert_uint_eq(call_(SYS_socket, families[i], SOCK_DGRAM,
+		    0), SECCOMP_RET_ALLOW);
+	}
+	ck_assert_int_eq(kernel.num_connects, 0);
+	ck_assert_uint_eq(call_(SYS_execve, 0, 0, 0), REFUSED);
+	ck_assert_uint_eq(call_(SYS_kill, (uint64_t)getpid() + 1, 0, 0),
+	    REFUSED);
+}
+END_TEST
+
 /* Without a descriptor, nobody can ask which kind of socket the log has. */
 START_TEST(test_seccomp_no_socket)
 {
@@ -310,7 +331,7 @@ START_TEST(test_seccomp_no_socket)
 	none = limit;
 	none.rlim_cur = (rlim_t)hooks_next_fd();
 	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &none), 0);
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &limit), 0);
 	ck_assert_int_eq(kernel.num_connects, 0);
 	ck_assert_uint_eq(call_(SYS_socket, AF_UNIX, SOCK_DGRAM, 0),
@@ -330,7 +351,7 @@ START_TEST(test_seccomp_signals)
 {
 	const uint64_t	self = (uint64_t)getpid();
 
-	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(seccomp_confine(0, 0), 1);
 	ck_assert_uint_eq(call_(signals[_i], self, SIGABRT, SIGABRT),
 	    SECCOMP_RET_ALLOW);
 	ck_assert_uint_eq(call_(signals[_i], self + 1, self, self), REFUSED);
@@ -341,7 +362,7 @@ END_TEST
 
 START_TEST(test_seccomp_signals_to_others)
 {
-	ck_assert_int_eq(seccomp_confine(1), 1);
+	ck_assert_int_eq(seccomp_confine(0, 1), 1);
 	ck_assert_uint_eq(call_(signals[_i], (uint64_t)getpid() + 1, 0, 0),
 	    SECCOMP_RET_ALLOW);
 	ck_assert_uint_eq(call_(SYS_execve, 0, 0, 0), REFUSED);
@@ -356,7 +377,7 @@ END_TEST
 START_TEST(test_seccomp_missing)
 {
 	kernel.query_error = EINVAL;
-	ck_assert_int_eq(seccomp_confine(0), 0);
+	ck_assert_int_eq(seccomp_confine(0, 0), 0);
 	ck_assert_int_eq(kernel.no_new_privs, 0);
 	ck_assert_uint_eq(kernel.len, 0);
 }
@@ -365,7 +386,7 @@ END_TEST
 START_TEST(test_seccomp_query_failed)
 {
 	kernel.query_error = EPERM;
-	ck_assert_int_eq(seccomp_confine(0), -1);
+	ck_assert_int_eq(seccomp_confine(0, 0), -1);
 	ck_assert_int_eq(errno, EPERM);
 	ck_assert_uint_eq(kernel.len, 0);
 }
@@ -377,7 +398,7 @@ START_TEST(test_seccomp_failed)
 
 	kernel.failing = _i ? PR_SET_SECCOMP : PR_SET_NO_NEW_PRIVS;
 	kernel.error = EINVAL;
-	ck_assert_int_eq(seccomp_confine(0), -1);
+	ck_assert_int_eq(seccomp_confine(0, 0), -1);
 	ck_assert_int_eq(errno, EINVAL);
 	ck_assert_int_eq(hooks_next_fd(), fd);
 }
@@ -385,7 +406,7 @@ END_TEST
 #else
 START_TEST(test_seccomp_not_built)
 {
-	ck_assert_int_eq(seccomp_confine(0), 0);
+	ck_assert_int_eq(seccomp_confine(0, 0), 0);
 }
 END_TEST
 #endif /* SECCOMP_ARCH */
@@ -406,6 +427,7 @@ seccomp_suite(void)
 	tcase_add_test(tc_seccomp, test_seccomp_other_numbers);
 	tcase_add_test(tc_seccomp, test_seccomp_open);
 	tcase_add_loop_test(tc_seccomp, test_seccomp_sockets, 0, 3);
+	tcase_add_test(tc_seccomp, test_seccomp_connects);
 	tcase_add_test(tc_seccomp, test_seccomp_no_socket);
 	tcase_add_loop_test(tc_seccomp, test_seccomp_signals, 0, NUM_SIGNALS);
 	tcase_add_loop_test(tc_seccomp, test_seccomp_signals_to_others, 0,

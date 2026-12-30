@@ -19,6 +19,7 @@
 
 #ifdef HAVE_LANDLOCK
 struct landlock_libc {
+	int	(*open)(const char *, int, ...);
 	int	(*prctl)(int, ...);
 	char *	(*realpath)(const char *, char *);
 	long	(*syscall)(long, ...);

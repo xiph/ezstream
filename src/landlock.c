@@ -45,6 +45,7 @@
  */
 # define CREATE_RULESET_VERSION	(1U << 0)
 # define RULE_PATH_BENEATH	1
+# define RULE_NET_PORT		2
 # define FS_ABI_1		((1ULL << 13) - 1)
 # define FS_READ_FILE		(1ULL << 2)
 # define FS_READ_DIR		(1ULL << 3)
@@ -70,6 +71,19 @@ struct landlock_path_beneath {
 	int32_t 	fd;
 } __attribute__((packed));
 
+struct landlock_net_port {
+	uint64_t	allowed;
+	uint64_t	port;
+};
+
+# define DNS_PORT	53
+
+/* The sockets of nscd, Avahi, systemd-resolved and SSSD */
+static const char *const	landlock_lookups[] = {
+	"/run/nscd", "/run/avahi-daemon", "/run/systemd/resolve",
+	"/var/lib/sss/pipes", NULL
+};
+
 static const struct {
 	int			abi;
 	struct landlock_ruleset adds;
@@ -89,6 +103,7 @@ static const struct {
 static const
 # endif
 struct landlock_libc	landlock_libc = {
+	open,
 	prctl,
 	realpath,
 	syscall
@@ -97,8 +112,11 @@ struct landlock_libc	landlock_libc = {
 static void	landlock_handle_(struct landlock_ruleset *, int, int, int);
 static int	landlock_allow_(int, const char *, uint64_t);
 static int	landlock_allow_log_(int);
+static int	landlock_allow_port_(int, uint64_t, uint64_t);
+static int	landlock_allow_network_(int, const struct landlock_ruleset *,
+		    const unsigned short []);
 static int	landlock_apply_(int, const struct landlock_ruleset *,
-		    const char *const []);
+		    const char *const [], const unsigned short []);
 
 /* The kernel refuses a ruleset with rights that it doesn't know. */
 static void
@@ -128,7 +146,7 @@ landlock_allow_(int ruleset, const char *path, uint64_t rights)
 	long				ret;
 	int				error;
 
-	rule.fd = open(path, O_PATH | O_CLOEXEC);
+	rule.fd = landlock_libc.open(path, O_PATH | O_CLOEXEC);
 	if (0 > rule.fd)
 		return (0);
 	memset(&st, 0, sizeof(st));
@@ -157,9 +175,49 @@ landlock_allow_log_(int ruleset)
 	return (landlock_allow_(ruleset, dirname(path), FS_RESOLVE_UNIX));
 }
 
+/* A rule without any rights is an error. */
+static int
+landlock_allow_port_(int ruleset, uint64_t port, uint64_t rights)
+{
+	const struct landlock_net_port	rule = { rights, port };
+
+	if (0 == rights)
+		return (0);
+
+	return (0 > landlock_libc.syscall(SYS_landlock_add_rule, ruleset,
+	    RULE_NET_PORT, &rule, 0U) ? -1 : 0);
+}
+
+/*
+ * The C library also connects UDP sockets to a server's port, without sending
+ * anything, to put its addresses in order. They need a port of their own.
+ */
+static int
+landlock_allow_network_(int ruleset, const struct landlock_ruleset *handled,
+    const unsigned short ports[])
+{
+	const uint64_t	rights = handled->net &
+			    (NET_CONNECT_TCP | NET_CONNECT_SEND_UDP);
+	int		i;
+
+	for (i = 0; FS_RESOLVE_UNIX & handled->fs &&
+	    NULL != landlock_lookups[i]; i++)
+		if (0 > landlock_allow_(ruleset, landlock_lookups[i],
+		    FS_RESOLVE_UNIX))
+			return (-1);
+	if (0 > landlock_allow_port_(ruleset, DNS_PORT, rights))
+		return (-1);
+	for (i = 0; 0 != ports[i]; i++)
+		if (0 > landlock_allow_port_(ruleset, ports[i], rights))
+			return (-1);
+
+	return (landlock_allow_port_(ruleset, 0,
+	    handled->net & NET_BIND_UDP));
+}
+
 static int
 landlock_apply_(int ruleset, const struct landlock_ruleset *handled,
-    const char *const readable[])
+    const char *const readable[], const unsigned short ports[])
 {
 	int	i;
 
@@ -169,6 +227,9 @@ landlock_apply_(int ruleset, const struct landlock_ruleset *handled,
 			return (-1);
 	if (FS_RESOLVE_UNIX & handled->fs && 0 > landlock_allow_log_(ruleset))
 		return (-1);
+	if (NULL != ports &&
+	    0 > landlock_allow_network_(ruleset, handled, ports))
+		return (-2);
 	if (0 > landlock_libc.prctl(PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL))
 		return (-1);
 
@@ -190,7 +251,8 @@ landlock_find(void)
 }
 
 int
-landlock_confine(const char *const readable[], int may_signal)
+landlock_confine(const char *const readable[], const unsigned short ports[],
+    int may_signal)
 {
 	const int		abi = landlock_find();
 	struct landlock_ruleset handled;
@@ -204,12 +266,12 @@ landlock_confine(const char *const readable[], int may_signal)
 	    &handled, sizeof(handled), 0U);
 	if (0 > ruleset)
 		return (-1);
-	ret = landlock_apply_(ruleset, &handled, readable);
+	ret = landlock_apply_(ruleset, &handled, readable, ports);
 	error = errno;
 	(void)close(ruleset);
 	errno = error;
 
-	return (0 > ret ? -1 : 1);
+	return (0 > ret ? ret : 1);
 }
 #else
 int
@@ -219,9 +281,11 @@ landlock_find(void)
 }
 
 int
-landlock_confine(const char *const readable[], int may_signal)
+landlock_confine(const char *const readable[], const unsigned short ports[],
+    int may_signal)
 {
 	(void)readable;
+	(void)ports;
 	(void)may_signal;
 
 	return (0);

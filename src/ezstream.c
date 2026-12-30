@@ -137,7 +137,8 @@ run_stream_(char *argv[])
 	log_set_verbosity(cfg_get_program_verbosity());
 
 	stream = stream_create(intake->stream);
-	if (0 == stream_configure(stream))
+	if (0 == stream_configure(stream) &&
+	    0 == confine_stream(intake->stream, stream_get_cfg_server(stream)))
 		ret = sender_run(stream, &intake->channel, &worker);
 	stream_destroy(&stream);
 	stream_exit();

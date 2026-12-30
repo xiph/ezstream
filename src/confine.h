@@ -19,16 +19,19 @@
 
 #include <sys/types.h>
 
+#include "cfg_server.h"
+
 /*
  * Takes from the calling process what it doesn't need, as far as the system
  * can. Returns -1 if it failed and the process must end, which has been
- * logged. On Linux, it never must, and only confine_parser() logs what failed,
- * because the others fail the same way.
+ * logged. On Linux, it never must, and confine_parser() logs what failed for
+ * all processes, confine_stream() what failed only for this stream.
  */
 int	confine_watcher(void);
 int	confine_parser(void);
 int	confine_tags(const char *);
 int	confine_programme(void);
+int	confine_stream(const char *, cfg_server_t);
 
 /* What the system has for that, for users. Takes nothing away. */
 void	confine_describe(char *, size_t);

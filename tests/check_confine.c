@@ -25,6 +25,9 @@
 
 #include <check.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <libgen.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,6 +37,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cfg_server.h"
 #include "confine.h"
 #include "confine_private.h"
 #include "landlock_private.h"
@@ -51,21 +55,30 @@
 #endif
 
 #define TRACK	BUILDDIR "/check_confine-track.ogg"
+#define FOLDER	BUILDDIR "/check_confine-folder"
 
 Suite * confine_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
 static int	tags_(void);
+static int	stream_(void);
 
 static int	(*const processes[])(void) = {
-	confine_watcher, confine_parser, tags_, confine_programme
+	confine_watcher, confine_parser, tags_, confine_programme, stream_
 };
+static cfg_server_t	server;
 
 static int
 tags_(void)
 {
 	return (confine_tags(TRACK));
+}
+
+static int
+stream_(void)
+{
+	return (confine_stream("radio", server));
 }
 
 #ifdef HAVE_PROMISES
@@ -146,19 +159,53 @@ END_TEST
 #endif /* HAVE_PROMISES */
 
 #ifdef HAVE_BOTH
-# define MAX_RULES	8
+# define MAX_RULES	64
+# define MAX_PORTS	4
 
+static int	open_(const char *, int, ...);
 static long	system_(long, ...);
 static int	prctl_(int, ...);
+static int	was_asked_(const char *);
 static int	may_read_(const char *);
+static void	make_folder_(void);
+
+/* Directories, a file, and links with their targets */
+static const struct {
+	const char	*path, *target;
+}	folder[] = {
+	{ FOLDER, NULL },
+	{ FOLDER "/real", NULL },
+	{ FOLDER "/link", NULL },
+	{ FOLDER "/hashed", NULL },
+	{ FOLDER "/other", NULL },
+	{ FOLDER "/other/below", NULL },
+	{ FOLDER "/real/cert.pem", "" },
+	{ FOLDER "/link/cert.pem", "../real/cert.pem" },
+	{ FOLDER "/hashed/0a1b2c3d.0", "../real/cert.pem" },
+	{ FOLDER "/hashed/directory", "../other/below" },
+	{ FOLDER "/hashed/gone", "nowhere" }
+};
+# define NUM_ENTRIES	(int)(sizeof(folder) / sizeof(folder[0]))
 
 static struct {
-	int		landlock, seccomp;	/* 0, or the error */
-	int		num_rules, num_rulesets, num_lists;
+	int		landlock, ports_error, seccomp; /* 0, or the error */
+	int		num_rules, num_rulesets, num_lists, num_ports;
+	uint64_t	ports[MAX_PORTS];
 	uint64_t	fs, scoped;
 	ino_t		readable[MAX_RULES];
 	unsigned short	len;
+	char		asked[4096];		/* a line for each path */
 }	kernel;
+
+/* Not every path is on every system. */
+static int
+open_(const char *path, int flags, ...)
+{
+	(void)strlcat(kernel.asked, path, sizeof(kernel.asked));
+	(void)strlcat(kernel.asked, "\n", sizeof(kernel.asked));
+
+	return (open(path, flags));
+}
 
 static long
 system_(long number, ...)
@@ -183,7 +230,15 @@ system_(long number, ...)
 		}
 	} else if (SYS_landlock_add_rule == number) {
 		(void)va_arg(ap, int);
-		(void)va_arg(ap, int);
+		if (2 == va_arg(ap, int)) {
+			memcpy(rights, va_arg(ap, const void *),
+			    2 * sizeof(rights[0]));
+			va_end(ap);
+			ck_assert_int_lt(kernel.num_ports, MAX_PORTS);
+			kernel.ports[kernel.num_ports++] = rights[1];
+			errno = kernel.ports_error;
+			return (0 == kernel.ports_error ? 0 : -1);
+		}
 		memcpy(&rule, va_arg(ap, const void *), sizeof(rule));
 		ck_assert_int_lt(kernel.num_rules, MAX_RULES);
 		ck_assert_int_eq(fstat(rule.fd, &st), 0);
@@ -225,6 +280,16 @@ prctl_(int option, ...)
 }
 
 static int
+was_asked_(const char *path)
+{
+	char	line[PATH_MAX];
+
+	(void)snprintf(line, sizeof(line), "\n%s\n", path);
+
+	return (NULL != strstr(kernel.asked, line));
+}
+
+static int
 may_read_(const char *path)
 {
 	struct stat	st;
@@ -236,6 +301,27 @@ may_read_(const char *path)
 			return (1);
 
 	return (0);
+}
+
+static void
+make_folder_(void)
+{
+	FILE	*file;
+	int	 i;
+
+	for (i = 0; i < NUM_ENTRIES; i++) {
+		if (NULL == folder[i].target)
+			ck_assert(0 == mkdir(folder[i].path, 0700) ||
+			    EEXIST == errno);
+		else if ('\0' != folder[i].target[0])
+			ck_assert(0 == symlink(folder[i].target,
+			    folder[i].path) || EEXIST == errno);
+		else {
+			file = fopen(folder[i].path, "w");
+			ck_assert_ptr_ne(file, NULL);
+			ck_assert_int_eq(fclose(file), 0);
+		}
+	}
 }
 
 START_TEST(test_confine_watcher)
@@ -256,17 +342,10 @@ END_TEST
 
 START_TEST(test_confine_parser)
 {
-	static const char *const	libraries[] = {
-		"/usr", "/lib", "/lib64"
-	};
-	int				i;
-
 	ck_assert_int_eq(confine_parser(), 0);
-	for (i = 0; i < 3; i++)
-		if (0 == access(libraries[i], F_OK))
-			ck_assert_int_eq(may_read_(libraries[i]), 1);
-	ck_assert_int_eq(may_read_("/"), 0);
-	ck_assert_int_eq(may_read_("/etc"), 0);
+	ck_assert_str_eq(kernel.asked,
+	    "\n/usr\n/lib\n/lib64\n/nix/store\n/gnu/store\n");
+	ck_assert_int_eq(may_read_("/usr"), 1);
 	ck_assert_uint_eq(kernel.scoped, 0x3);
 	ck_assert_int_eq(kernel.num_lists, 1);
 }
@@ -291,6 +370,159 @@ START_TEST(test_confine_programme)
 	ck_assert_uint_eq(kernel.fs & 0xe, 0x2);
 	ck_assert_uint_eq(kernel.scoped, 0x3);
 	ck_assert_int_eq(kernel.num_lists, 1);
+}
+END_TEST
+
+START_TEST(test_confine_stream)
+{
+	static const char *const	system[] = {
+		"/usr", "/lib", "/lib64", "/nix/store", "/gnu/store", "/etc",
+		"/proc/sys/crypto"
+	};
+	char				resolver[PATH_MAX];
+	unsigned short			len;
+	int				i;
+
+	ck_assert_int_eq(confine_stream("radio", server), 0);
+	for (i = 0; i < 7; i++)
+		ck_assert_int_eq(was_asked_(system[i]), 1);
+	ck_assert_int_eq(may_read_("/etc"), 1);
+	if (NULL != realpath("/etc/resolv.conf", resolver))
+		ck_assert_int_eq(may_read_(dirname(resolver)), 1);
+	ck_assert_int_eq(may_read_("/"), 0);
+	ck_assert_uint_eq(kernel.fs & 0xe, 0xe);
+	ck_assert_uint_eq(kernel.scoped, 0x3);
+	ck_assert_int_eq(kernel.num_lists, 1);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	len = kernel.len;
+
+	/* Its list has no sockets. */
+	ck_assert_int_eq(confine_programme(), 0);
+	ck_assert_uint_lt(len, kernel.len);
+}
+END_TEST
+
+START_TEST(test_confine_stream_ports)
+{
+	static const struct {
+		const char	*protocol, *port;
+		int		 num;
+		uint64_t	 ports[MAX_PORTS];
+	}	servers[] = {
+		{ "HTTP", "8000", 2, { 53, 8000 } },
+		{ "HTTPS", "443", 2, { 53, 443 } },
+		{ "HTTP", "65535", 2, { 53, 65535 } },
+		{ "ICY", "8000", 3, { 53, 8000, 8001 } },
+		{ "ICY", "65535", 2, { 53, 65535 } }
+	};
+	size_t	i;
+	int	port;
+
+	for (i = 0; i < sizeof(servers) / sizeof(servers[0]); i++) {
+		kernel.num_ports = 0;
+		ck_assert_int_eq(cfg_server_set_protocol(server, NULL,
+		    servers[i].protocol, NULL), 0);
+		ck_assert_int_eq(cfg_server_set_port(server, NULL,
+		    servers[i].port, NULL), 0);
+		ck_assert_int_eq(confine_stream("radio", server), 0);
+		ck_assert_int_eq(kernel.num_ports, servers[i].num);
+		for (port = 0; port < servers[i].num; port++)
+			ck_assert_uint_eq(kernel.ports[port],
+			    servers[i].ports[port]);
+	}
+}
+END_TEST
+
+/*
+ * A certificate may be replaced, or a link to it. FOLDER/link leads to
+ * FOLDER/real, and in FOLDER/hashed one leads there, one to a directory, and
+ * one nowhere.
+ */
+START_TEST(test_confine_stream_certificates)
+{
+	static const struct {
+		int		(*set)(cfg_server_t, cfg_server_list_t,
+				    const char *, const char **);
+		const char	*path, *readable[2];
+	}	certificates[] = {
+		{ cfg_server_set_ca_file, FOLDER "/real/cert.pem",
+		    { FOLDER "/real", FOLDER "/real" } },
+		{ cfg_server_set_client_cert, FOLDER "/real/cert.pem",
+		    { FOLDER "/real", FOLDER "/real" } },
+		{ cfg_server_set_ca_file, FOLDER "/link/cert.pem",
+		    { FOLDER "/link", FOLDER "/real" } },
+		{ cfg_server_set_client_cert, FOLDER "/link/cert.pem",
+		    { FOLDER "/link", FOLDER "/real" } },
+		{ cfg_server_set_ca_dir, FOLDER "/hashed",
+		    { FOLDER "/hashed", FOLDER "/real" } }
+	};
+
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/real"), 0);
+
+	ck_assert_int_eq(certificates[_i].set(server, NULL,
+	    certificates[_i].path, NULL), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(certificates[_i].readable[0]), 1);
+	ck_assert_int_eq(may_read_(certificates[_i].readable[1]), 1);
+	ck_assert_int_eq(may_read_(FOLDER), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/other"), 0);
+}
+END_TEST
+
+/* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
+START_TEST(test_confine_stream_environment)
+{
+	static const char *const	names[] = {
+		"LOCPATH", "GCONV_PATH", "HOSTALIASES", "OPENSSL_CONF",
+		"SSL_CERT_DIR", "SSL_CERT_FILE"
+	};
+
+	ck_assert_int_eq(setenv(names[_i], FOLDER "/real/cert.pem", 1), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/real"), 1);
+	ck_assert_int_eq(may_read_(FOLDER "/link"), 0);
+
+	ck_assert_int_eq(setenv(names[_i], FOLDER "/nowhere::" FOLDER "/link:"
+	    FOLDER "/other", 1), 0);
+	ck_assert_int_eq(stream_(), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/link"), 1);
+	ck_assert_int_eq(may_read_(FOLDER "/other"), 1);
+	ck_assert_int_eq(may_read_(FOLDER), 0);
+	ck_assert_int_eq(unsetenv(names[_i]), 0);
+}
+END_TEST
+
+/* What fails for all has been logged by the parser. */
+START_TEST(test_confine_stream_failed)
+{
+	static const struct {
+		int		 landlock, ports_error, seccomp;
+		const char	*first;
+		int		 error;
+		const char	*rest;
+	}	streams[] = {
+		{ EPERM, 0, 0, NULL, 0, NULL },
+		{ ENOSYS, 0, 0, NULL, 0, NULL },
+		{ 0, 0, EPERM, NULL, 0, NULL },
+		{ 0, EINVAL, 0, "degraded: Landlock: ", EINVAL, "" },
+		{ 0, EINVAL, EINVAL, "failed: Landlock: ", EINVAL,
+		    ", seccomp missing" }
+	};
+	char	text[512];
+
+	kernel.landlock = streams[_i].landlock;
+	kernel.ports_error = streams[_i].ports_error;
+	kernel.seccomp = streams[_i].seccomp;
+	ck_assert_int_eq(confine_stream("radio", server), 0);
+	if (NULL == streams[_i].first) {
+		ck_assert_ptr_eq(hooks_logged(), NULL);
+		return;
+	}
+	(void)snprintf(text, sizeof(text), "stream: radio: confinement %s%s%s",
+	    streams[_i].first, strerror(streams[_i].error), streams[_i].rest);
+	ck_assert_str_eq(hooks_logged(), text);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
 }
 END_TEST
 
@@ -448,7 +680,7 @@ confine_suite(void)
 
 	tc_confine = tcase_create("Confine");
 	tcase_add_checked_fixture(tc_confine, setup_checked, teardown_checked);
-	tcase_add_loop_test(tc_confine, test_confine_works, 0, 4);
+	tcase_add_loop_test(tc_confine, test_confine_works, 0, 5);
 #ifndef HAVE_BOTH
 	tcase_add_test(tc_confine, test_confine_describe_other);
 #endif
@@ -458,11 +690,18 @@ confine_suite(void)
 	tcase_add_test(tc_confine, test_confine_unveil_failed);
 #endif
 #ifdef HAVE_BOTH
-	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 4);
+	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 5);
 	tcase_add_test(tc_confine, test_confine_watcher);
 	tcase_add_test(tc_confine, test_confine_parser);
 	tcase_add_test(tc_confine, test_confine_tags);
 	tcase_add_test(tc_confine, test_confine_programme);
+	tcase_add_test(tc_confine, test_confine_stream);
+	tcase_add_test(tc_confine, test_confine_stream_ports);
+	tcase_add_loop_test(tc_confine, test_confine_stream_certificates, 0,
+	    5);
+	tcase_add_loop_test(tc_confine, test_confine_stream_environment, 0,
+	    6);
+	tcase_add_loop_test(tc_confine, test_confine_stream_failed, 0, 5);
 	tcase_add_test(tc_confine, test_confine_describe);
 	tcase_add_loop_test(tc_confine, test_confine_failed, 0, NUM_FAILURES);
 	tcase_add_loop_test(tc_confine, test_confine_missing, 0, 4);
@@ -480,6 +719,7 @@ setup_checked(void)
 	ck_assert_ptr_ne(file, NULL);
 	ck_assert_int_eq(fclose(file), 0);
 	hooks_capture_log();
+	server = cfg_server_create("radio");
 #ifdef HAVE_PROMISES
 	memset(&kernel, 0, sizeof(kernel));
 	confine_libc.pledge = pledge_;
@@ -487,18 +727,30 @@ setup_checked(void)
 #endif
 #ifdef HAVE_BOTH
 	memset(&kernel, 0, sizeof(kernel));
+	(void)strlcpy(kernel.asked, "\n", sizeof(kernel.asked));
+	landlock_libc.open = open_;
 	landlock_libc.syscall = system_;
 	landlock_libc.prctl = prctl_;
 	seccomp_libc.prctl = prctl_;
+	make_folder_();
 #endif
 }
 
 void
 teardown_checked(void)
 {
+#ifdef HAVE_BOTH
+	int	i;
+
+#endif
 	hooks_restore();
 	(void)unsetenv("TZ");
 	(void)unlink(TRACK);
+	cfg_server_destroy(&server);
+#ifdef HAVE_BOTH
+	for (i = NUM_ENTRIES; 0 < i; i--)
+		(void)remove(folder[i - 1].path);
+#endif
 }
 
 int

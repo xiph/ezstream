@@ -30,6 +30,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <netinet/in.h>
 
 #include <check.h>
 #include <errno.h>
@@ -72,11 +73,14 @@
 #define FILES		(1 << 0)
 #define CALLS		(1 << 1)
 #define ALL_PARTS	(FILES | CALLS)
+/* and what it refuses only since version 4 */
+#define PORTS		(1 << 2)
 
 /* What some of the processes need */
 #define OTHER_FILES	(1 << 0)
 #define DIRECTORIES	(1 << 1)
 #define SIGNALS 	(1 << 2)
+#define SOCKETS 	(1 << 3)
 
 enum outcome {
 	WORKS = 0,
@@ -89,6 +93,7 @@ void	setup_checked(void);
 void	teardown_checked(void);
 
 static int	confine_track_(void);
+static int	confine_radio_(void);
 static int	read_track_(void);
 static int	read_other_(void);
 static int	read_root_(void);
@@ -98,6 +103,9 @@ static int	shorten_(void);
 static int	change_mode_(void);
 static int	start_program_(void);
 static int	open_socket_(void);
+static int	connect_(int);
+static int	connect_server_(void);
+static int	connect_other_(void);
 static int	send_signal_(void);
 static int	find_parts_(void);
 static int	outcome_(int (*)(void), int (*)(void));
@@ -112,9 +120,10 @@ static const struct {
 }	processes[] = {
 #if !defined(HAVE_PLEDGE) || !defined(HAVE_UNVEIL)
 	{ "programme", confine_programme, OTHER_FILES | DIRECTORIES },
+	/* It may read the other file if the tree is in /usr. */
+	{ "stream", confine_radio_, OTHER_FILES | SOCKETS },
 #endif
 	{ "watcher", confine_watcher, SIGNALS },
-	/* It may read the other file if the tree is in /usr. */
 	{ "parser", confine_parser, OTHER_FILES },
 	{ "tags", confine_track_, 0 }
 };
@@ -137,7 +146,8 @@ static const struct {
 	{ "shorten a file", shorten_, CALLS, 0 },
 	{ "change a file's mode", change_mode_, CALLS, 0 },
 	{ "start a program", start_program_, FILES | CALLS, 0 },
-	{ "open a connection", open_socket_, CALLS, 0 },
+	{ "open a connection", open_socket_, CALLS, SOCKETS },
+	{ "connect to another port", connect_other_, PORTS, 0 },
 	{ "signal a process", send_signal_, CALLS, SIGNALS }
 };
 #define NUM_ACCESSES	(int)(sizeof(accesses) / sizeof(accesses[0]))
@@ -146,6 +156,17 @@ static int
 confine_track_(void)
 {
 	return (confine_tags(TRACK));
+}
+
+static int
+confine_radio_(void)
+{
+	const cfg_server_t	server = cfg_server_create("radio");
+
+	if (0 > cfg_server_set_port(server, NULL, "1", NULL))
+		return (-1);
+
+	return (confine_stream("radio", server));
 }
 
 static int
@@ -202,6 +223,36 @@ open_socket_(void)
 	return (socket(AF_INET, SOCK_STREAM, 0));
 }
 
+/* Nobody has to answer: a connection that is refused fails before that. */
+static int
+connect_(int port)
+{
+	const int		fd = socket(AF_INET, SOCK_STREAM, 0);
+	struct sockaddr_in	to;
+
+	if (0 > fd)
+		return (-1);
+	memset(&to, 0, sizeof(to));
+	to.sin_family = AF_INET;
+	to.sin_port = htons((unsigned short)port);
+	to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+	return (0 > connect(fd, (struct sockaddr *)&to, sizeof(to)) &&
+	    EACCES == errno ? -1 : 0);
+}
+
+static int
+connect_server_(void)
+{
+	return (connect_(1));
+}
+
+static int
+connect_other_(void)
+{
+	return (connect_(2));
+}
+
 static int
 send_signal_(void)
 {
@@ -216,11 +267,12 @@ find_parts_(void)
 	return (ALL_PARTS);
 #else
 	int	found = 0;
-
 # ifdef HAVE_LANDLOCK
-	if (0 < syscall(SYS_landlock_create_ruleset, (void *)NULL, (size_t)0,
-	    1U))
-		found |= FILES;
+	const long	version = syscall(SYS_landlock_create_ruleset,
+			    (void *)NULL, (size_t)0, 1U);
+
+	if (0 < version)
+		found |= 4 > version ? FILES : FILES | PORTS;
 	else
 		printf("Landlock: %s\n", strerror(errno));
 # else
@@ -299,6 +351,7 @@ START_TEST(test_confined_allows)
 	ck_assert_int_eq(outcome_(confine_watcher, send_signal_), WORKS);
 	ck_assert_int_eq(outcome_(confine_programme, read_other_), WORKS);
 	ck_assert_int_eq(outcome_(confine_programme, read_root_), WORKS);
+	ck_assert_int_eq(outcome_(confine_radio_, connect_server_), WORKS);
 }
 END_TEST
 
@@ -435,5 +488,5 @@ main(void)
 
 	if (num_failed)
 		return (1);
-	return (ALL_PARTS == parts ? 0 : EXIT_SKIPPED);
+	return (ALL_PARTS == (ALL_PARTS & parts) ? 0 : EXIT_SKIPPED);
 }

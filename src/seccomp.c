@@ -186,7 +186,7 @@ seccomp_find(void)
 }
 
 int
-seccomp_confine(int may_signal)
+seccomp_confine(int may_connect, int may_signal)
 {
 	struct sock_filter	filter[SECCOMP_MAX_LEN];
 	struct sock_fprog	list = { 0, filter };
@@ -213,11 +213,13 @@ seccomp_confine(int may_signal)
 	seccomp_refuse_unless_(&list, SYS_open, 1, O_TRUNC, 0);
 # endif
 	seccomp_refuse_unless_(&list, SYS_openat, 2, O_TRUNC, 0);
-	seccomp_refuse_unless_(&list, SYS_socket, 0, SECCOMP_ALL_BITS,
-	    AF_UNIX);
-	seccomp_refuse_unless_(&list, SYS_socket, 1,
-	    ~(unsigned int)(SOCK_CLOEXEC | SOCK_NONBLOCK),
-	    seccomp_log_type_());
+	if (!may_connect) {
+		seccomp_refuse_unless_(&list, SYS_socket, 0, SECCOMP_ALL_BITS,
+		    AF_UNIX);
+		seccomp_refuse_unless_(&list, SYS_socket, 1,
+		    ~(unsigned int)(SOCK_CLOEXEC | SOCK_NONBLOCK),
+		    seccomp_log_type_());
+	}
 	for (i = 0; !may_signal && i < SECCOMP_NUM(seccomp_signals); i++)
 		seccomp_refuse_unless_(&list, seccomp_signals[i], 0,
 		    SECCOMP_ALL_BITS, (unsigned int)getpid());
@@ -238,8 +240,9 @@ seccomp_find(void)
 }
 
 int
-seccomp_confine(int may_signal)
+seccomp_confine(int may_connect, int may_signal)
 {
+	(void)may_connect;
 	(void)may_signal;
 
 	return (0);
