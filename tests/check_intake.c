@@ -727,6 +727,8 @@ act_as_worker_(const char *what)
 	} else if (0 == strcmp(what, "worker errs"))
 		ck_assert_int_eq((int)write(worker.fd, no_size,
 		    sizeof(no_size)), (int)sizeof(no_size));
+	else if (0 == strcmp(what, "descriptor lost"))
+		tell_(STREAMER_STARTED, 0, -1, "/a", 3);
 	else
 		return (0);
 
@@ -3152,6 +3154,25 @@ START_TEST(test_intake_worker_errs)
 	ck_assert_int_eq(run_(steps), 1);
 	ck_assert_ptr_ne(strstr(script_trace(), "\n500 log 3: the worker"
 	    " process sent an invalid message\n"), NULL);
+}
+END_TEST
+
+START_TEST(test_intake_descriptor_lost)
+{
+	const struct script_step	steps[] = {
+		{ "0", "stopped" },
+		{ "0", "connected" },
+		{ "500", "descriptor lost" },
+		{ NULL, NULL }
+	};
+	char				expected[256];
+
+	use_("file", FILE_A, "no");
+	use_encoder_();
+	(void)snprintf(expected, sizeof(expected), "0 > stopped\n"
+	    "0 > connected\n500 > descriptor lost\n"
+	    "500 log 3: /a: failed to read tags: %s\n", strerror(EMFILE));
+	expect_(steps, 1, expected);
 }
 END_TEST
 
@@ -8095,6 +8116,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_worker_stopped);
 	tcase_add_test(tc_intake, test_intake_worker_gone);
 	tcase_add_test(tc_intake, test_intake_worker_errs);
+	tcase_add_test(tc_intake, test_intake_descriptor_lost);
 	tcase_add_test(tc_intake, test_intake_streams);
 	tcase_add_test(tc_intake, test_intake_streams_shorter);
 	tcase_add_test(tc_intake, test_intake_kinds);

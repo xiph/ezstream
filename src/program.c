@@ -210,19 +210,27 @@ program_log_command_(const struct programs *p, const char *command)
 		log_info("running command: %s", command);
 }
 
+/*
+ * The worker always sends a descriptor. It gets lost only if this process may
+ * not have another one.
+ */
 static int
 program_note_start_(struct programs *p, struct imsg *msg)
 {
-	struct ibuf	command;
+	struct ibuf	name;
 
+	(void)imsg_get_ibuf(msg, &name);
 	p->asked->output = imsg_get_fd(msg);
-	if (0 > p->asked->output)
-		return (-1);
+	if (0 > p->asked->output) {
+		log_error(p->asked->is_tags ? "%s: failed to read tags: %s" :
+		    "execution error: %s: %s", (char *)ibuf_data(&name),
+		    strerror(EMFILE));
+		return (-2);
+	}
 	if (p->asked->is_tags)
 		program_open_channel_(p->asked);
 	else {
-		(void)imsg_get_ibuf(msg, &command);
-		p->asked->command = xstrdup(ibuf_data(&command));
+		p->asked->command = xstrdup(ibuf_data(&name));
 		program_log_command_(p, p->asked->command);
 	}
 	p->asked->state = PROGRAM_RUNNING;

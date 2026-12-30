@@ -3651,6 +3651,30 @@ scenarios:
       log_contains: ["no \\(more\\) data available on standard input"]
       server: {bytes: 0}
 
+  - id: no-descriptor-left
+    title: ezstream says that it has too many open files if it can't take a
+      program's output
+    refs: ["found before multi-output story 13"]
+    status: expected
+    files: {list.m3u: "{media:tone10.ogg}\n{media:A.ogg}\n"}
+    config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    run:
+      signals: "once the stream process has the first track, the limit of
+        'ezstream: intake' is lowered to the descriptors that it holds; then
+        USR1"
+    expect:
+      exit: 1
+      log_contains: ["A.ogg: failed to read tags: Too many open files"]
+      log_count: {"streaming: ": 1}
+      log_absent: ["invalid message"]
+    variants:
+      - id: program
+        files: {meta.sh: "as in track-cannot-be-opened"}
+        config: {blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"}
+        expect:
+          log_contains: ["execution error: '{dir}/meta.sh' artist: Too many
+            open files"]
+
   - id: descriptors-on-their-way
     title: ezstream starts although the system refuses to pass descriptors on
       for a moment

@@ -673,15 +673,36 @@ START_TEST(test_program_let_query_go_unanswered)
 }
 END_TEST
 
+START_TEST(test_program_start_without_descriptor)
+{
+	char	expected[256];
+
+	program_ask_playlist(&programs);
+	answer_(STREAMER_STARTED, 0, -1, "pick", 5);
+	ck_assert_int_eq(program_receive(&programs), -2);
+	(void)snprintf(expected, sizeof(expected), "execution error: pick: %s",
+	    strerror(EMFILE));
+	ck_assert_str_eq(hooks_logged(), expected);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_int_eq(query->output, -1);
+
+	program_ask_tags(&programs, "/a.ogg");
+	answer_(STREAMER_STARTED, 0, -1, "/a.ogg", 7);
+	ck_assert_int_eq(program_receive(&programs), -2);
+	(void)snprintf(expected, sizeof(expected),
+	    "/a.ogg: failed to read tags: %s", strerror(EMFILE));
+	ck_assert_str_eq(hooks_logged(), expected);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	ck_assert_int_eq(query->output, -1);
+}
+END_TEST
+
 START_TEST(test_program_receive_fails)
 {
 	const char	no_size[IMSG_HEADER_SIZE] = { 0 };
 
 	ck_assert_int_eq(fcntl(channel.fd, F_SETFL, O_NONBLOCK), 0);
 	ck_assert_int_eq(program_receive(&programs), 1);
-	program_ask_playlist(&programs);
-	answer_(STREAMER_STARTED, 0, -1, "pick", 5);
-	ck_assert_int_eq(program_receive(&programs), -1);
 	write_(worker.fd, no_size, sizeof(no_size));
 	ck_assert_int_eq(program_receive(&programs), -1);
 }
@@ -728,6 +749,7 @@ program_suite(void)
 	tcase_add_test(tc_program, test_program_tags_not_confined);
 	tcase_add_test(tc_program, test_program_let_query_go);
 	tcase_add_test(tc_program, test_program_let_query_go_unanswered);
+	tcase_add_test(tc_program, test_program_start_without_descriptor);
 	tcase_add_test(tc_program, test_program_receive_fails);
 	tcase_add_test(tc_program, test_program_worker_gone);
 	suite_add_tcase(s, tc_program);

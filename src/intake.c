@@ -589,7 +589,8 @@ intake_receive_programs_(struct intake *s)
 		return (INTAKE_OK);
 	if (0 == ret)
 		return (INTAKE_PEER_GONE);
-	log_error("the worker process sent an invalid message");
+	if (-2 != ret)
+		log_error("the worker process sent an invalid message");
 
 	return (INTAKE_INVALID);
 }

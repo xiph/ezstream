@@ -67,6 +67,8 @@ void	program_ask_playlist(struct programs *);
 void	program_ask_tags(struct programs *, const char *);
 void	program_let_query_go(struct programs *);
 int	program_is_asking(const struct programs *);
+
+/* 0 if the worker is gone, -1 if it sent nonsense, -2 if the log says why. */
 int	program_receive(struct programs *);
 
 void	program_read(struct program *);
