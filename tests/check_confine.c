@@ -35,12 +35,15 @@
 #include <unistd.h>
 
 #include "confine.h"
+#include "confine_private.h"
 #include "landlock_private.h"
 #include "seccomp_private.h"
 
 #include "hooks.h"
 
-#if defined(HAVE_LANDLOCK) && defined(SECCOMP_ARCH)
+#if defined(HAVE_PLEDGE) && defined(HAVE_UNVEIL)
+# define HAVE_PROMISES	1
+#elif defined(HAVE_LANDLOCK) && defined(SECCOMP_ARCH)
 # define HAVE_BOTH	1
 # include <linux/filter.h>
 # include <sys/prctl.h>
@@ -53,29 +56,94 @@ Suite * confine_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
 
-static void	watcher_(void);
-static void	parser_(void);
-static void	tags_(void);
+static int	tags_(void);
 
-static void	(*const processes[])(void) = { watcher_, parser_, tags_ };
+static int	(*const processes[])(void) = {
+	confine_watcher, confine_parser, tags_
+};
 
-static void
-watcher_(void)
-{
-	confine_watcher();
-}
-
-static void
-parser_(void)
-{
-	confine_parser();
-}
-
-static void
+static int
 tags_(void)
 {
-	confine_tags(TRACK);
+	return (confine_tags(TRACK));
 }
+
+#ifdef HAVE_PROMISES
+static int	pledge_(const char *, const char *);
+static int	unveil_(const char *, const char *);
+
+static struct {
+	int		 pledge_error, unveil_error;
+	const char	*promises, *path;
+}	kernel;
+
+static int
+pledge_(const char *promises, const char *execpromises)
+{
+	ck_assert_ptr_eq(execpromises, NULL);
+	ck_assert_ptr_eq(kernel.promises, NULL);
+	kernel.promises = promises;
+	errno = kernel.pledge_error;
+
+	return (0 == kernel.pledge_error ? 0 : -1);
+}
+
+static int
+unveil_(const char *path, const char *permissions)
+{
+	/* It would change nothing any more. */
+	ck_assert_ptr_eq(kernel.promises, NULL);
+	ck_assert_ptr_eq(kernel.path, NULL);
+	ck_assert_str_eq(permissions, "r");
+	kernel.path = path;
+	errno = kernel.unveil_error;
+
+	return (0 == kernel.unveil_error ? 0 : -1);
+}
+
+START_TEST(test_confine_promises)
+{
+	static const char *const	promises[] = {
+		"stdio proc", "stdio sendfd", "stdio rpath wpath"
+	};
+
+	ck_assert_int_eq(processes[_i](), 0);
+	ck_assert_str_eq(kernel.promises, promises[_i]);
+	if (2 == _i)
+		ck_assert_str_eq(kernel.path, TRACK);
+	else
+		ck_assert_ptr_eq(kernel.path, NULL);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+}
+END_TEST
+
+START_TEST(test_confine_pledge_failed)
+{
+	char	text[256];
+
+	kernel.pledge_error = EINVAL;
+	(void)snprintf(text, sizeof(text), "confinement failed: pledge: %s",
+	    strerror(EINVAL));
+	ck_assert_int_eq(processes[_i](), -1);
+	ck_assert_str_eq(hooks_logged(), text);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+}
+END_TEST
+
+START_TEST(test_confine_unveil_failed)
+{
+	char	text[256];
+
+	kernel.unveil_error = EPERM;
+	(void)snprintf(text, sizeof(text), "confinement failed: unveil: %s",
+	    strerror(EPERM));
+	ck_assert_int_eq(confine_tags(TRACK), -1);
+	ck_assert_ptr_eq(kernel.promises, NULL);
+	ck_assert_str_eq(hooks_logged(), text);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+}
+END_TEST
+#endif /* HAVE_PROMISES */
 
 #ifdef HAVE_BOTH
 # define MAX_RULES	8
@@ -172,14 +240,14 @@ START_TEST(test_confine_watcher)
 {
 	unsigned short	len;
 
-	confine_watcher();
+	ck_assert_int_eq(confine_watcher(), 0);
 	ck_assert_int_eq(kernel.num_rules, 0);
 	ck_assert_uint_eq(kernel.scoped, 0x1);
 	ck_assert_int_eq(kernel.num_lists, 1);
 	len = kernel.len;
 
 	/* The others' list has the signals, too. */
-	confine_tags(TRACK);
+	ck_assert_int_eq(confine_tags(TRACK), 0);
 	ck_assert_uint_lt(len, kernel.len);
 }
 END_TEST
@@ -191,7 +259,7 @@ START_TEST(test_confine_parser)
 	};
 	int				i;
 
-	confine_parser();
+	ck_assert_int_eq(confine_parser(), 0);
 	for (i = 0; i < 3; i++)
 		if (0 == access(libraries[i], F_OK))
 			ck_assert_int_eq(may_read_(libraries[i]), 1);
@@ -204,7 +272,7 @@ END_TEST
 
 START_TEST(test_confine_tags)
 {
-	confine_tags(TRACK);
+	ck_assert_int_eq(confine_tags(TRACK), 0);
 	ck_assert_int_eq(kernel.num_rules, 1);
 	ck_assert_int_eq(may_read_(TRACK), 1);
 	ck_assert_uint_eq(kernel.scoped, 0x3);
@@ -243,10 +311,10 @@ START_TEST(test_confine_failed)
 	    "%s%s", failures[_i].second, b ? strerror(b) : "");
 
 	/* The others are started more than once, and fail the same way. */
-	confine_watcher();
-	confine_tags(TRACK);
+	ck_assert_int_eq(confine_watcher(), 0);
+	ck_assert_int_eq(confine_tags(TRACK), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
-	confine_parser();
+	ck_assert_int_eq(confine_parser(), 0);
 	ck_assert_str_eq(hooks_logged(), text);
 	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
 }
@@ -263,7 +331,7 @@ START_TEST(test_confine_missing)
 
 	kernel.landlock = missing[_i].landlock;
 	kernel.seccomp = missing[_i].seccomp;
-	confine_parser();
+	ck_assert_int_eq(confine_parser(), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 	ck_assert_int_eq(kernel.num_lists, 0 == missing[_i].seccomp);
 }
@@ -272,21 +340,23 @@ END_TEST
 
 START_TEST(test_confine_works)
 {
-	processes[_i]();
+	ck_assert_int_eq(processes[_i](), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 }
 END_TEST
 
+#ifdef HAVE_BOTH
 /* The log reads the time zone, which may be out of reach later. */
 START_TEST(test_confine_time_zone)
 {
 	ck_assert_int_eq(setenv("TZ", "ABC-1", 1), 0);
 	tzset();
 	ck_assert_int_eq(setenv("TZ", "XYZ-2", 1), 0);
-	processes[_i]();
+	ck_assert_int_eq(processes[_i](), 0);
 	ck_assert_str_eq(tzname[0], "XYZ");
 }
 END_TEST
+#endif
 
 Suite *
 confine_suite(void)
@@ -299,8 +369,13 @@ confine_suite(void)
 	tc_confine = tcase_create("Confine");
 	tcase_add_checked_fixture(tc_confine, setup_checked, teardown_checked);
 	tcase_add_loop_test(tc_confine, test_confine_works, 0, 3);
-	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 3);
+#ifdef HAVE_PROMISES
+	tcase_add_loop_test(tc_confine, test_confine_promises, 0, 3);
+	tcase_add_loop_test(tc_confine, test_confine_pledge_failed, 0, 3);
+	tcase_add_test(tc_confine, test_confine_unveil_failed);
+#endif
 #ifdef HAVE_BOTH
+	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 3);
 	tcase_add_test(tc_confine, test_confine_watcher);
 	tcase_add_test(tc_confine, test_confine_parser);
 	tcase_add_test(tc_confine, test_confine_tags);
@@ -320,6 +395,11 @@ setup_checked(void)
 	ck_assert_ptr_ne(file, NULL);
 	ck_assert_int_eq(fclose(file), 0);
 	hooks_capture_log();
+#ifdef HAVE_PROMISES
+	memset(&kernel, 0, sizeof(kernel));
+	confine_libc.pledge = pledge_;
+	confine_libc.unveil = unveil_;
+#endif
 #ifdef HAVE_BOTH
 	memset(&kernel, 0, sizeof(kernel));
 	landlock_libc.syscall = system_;

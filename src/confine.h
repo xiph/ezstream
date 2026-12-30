@@ -19,10 +19,12 @@
 
 /*
  * Takes from the calling process what it doesn't need, as far as the system
- * can. Only confine_parser() logs what failed, because it runs once.
+ * can. Returns -1 if it failed and the process must end, which has been
+ * logged. On Linux, it never must, and only confine_parser() logs what failed,
+ * because it runs once.
  */
-void	confine_watcher(void);
-void	confine_parser(void);
-void	confine_tags(const char *);
+int	confine_watcher(void);
+int	confine_parser(void);
+int	confine_tags(const char *);
 
 #endif /* EZ_CONFINE_H */

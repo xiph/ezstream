@@ -17,6 +17,7 @@ noinst_HEADERS	 = \
 	child_private.h \
 	cmdline.h \
 	confine.h \
+	confine_private.h \
 	control.h \
 	ezconfig0.h \
 	intake.h \

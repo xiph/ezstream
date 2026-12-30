@@ -24,13 +24,68 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "confine.h"
+#include "confine_private.h"
 #include "landlock.h"
 #include "log.h"
 #include "seccomp.h"
 
-#define CONFINE_NUM_PARTS	2
+#if defined(HAVE_PLEDGE) && defined(HAVE_UNVEIL)
+# ifndef EZ_TEST_HOOKS
+static const
+# endif
+struct confine_libc	confine_libc = {
+	pledge,
+	unveil
+};
+
+static int	confine_fail_(const char *);
+static int	confine_(const char *, const char *);
+
+static int
+confine_fail_(const char *call)
+{
+	log_error("confinement failed: %s: %s", call, strerror(errno));
+
+	return (-1);
+}
+
+static int
+confine_(const char *promises, const char *readable)
+{
+	if (NULL != readable && 0 > confine_libc.unveil(readable, "r"))
+		return (confine_fail_("unveil"));
+	if (0 > confine_libc.pledge(promises, NULL))
+		return (confine_fail_("pledge"));
+
+	return (0);
+}
+
+int
+confine_watcher(void)
+{
+	return (confine_("stdio proc", NULL));
+}
+
+int
+confine_parser(void)
+{
+	return (confine_("stdio sendfd", NULL));
+}
+
+/*
+ * TagLib tries to open the file for writing first. Without wpath, pledge(2)
+ * ends the process for that; with it, unveil(2) refuses it.
+ */
+int
+confine_tags(const char *filename)
+{
+	return (confine_("stdio rpath wpath", filename));
+}
+#else
+# define CONFINE_NUM_PARTS	2
 
 struct confine_part {
 	const char	*name;
@@ -81,16 +136,18 @@ confine_log_(const struct confine_part *parts)
 		    0 < num_working ? "degraded" : "failed", text);
 }
 
-void
+int
 confine_watcher(void)
 {
 	static const char *const	nothing[] = { NULL };
 	struct confine_part		parts[CONFINE_NUM_PARTS];
 
 	confine_(parts, nothing, 1);
+
+	return (0);
 }
 
-void
+int
 confine_parser(void)
 {
 	/* libxml2 converts encodings with what the C library loads there. */
@@ -101,13 +158,18 @@ confine_parser(void)
 
 	confine_(parts, libraries, 0);
 	confine_log_(parts);
+
+	return (0);
 }
 
-void
+int
 confine_tags(const char *filename)
 {
 	const char *const	track[] = { filename, NULL };
 	struct confine_part	parts[CONFINE_NUM_PARTS];
 
 	confine_(parts, track, 0);
+
+	return (0);
 }
+#endif /* HAVE_PLEDGE && HAVE_UNVEIL */

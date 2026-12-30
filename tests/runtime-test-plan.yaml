@@ -2470,6 +2470,39 @@ scenarios:
         run: "ezstream is built --without-confinement"
         expect: {log_absent: ["confinement"]}
 
+  - id: confinement-openbsd
+    title: On OpenBSD, ezstream's processes promise what they need, or end
+    refs: ["multi-output story 12, part 12c"]
+    status: expected
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>"}
+    run: "built with stand-ins for pledge(2) and unveil(2) that write down who
+      asks for what"
+    expect:
+      exit: 0
+      log_absent: ["confinement"]
+      notes: "watcher: stdio proc; parser: stdio sendfd; process for tags:
+        stdio rpath wpath, with only its file unveiled, for reading"
+    variants:
+      - id: watcher-fails
+        run: "the watcher's pledge(2) fails"
+        expect:
+          exit: 1
+          log_contains: ["confinement failed: pledge: Invalid argument"]
+          server: "no connection"
+      - id: parser-fails
+        run: "the parser's pledge(2) fails"
+        expect:
+          exit: 1
+          log_contains: ["confinement failed: pledge: Invalid argument"]
+          server: "no connection"
+      - id: tags-fails
+        run: "the unveil(2) of the process for tags fails"
+        expect:
+          exit: 0
+          log_contains: ["confinement failed: unveil: Invalid argument",
+            "failed to read tags: invalid"]
+          notes: "the track plays under its file's name"
+
   - id: confined-first
     title: A process is confined before it reads what others have written
     refs: ["multi-output story 12, part 12c"]

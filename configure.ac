@@ -252,6 +252,8 @@ AC_ARG_WITH([confinement],
 
 seccomp_arch="no"
 if test x"${want_confinement}" != "xno"; then
+	AC_CHECK_FUNCS([pledge unveil])
+
 	AC_CHECK_DECL([SYS_landlock_create_ruleset], [
 		AC_DEFINE([HAVE_LANDLOCK], [1],
 			[Define to 1 if the system knows the calls of Landlock.])

@@ -168,15 +168,18 @@ main(int argc, char *argv[])
 	    0 > log_init(util_get_progname(argv[0])))
 		return (ez_shutdown_(ret));
 	if (process_is_watcher(argc, argv)) {
-		confine_watcher();
+		if (0 > confine_watcher())
+			return (ez_shutdown_(1));
 		return (ez_shutdown_(process_watch()));
 	}
 	if (parser_is_requested(argc, argv)) {
-		confine_parser();
+		if (0 > confine_parser())
+			return (ez_shutdown_(1));
 		return (ez_shutdown_(parser_run(argv)));
 	}
 	if (tags_is_requested(argc, argv)) {
-		confine_tags(argv[2]);
+		if (0 > confine_tags(argv[2]))
+			return (ez_shutdown_(1));
 		return (ez_shutdown_(tags_run(argv)));
 	}
 	switch (streamer_requested(argc, argv)) {
