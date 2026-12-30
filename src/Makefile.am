@@ -53,7 +53,7 @@ libezstream_la_SOURCES = \
 	stream.c \
 	track.c
 libezstream_la_DEPENDENCIES = \
-	$(builddir)/libcommon.la \
+	libcommon.la \
 	$(top_builddir)/compat/libcompat.la
 libezstream_la_LIBADD = @EZ_LIBS@ \
 	$(libezstream_la_DEPENDENCIES)
@@ -61,7 +61,7 @@ libezstream_la_LIBADD = @EZ_LIBS@ \
 libezstream_test_la_SOURCES = $(libezstream_la_SOURCES)
 libezstream_test_la_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 libezstream_test_la_DEPENDENCIES = \
-	$(builddir)/libcommon_test.la \
+	libcommon_test.la \
 	$(top_builddir)/compat/libcompat.la
 libezstream_test_la_LIBADD = @EZ_LIBS@ \
 	$(libezstream_test_la_DEPENDENCIES)
@@ -75,7 +75,7 @@ ezstream_LDADD	 = $(ezstream_DEPENDENCIES)
 
 ezstream_cfgmigrate_SOURCES = ezstream-cfgmigrate.c ezconfig0.c
 ezstream_cfgmigrate_DEPENDENCIES = \
-	$(builddir)/libcommon.la \
+	libcommon.la \
 	$(top_builddir)/compat/libcompat.la
 ezstream_cfgmigrate_LDADD = @EZ_LIBS@ \
 	$(ezstream_cfgmigrate_DEPENDENCIES)
