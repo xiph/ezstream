@@ -85,6 +85,12 @@ confine_tags(const char *filename)
 	return (confine_("stdio rpath wpath", filename));
 }
 
+int
+confine_programme(void)
+{
+	return (0);
+}
+
 void
 confine_describe(char *text, size_t size)
 {
@@ -175,6 +181,17 @@ confine_tags(const char *filename)
 	struct confine_part	parts[CONFINE_NUM_PARTS];
 
 	confine_(parts, track, 0);
+
+	return (0);
+}
+
+int
+confine_programme(void)
+{
+	struct confine_part	parts[CONFINE_NUM_PARTS];
+
+	/* A playlist may name any file. */
+	confine_(parts, NULL, 0);
 
 	return (0);
 }

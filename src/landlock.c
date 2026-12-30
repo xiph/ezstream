@@ -94,7 +94,7 @@ struct landlock_libc	landlock_libc = {
 	syscall
 };
 
-static void	landlock_handle_(struct landlock_ruleset *, int, int);
+static void	landlock_handle_(struct landlock_ruleset *, int, int, int);
 static int	landlock_allow_(int, const char *, uint64_t);
 static int	landlock_allow_log_(int);
 static int	landlock_apply_(int, const struct landlock_ruleset *,
@@ -102,7 +102,8 @@ static int	landlock_apply_(int, const struct landlock_ruleset *,
 
 /* The kernel refuses a ruleset with rights that it doesn't know. */
 static void
-landlock_handle_(struct landlock_ruleset *handled, int abi, int may_signal)
+landlock_handle_(struct landlock_ruleset *handled, int abi, int may_read,
+    int may_signal)
 {
 	int	i;
 
@@ -112,6 +113,8 @@ landlock_handle_(struct landlock_ruleset *handled, int abi, int may_signal)
 		handled->net |= landlock_abis[i].adds.net;
 		handled->scoped |= landlock_abis[i].adds.scoped;
 	}
+	if (may_read)
+		handled->fs &= ~(FS_READ_FILE | FS_READ_DIR);
 	if (may_signal)
 		handled->scoped &= ~SCOPE_SIGNAL;
 }
@@ -160,7 +163,7 @@ landlock_apply_(int ruleset, const struct landlock_ruleset *handled,
 {
 	int	i;
 
-	for (i = 0; NULL != readable[i]; i++)
+	for (i = 0; NULL != readable && NULL != readable[i]; i++)
 		if (0 > landlock_allow_(ruleset, readable[i],
 		    FS_READ_FILE | FS_READ_DIR))
 			return (-1);
@@ -196,7 +199,7 @@ landlock_confine(const char *const readable[], int may_signal)
 	if (0 >= abi)
 		return (abi);
 
-	landlock_handle_(&handled, abi, may_signal);
+	landlock_handle_(&handled, abi, NULL == readable, may_signal);
 	ruleset = (int)landlock_libc.syscall(SYS_landlock_create_ruleset,
 	    &handled, sizeof(handled), 0U);
 	if (0 > ruleset)

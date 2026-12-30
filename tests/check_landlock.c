@@ -235,6 +235,18 @@ START_TEST(test_landlock_signals)
 }
 END_TEST
 
+START_TEST(test_landlock_reads_all)
+{
+	kernel.abi = abis[_i].abi;
+	ck_assert_int_eq(landlock_confine(NULL, 0), 1);
+	ck_assert_uint_eq(kernel.fs, abis[_i].fs & ~(uint64_t)0xc);
+	ck_assert_uint_eq(kernel.net, abis[_i].net);
+	ck_assert_uint_eq(kernel.scoped, abis[_i].scoped);
+	ck_assert_int_eq(kernel.is_restricted, 1);
+	ck_assert_int_eq(kernel.num_rules, 9 <= kernel.abi);
+}
+END_TEST
+
 START_TEST(test_landlock_readable)
 {
 	const char *const	readable[] = {
@@ -346,6 +358,7 @@ landlock_suite(void)
 	tcase_add_loop_test(tc_landlock, test_landlock_refuses_all_it_can, 0,
 	    NUM_ABIS);
 	tcase_add_loop_test(tc_landlock, test_landlock_signals, 0, NUM_ABIS);
+	tcase_add_loop_test(tc_landlock, test_landlock_reads_all, 0, NUM_ABIS);
 	tcase_add_test(tc_landlock, test_landlock_readable);
 	tcase_add_test(tc_landlock, test_landlock_log);
 	tcase_add_test(tc_landlock, test_landlock_no_log);

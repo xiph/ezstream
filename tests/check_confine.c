@@ -59,7 +59,7 @@ void	teardown_checked(void);
 static int	tags_(void);
 
 static int	(*const processes[])(void) = {
-	confine_watcher, confine_parser, tags_
+	confine_watcher, confine_parser, tags_, confine_programme
 };
 
 static int
@@ -155,7 +155,7 @@ static int	may_read_(const char *);
 static struct {
 	int		landlock, seccomp;	/* 0, or the error */
 	int		num_rules, num_rulesets, num_lists;
-	uint64_t	scoped;
+	uint64_t	fs, scoped;
 	ino_t		readable[MAX_RULES];
 	unsigned short	len;
 }	kernel;
@@ -178,6 +178,7 @@ system_(long number, ...)
 		if (NULL != data) {
 			kernel.num_rulesets++;
 			memcpy(rights, data, sizeof(rights));
+			kernel.fs = rights[0];
 			kernel.scoped = rights[2];
 		}
 	} else if (SYS_landlock_add_rule == number) {
@@ -281,6 +282,18 @@ START_TEST(test_confine_tags)
 }
 END_TEST
 
+/* A playlist may name any file. */
+START_TEST(test_confine_programme)
+{
+	ck_assert_int_eq(confine_programme(), 0);
+	ck_assert_int_eq(kernel.num_rulesets, 1);
+	ck_assert_int_eq(kernel.num_rules, 0);
+	ck_assert_uint_eq(kernel.fs & 0xe, 0x2);
+	ck_assert_uint_eq(kernel.scoped, 0x3);
+	ck_assert_int_eq(kernel.num_lists, 1);
+}
+END_TEST
+
 static const struct {
 	int		 landlock, seccomp;
 	const char	*result, *first;
@@ -311,9 +324,10 @@ START_TEST(test_confine_failed)
 	(void)snprintf(text + strlen(text), sizeof(text) - strlen(text),
 	    "%s%s", failures[_i].second, b ? strerror(b) : "");
 
-	/* The others are started more than once, and fail the same way. */
+	/* The others fail the same way. */
 	ck_assert_int_eq(confine_watcher(), 0);
 	ck_assert_int_eq(confine_tags(TRACK), 0);
+	ck_assert_int_eq(confine_programme(), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 	ck_assert_int_eq(confine_parser(), 0);
 	ck_assert_str_eq(hooks_logged(), text);
@@ -434,7 +448,7 @@ confine_suite(void)
 
 	tc_confine = tcase_create("Confine");
 	tcase_add_checked_fixture(tc_confine, setup_checked, teardown_checked);
-	tcase_add_loop_test(tc_confine, test_confine_works, 0, 3);
+	tcase_add_loop_test(tc_confine, test_confine_works, 0, 4);
 #ifndef HAVE_BOTH
 	tcase_add_test(tc_confine, test_confine_describe_other);
 #endif
@@ -444,10 +458,11 @@ confine_suite(void)
 	tcase_add_test(tc_confine, test_confine_unveil_failed);
 #endif
 #ifdef HAVE_BOTH
-	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 3);
+	tcase_add_loop_test(tc_confine, test_confine_time_zone, 0, 4);
 	tcase_add_test(tc_confine, test_confine_watcher);
 	tcase_add_test(tc_confine, test_confine_parser);
 	tcase_add_test(tc_confine, test_confine_tags);
+	tcase_add_test(tc_confine, test_confine_programme);
 	tcase_add_test(tc_confine, test_confine_describe);
 	tcase_add_loop_test(tc_confine, test_confine_failed, 0, NUM_FAILURES);
 	tcase_add_loop_test(tc_confine, test_confine_missing, 0, 4);

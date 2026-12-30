@@ -73,6 +73,11 @@
 #define CALLS		(1 << 1)
 #define ALL_PARTS	(FILES | CALLS)
 
+/* What some of the processes need */
+#define OTHER_FILES	(1 << 0)
+#define DIRECTORIES	(1 << 1)
+#define SIGNALS 	(1 << 2)
+
 enum outcome {
 	WORKS = 0,
 	REFUSED,
@@ -103,32 +108,37 @@ static int	parts;
 static const struct {
 	const char	*name;
 	int		(*confine)(void);
+	int		 needs;
 }	processes[] = {
-	{ "watcher", confine_watcher },
-	{ "parser", confine_parser },
-	{ "tags", confine_track_ }
+#if !defined(HAVE_PLEDGE) || !defined(HAVE_UNVEIL)
+	{ "programme", confine_programme, OTHER_FILES | DIRECTORIES },
+#endif
+	{ "watcher", confine_watcher, SIGNALS },
+	/* It may read the other file if the tree is in /usr. */
+	{ "parser", confine_parser, OTHER_FILES },
+	{ "tags", confine_track_, 0 }
 };
 #define NUM_PROCESSES	(int)(sizeof(processes) / sizeof(processes[0]))
 
 /*
- * An access is refused if one of these parts is there, but not for the process
- * that needs it. The parser may read the other file if the tree is in /usr.
+ * An access is refused if one of these parts is there, but not for a process
+ * that needs it.
  */
 static const struct {
 	const char	*name;
 	int		(*attempt)(void);
 	int		 parts;
-	int		(*needed_by)(void);
+	int		 need;
 }	accesses[] = {
-	{ "read another file", read_other_, FILES, confine_parser },
-	{ "read the root directory", read_root_, FILES, NULL },
-	{ "write a file", write_other_, FILES, NULL },
-	{ "create a file", create_, FILES, NULL },
-	{ "shorten a file", shorten_, CALLS, NULL },
-	{ "change a file's mode", change_mode_, CALLS, NULL },
-	{ "start a program", start_program_, FILES | CALLS, NULL },
-	{ "open a connection", open_socket_, CALLS, NULL },
-	{ "signal a process", send_signal_, CALLS, confine_watcher }
+	{ "read another file", read_other_, FILES, OTHER_FILES },
+	{ "read the root directory", read_root_, FILES, DIRECTORIES },
+	{ "write a file", write_other_, FILES, 0 },
+	{ "create a file", create_, FILES, 0 },
+	{ "shorten a file", shorten_, CALLS, 0 },
+	{ "change a file's mode", change_mode_, CALLS, 0 },
+	{ "start a program", start_program_, FILES | CALLS, 0 },
+	{ "open a connection", open_socket_, CALLS, 0 },
+	{ "signal a process", send_signal_, CALLS, SIGNALS }
 };
 #define NUM_ACCESSES	(int)(sizeof(accesses) / sizeof(accesses[0]))
 
@@ -287,6 +297,8 @@ START_TEST(test_confined_allows)
 {
 	ck_assert_int_eq(outcome_(confine_track_, read_track_), WORKS);
 	ck_assert_int_eq(outcome_(confine_watcher, send_signal_), WORKS);
+	ck_assert_int_eq(outcome_(confine_programme, read_other_), WORKS);
+	ck_assert_int_eq(outcome_(confine_programme, read_root_), WORKS);
 }
 END_TEST
 
@@ -378,8 +390,8 @@ confined_suite(void)
 	for (i = 0; i < NUM_PROCESSES * NUM_ACCESSES; i++) {
 		access = i % NUM_ACCESSES;
 		if (parts & accesses[access].parts &&
-		    processes[i / NUM_ACCESSES].confine !=
-		    accesses[access].needed_by)
+		    0 == (processes[i / NUM_ACCESSES].needs &
+		    accesses[access].need))
 			tcase_add_loop_test(tc_confined, test_confined_refuses,
 			    i, i + 1);
 	}

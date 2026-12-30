@@ -511,6 +511,9 @@ scenarios:
       - id: descriptor
         config: {intake: "<type>playlist</type><filename>/dev/fd/7</filename><stream_once>Yes</stream_once>"}
         run: "{ezstream} -vv -c {dir}/ezstream.xml 7<{dir}/list"
+      - id: outside
+        run: "in a container without {dir}/list, which is only its standard
+          input"
 
   - id: playlist-nothing-to-stream
     title: A pass that finds nothing to stream ends with exit 1, no spinning
@@ -2521,7 +2524,7 @@ scenarios:
 
   - id: confined-first
     title: A process is confined before it reads what others have written
-    refs: ["multi-output story 12, part 12c"]
+    refs: ["multi-output story 12, parts 12c and 12d"]
     status: expected
     config: "as in confinement"
     run: "trace what the process for tags opens and reads"
@@ -2533,6 +2536,10 @@ scenarios:
       - id: parser
         run: "trace the parser"
         expect: {notes: "the configuration, after it is confined"}
+      - id: programme
+        run: "trace the process that reads the playlist"
+        expect: {notes: "the settings, the playlist and the tracks, after it
+          is confined"}
       - id: watcher
         run: "trace the watcher"
         expect: {notes: "the worker's PID, after it is confined"}

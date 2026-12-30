@@ -23,11 +23,12 @@
  * Takes from the calling process what it doesn't need, as far as the system
  * can. Returns -1 if it failed and the process must end, which has been
  * logged. On Linux, it never must, and only confine_parser() logs what failed,
- * because it runs once.
+ * because the others fail the same way.
  */
 int	confine_watcher(void);
 int	confine_parser(void);
 int	confine_tags(const char *);
+int	confine_programme(void);
 
 /* What the system has for that, for users. Takes nothing away. */
 void	confine_describe(char *, size_t);

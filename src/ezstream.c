@@ -111,7 +111,8 @@ run_intake_(char *argv[])
 	struct streamer_peer	*streams;
 	int			 num, ret;
 
-	if (0 > playlist_init() ||
+	if (0 > confine_programme() ||
+	    0 > playlist_init() ||
 	    0 > (num = streamer_init(argv, &worker, &streams)))
 		return (ez_shutdown_(1));
 	log_set_verbosity(cfg_get_program_verbosity());

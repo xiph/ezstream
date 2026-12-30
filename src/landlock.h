@@ -22,8 +22,10 @@ int	landlock_find(void);
 
 /*
  * Refuses what the kernel's Landlock can, except reading these files and
- * directories, the log, and signals if they are allowed. Returns 1, 0 if the
- * system has no Landlock, or -1 with errno.
+ * directories, the log, and signals if they are allowed. NULL allows reading
+ * everything: no rule for a directory, not even for "/", covers a file that
+ * comes from outside a container. Returns 1, 0 if the system has no Landlock,
+ * or -1 with errno.
  */
 int	landlock_confine(const char *const [], int);
 
