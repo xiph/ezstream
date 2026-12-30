@@ -315,7 +315,11 @@ struct confine_part {
 
 static void	confine_(struct confine_part *, const char *const [],
 		    const unsigned short [], int);
-static void	confine_log_(const char *, const struct confine_part *);
+static int	confine_is_alone_(const struct confine_part *);
+static void	confine_log_(const char *, const char *,
+		    const struct confine_part *);
+static void	confine_log_alone_(const char *, const char *,
+		    const struct confine_part *);
 
 /* For Landlock, a file that replaces another one is a different one. */
 static void
@@ -339,8 +343,18 @@ confine_(struct confine_part *parts, const char *const readable[],
 	parts[1].error = errno;
 }
 
+/* Whatever else the system refuses, it refuses for every process. */
+static int
+confine_is_alone_(const struct confine_part *part)
+{
+	return (-2 == part->state || (0 > part->state &&
+	    (ENOMEM == part->error || EMFILE == part->error ||
+	    ENFILE == part->error)));
+}
+
 static void
-confine_log_(const char *stream, const struct confine_part *parts)
+confine_log_(const char *kind, const char *name,
+    const struct confine_part *parts)
 {
 	char	text[256] = "";
 	size_t	len;
@@ -360,10 +374,22 @@ confine_log_(const char *stream, const struct confine_part *parts)
 		    0 > parts[i].state ? strerror(parts[i].error) : "");
 	}
 	if (0 < num_failed)
-		log_warning("%s%s%sconfinement %s: %s",
-		    NULL != stream ? "stream: " : "",
-		    NULL != stream ? stream : "", NULL != stream ? ": " : "",
+		log_warning("%s%s%sconfinement %s: %s", kind, name,
+		    '\0' != name[0] ? ": " : "",
 		    0 < num_working ? "degraded" : "failed", text);
+}
+
+/* The parser warns about what fails for all of them, once for each start. */
+static void
+confine_log_alone_(const char *kind, const char *name,
+    const struct confine_part *parts)
+{
+	int	i, is_alone = 0;
+
+	for (i = 0; i < CONFINE_NUM_PARTS; i++)
+		is_alone |= confine_is_alone_(&parts[i]);
+	if (is_alone)
+		confine_log_(kind, name, parts);
 }
 
 int
@@ -391,6 +417,7 @@ confine_watcher(void)
 	struct confine_part		parts[CONFINE_NUM_PARTS];
 
 	confine_(parts, nothing, NULL, 1);
+	confine_log_alone_("", "", parts);
 
 	return (0);
 }
@@ -404,7 +431,7 @@ confine_parser(void)
 	struct confine_part		parts[CONFINE_NUM_PARTS];
 
 	confine_(parts, libraries, NULL, 0);
-	confine_log_(NULL, parts);
+	confine_log_("", "", parts);
 
 	return (0);
 }
@@ -416,6 +443,7 @@ confine_tags(const char *filename)
 	struct confine_part	parts[CONFINE_NUM_PARTS];
 
 	confine_(parts, track, NULL, 0);
+	confine_log_alone_("", filename, parts);
 
 	return (0);
 }
@@ -428,6 +456,7 @@ confine_programme(const char *config)
 	(void)config;
 	/* A playlist may name any file. */
 	confine_(parts, NULL, NULL, 0);
+	confine_log_alone_("", "", parts);
 
 	return (0);
 }
@@ -452,8 +481,7 @@ confine_stream(const char *name, cfg_server_t server)
 		ports[1] = (unsigned short)(ports[0] + 1);
 
 	confine_(parts, (const char *const *)paths.names, ports, 0);
-	if (-2 == parts[0].state)
-		confine_log_(name, parts);
+	confine_log_alone_("stream: ", name, parts);
 	confine_forget_paths_(&paths);
 
 	return (0);

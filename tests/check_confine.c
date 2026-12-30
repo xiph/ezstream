@@ -356,7 +356,7 @@ static int	may_read_(const char *);
 static void	again_(void);
 
 static struct {
-	int		landlock, ports_error, seccomp; /* 0, or the error */
+	int		landlock, file_error, ports_error, seccomp; /* or 0 */
 	int		num_rules, num_rulesets, num_lists, num_ports;
 	uint64_t	ports[MAX_PORTS];
 	uint64_t	fs, scoped;
@@ -411,6 +411,11 @@ system_(long number, ...)
 		ck_assert_int_lt(kernel.num_rules, MAX_RULES);
 		ck_assert_int_eq(fstat(rule.fd, &st), 0);
 		kernel.readable[kernel.num_rules++] = st.st_ino;
+		if (0 != kernel.file_error) {
+			va_end(ap);
+			errno = kernel.file_error;
+			return (-1);
+		}
 	}
 	va_end(ap);
 	if (0 != kernel.landlock) {
@@ -663,6 +668,60 @@ START_TEST(test_confine_failed)
 }
 END_TEST
 
+/*
+ * A rule that other processes don't have, and a lack of memory or descriptors,
+ * may concern one process alone.
+ */
+START_TEST(test_confine_failed_alone)
+{
+	static const struct {
+		int		(*process)(void);
+		const char	*name;
+		int		 has_files;
+	}	alone[] = {
+		{ confine_watcher, "", 0 },
+		{ tags_, TRACK ": ", 1 },
+		{ programme_, "", 0 },
+		{ stream_, "stream: radio: ", 1 }
+	};
+	static const int	errors[] = { ENOMEM, EMFILE, ENFILE };
+	const int		num = (int)(sizeof(alone) / sizeof(alone[0]));
+	const char		*name = alone[_i % num].name;
+	const int		error = errors[_i / num];
+	char			 text[512];
+
+	kernel.file_error = EINVAL;
+	ck_assert_int_eq(alone[_i % num].process(), 0);
+	(void)snprintf(text, sizeof(text),
+	    "%sconfinement degraded: Landlock: %s", name, strerror(EINVAL));
+	if (alone[_i % num].has_files)
+		ck_assert_str_eq(hooks_logged(), text);
+	else
+		ck_assert_ptr_eq(hooks_logged(), NULL);
+
+	kernel.file_error = 0;
+	kernel.landlock = error;
+	ck_assert_int_eq(alone[_i % num].process(), 0);
+	(void)snprintf(text, sizeof(text),
+	    "%sconfinement degraded: Landlock: %s", name, strerror(error));
+	ck_assert_str_eq(hooks_logged(), text);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_WARNING);
+
+	kernel.landlock = 0;
+	kernel.seccomp = error;
+	ck_assert_int_eq(alone[_i % num].process(), 0);
+	(void)snprintf(text, sizeof(text),
+	    "%sconfinement degraded: seccomp: %s", name, strerror(error));
+	ck_assert_str_eq(hooks_logged(), text);
+
+	kernel.landlock = error;
+	ck_assert_int_eq(alone[_i % num].process(), 0);
+	(void)snprintf(text, sizeof(text), "%sconfinement failed: Landlock: "
+	    "%s, seccomp: %s", name, strerror(error), strerror(error));
+	ck_assert_str_eq(hooks_logged(), text);
+}
+END_TEST
+
 START_TEST(test_confine_describe)
 {
 	static const struct {
@@ -910,6 +969,7 @@ confine_suite(void)
 	tcase_add_loop_test(tc_confine, test_confine_stream_failed, 0, 5);
 	tcase_add_test(tc_confine, test_confine_describe);
 	tcase_add_loop_test(tc_confine, test_confine_failed, 0, NUM_FAILURES);
+	tcase_add_loop_test(tc_confine, test_confine_failed_alone, 0, 12);
 	tcase_add_loop_test(tc_confine, test_confine_missing, 0, 4);
 #endif
 	suite_add_tcase(s, tc_confine);

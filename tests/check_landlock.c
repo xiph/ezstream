@@ -359,7 +359,7 @@ END_TEST
 
 /*
  * A file, the log, four places for lookups and three ports: the caller can
- * tell what only a process with ports asks for.
+ * tell the log's rule, which every process has, from the others.
  */
 START_TEST(test_landlock_rule_failed)
 {
@@ -371,7 +371,7 @@ START_TEST(test_landlock_rule_failed)
 	kernel.failing_rule = _i;
 	kernel.error = EINVAL;
 	ck_assert_int_eq(landlock_confine(readable, ports, 0),
-	    2 > _i ? -1 : -2);
+	    1 == _i ? -1 : -2);
 	ck_assert_int_eq(errno, EINVAL);
 	ck_assert_int_eq(kernel.num_rules + kernel.num_ports, _i + 1);
 	ck_assert_int_eq(kernel.is_restricted, 0);
@@ -443,7 +443,8 @@ START_TEST(test_landlock_failed)
 	if (0 == calls[_i])
 		kernel.abi = -1;
 	errno = 0;
-	ck_assert_int_eq(landlock_confine(readable, NULL, 0), -1);
+	ck_assert_int_eq(landlock_confine(readable, NULL, 0),
+	    SYS_landlock_add_rule == calls[_i] ? -2 : -1);
 	ck_assert_int_eq(errno, E2BIG);
 	ck_assert_int_eq(kernel.is_restricted, 0);
 	ck_assert_int_eq(hooks_next_fd(), fd);

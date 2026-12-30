@@ -26,7 +26,8 @@ int	landlock_find(void);
  * everything: no rule for a directory, not even for "/", covers a file that
  * comes from outside a container. If there are ports, up to a 0, servers there
  * can be looked up and connected to. Returns 1, 0 if the system has no
- * Landlock, or -1 with errno, or -2 if only the network was the reason.
+ * Landlock, or -1 with errno, or -2 if one of these files or ports was the
+ * reason.
  */
 int	landlock_confine(const char *const [], const unsigned short [], int);
 

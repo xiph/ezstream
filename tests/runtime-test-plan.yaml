@@ -2493,6 +2493,27 @@ scenarios:
         expect:
           log_contains: ["stream: default: confinement degraded: Landlock:
             Invalid argument"]
+      - id: watcher-alone
+        run: "the kernel has no memory for the confinement of the watcher
+          (ENOMEM), but for all others"
+        expect:
+          log_contains: ["confinement degraded: Landlock: Cannot allocate
+            memory"]
+      - id: tags-alone
+        run: "the same for the process that reads tags"
+        expect:
+          log_contains: ["{media}/A.ogg: confinement degraded: Landlock: Cannot
+            allocate memory", "the same for B.ogg"]
+      - id: programme-alone
+        run: "the same for the process that reads the playlist"
+        expect:
+          log_contains: ["confinement degraded: Landlock: Cannot allocate
+            memory"]
+      - id: stream-alone
+        run: "the same for a stream"
+        expect:
+          log_contains: ["stream: default: confinement degraded: Landlock:
+            Cannot allocate memory"]
 
   - id: confinement-openbsd
     title: On OpenBSD, ezstream's processes promise what they need, or end

@@ -224,7 +224,7 @@ landlock_apply_(int ruleset, const struct landlock_ruleset *handled,
 	for (i = 0; NULL != readable && NULL != readable[i]; i++)
 		if (0 > landlock_allow_(ruleset, readable[i],
 		    FS_READ_FILE | FS_READ_DIR))
-			return (-1);
+			return (-2);
 	if (FS_RESOLVE_UNIX & handled->fs && 0 > landlock_allow_log_(ruleset))
 		return (-1);
 	if (NULL != ports &&
