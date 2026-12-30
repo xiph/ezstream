@@ -56,6 +56,14 @@
 
 #define TRACK	BUILDDIR "/check_confine-track.ogg"
 #define FOLDER	BUILDDIR "/check_confine-folder"
+/* For unveil(2), a replaced file is the same one, for Landlock it isn't. */
+#ifdef HAVE_PROMISES
+# define FILES_BY_NAME		1
+# define CERT_IN(directory)	FOLDER directory "/cert.pem"
+#else
+# define FILES_BY_NAME		0
+# define CERT_IN(directory)	FOLDER directory
+#endif
 #define CONFIG	"/etc/radio.xml"
 #define PROGRAM "/usr/local/bin/ezstream"
 #define PIDFILE "/var/run/radio.pid"
@@ -704,13 +712,13 @@ START_TEST(test_confine_stream_certificates)
 		const char	*path, *readable[2];
 	}	certificates[] = {
 		{ cfg_server_set_ca_file, FOLDER "/real/cert.pem",
-		    { FOLDER "/real", FOLDER "/real" } },
+		    { CERT_IN("/real"), CERT_IN("/real") } },
 		{ cfg_server_set_client_cert, FOLDER "/real/cert.pem",
-		    { FOLDER "/real", FOLDER "/real" } },
+		    { CERT_IN("/real"), CERT_IN("/real") } },
 		{ cfg_server_set_ca_file, FOLDER "/link/cert.pem",
-		    { FOLDER "/link", FOLDER "/real" } },
+		    { CERT_IN("/link"), CERT_IN("/real") } },
 		{ cfg_server_set_client_cert, FOLDER "/link/cert.pem",
-		    { FOLDER "/link", FOLDER "/real" } },
+		    { CERT_IN("/link"), CERT_IN("/real") } },
 		{ cfg_server_set_ca_dir, FOLDER "/hashed",
 		    { FOLDER "/hashed", FOLDER "/real" } }
 	};
@@ -726,6 +734,8 @@ START_TEST(test_confine_stream_certificates)
 	ck_assert_int_eq(may_read_(certificates[_i].readable[1]), 1);
 	ck_assert_int_eq(may_read_(FOLDER), 0);
 	ck_assert_int_eq(may_read_(FOLDER "/other"), 0);
+	ck_assert_int_eq(may_read_(FOLDER "/real"), FILES_BY_NAME && 4 > _i ?
+	    0 : 1);
 }
 END_TEST
 
@@ -739,7 +749,7 @@ START_TEST(test_confine_stream_environment)
 
 	ck_assert_int_eq(setenv(names[_i], FOLDER "/real/cert.pem", 1), 0);
 	ck_assert_int_eq(stream_(), 0);
-	ck_assert_int_eq(may_read_(FOLDER "/real"), 1);
+	ck_assert_int_eq(may_read_(CERT_IN("/real")), 1);
 	ck_assert_int_eq(may_read_(FOLDER "/link"), 0);
 	again_();
 

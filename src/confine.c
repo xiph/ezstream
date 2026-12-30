@@ -47,6 +47,7 @@ struct confine_paths {
 
 static void	confine_add_(struct confine_paths *, const char *);
 static void	confine_add_around_(struct confine_paths *, const char *);
+static void	confine_add_file_(struct confine_paths *, const char *);
 static void	confine_add_path_(struct confine_paths *, const char *);
 static void	confine_add_variable_(struct confine_paths *, const char *);
 static void	confine_find_paths_(struct confine_paths *,
@@ -85,7 +86,7 @@ confine_add_path_(struct confine_paths *paths, const char *path)
 	char		 file[PATH_MAX];
 
 	if (NULL == dir) {
-		confine_add_around_(paths, path);
+		confine_add_file_(paths, path);
 		return;
 	}
 	confine_add_(paths, path);
@@ -160,6 +161,18 @@ static int	confine_fail_(const char *, const char *);
 static int	confine_unveil_(const char *, const char *, const char *);
 static int	confine_pledge_(const char *, const char *);
 static int	confine_hide_(const char *);
+
+/* unveil(2) remembers a file by its name, so it may be replaced. */
+static void
+confine_add_file_(struct confine_paths *paths, const char *file)
+{
+	char	real[PATH_MAX];
+
+	if (NULL == realpath(file, real))
+		return;
+	confine_add_(paths, file);
+	confine_add_(paths, real);
+}
 
 static int
 confine_fail_(const char *stream, const char *call)
@@ -291,6 +304,13 @@ struct confine_part {
 static void	confine_(struct confine_part *, const char *const [],
 		    const unsigned short [], int);
 static void	confine_log_(const char *, const struct confine_part *);
+
+/* For Landlock, a file that replaces another one is a different one. */
+static void
+confine_add_file_(struct confine_paths *paths, const char *file)
+{
+	confine_add_around_(paths, file);
+}
 
 static void
 confine_(struct confine_part *parts, const char *const readable[],
