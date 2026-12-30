@@ -30,6 +30,7 @@
 
 #include "cfg.h"
 #include "cmdline.h"
+#include "confine.h"
 #include "playlist.h"
 #include "util.h"
 
@@ -78,6 +79,7 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 	const char	*playlistFile = NULL;
 	unsigned int	 verbosity = 0;
 	const char	*err_str;
+	char		 confinement[256];
 
 	(void)cfg_set_program_name(util_get_progname(argv[0]), NULL);
 
@@ -127,8 +129,9 @@ cmdline_parse(int argc, char *argv[], int *ret_p)
 			playlistFile = optarg;
 			break;
 		case OPT_VERSION:
-			fprintf(stdout, "%s version %s\n",
-			    PACKAGE_NAME, PACKAGE_VERSION);
+			confine_describe(confinement, sizeof(confinement));
+			fprintf(stdout, "%s version %s (confinement %s)\n",
+			    PACKAGE_NAME, PACKAGE_VERSION, confinement);
 			*ret_p = 0;
 			return (-1);
 		case OPT_VERBOSE:

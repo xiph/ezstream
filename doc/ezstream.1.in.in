@@ -91,7 +91,17 @@ will exit.
 .It Fl V
 Print the
 .Nm
-version number and exit.
+version number and the status of its confinement, and exit.
+The status is
+.Ar enabled ,
+.Ar degraded ,
+.Ar failed ,
+.Ar disabled
+.Pq at build time ,
+or
+.Ar n/a
+.Pq not supported by the system .
+External programs are never confined.
 .It Fl v
 Increase logging verbosity.
 May be used up to three times to also include debug logging output.

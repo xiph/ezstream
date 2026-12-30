@@ -87,6 +87,25 @@ If needed, verbose configuration error messages can be found in the
 When working on a fresh checkout from source control, the `autogen.sh` script
 must be run first.
 
+## Confinement
+
+Ezstream confines some of its own processes to what they need, with Landlock
+and seccomp on Linux, and pledge and unveil on OpenBSD. External programs are
+not confined.
+
+On Linux, `configure` warns about missing parts. Ezstream works without them.
+They require:
+
+ - Linux 5.13 or newer, with
+   [Landlock enabled](https://docs.kernel.org/userspace-api/landlock.html#kernel-support)
+ - current kernel headers
+ - an x86-64, ARM, or 64-bit RISC-V processor
+
+Use `./configure --without-confinement` to disable it at build time.
+
+If ezstream logs that its confinement is degraded or has failed, please report
+it.
+
 
 # Usage
 

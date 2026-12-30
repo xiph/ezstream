@@ -249,24 +249,38 @@ AC_ARG_WITH([confinement],
 	[AS_HELP_STRING([--without-confinement],
 		[do not restrict ezstream's processes (default with --with-asan)])],
 	[want_confinement="${withval}"], [])
+AS_IF([test x"${want_confinement}" = "xno"], [
+	AC_DEFINE([WITHOUT_CONFINEMENT], [1],
+		[Define to 1 to leave ezstream's processes unrestricted.])
+])
 
-seccomp_arch="no"
+confinement="No"
+landlock_lacks=""
+seccomp_lacks=""
 if test x"${want_confinement}" != "xno"; then
 	AC_CHECK_FUNCS([pledge unveil])
+	AS_IF([test x"${ac_cv_func_pledge}${ac_cv_func_unveil}" = "xyesyes"],
+		[confinement="pledge, unveil"])
 
-	AC_CHECK_DECL([SYS_landlock_create_ruleset], [
-		AC_DEFINE([HAVE_LANDLOCK], [1],
-			[Define to 1 if the system knows the calls of Landlock.])
-	], [], [#include <sys/syscall.h>])
+	case "${host_os}" in
+	linux*)
+		AC_CHECK_DECL([SYS_landlock_create_ruleset], [
+			AC_DEFINE([HAVE_LANDLOCK], [1],
+				[Define to 1 if the system knows the calls of Landlock.])
+		], [landlock_lacks="system headers are too old"],
+			[#include <sys/syscall.h>])
 
-	AC_MSG_CHECKING([for the processor's name for seccomp])
-	for _arch in \
-	    "X86_64 defined(__x86_64__) && !defined(__ILP32__)" \
-	    "AARCH64 defined(__AARCH64EL__) && defined(__LP64__)" \
-	    "ARM defined(__ARM_EABI__) && defined(__ARMEL__)" \
-	    "RISCV64 defined(__riscv) && defined(__LP64__)"
-	do
-		AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+		seccomp_lacks="not supported on this processor"
+		AC_CHECK_HEADERS([linux/audit.h linux/filter.h linux/seccomp.h],
+			[], [seccomp_lacks="kernel headers are missing"])
+		AC_MSG_CHECKING([for the processor's name for seccomp])
+		for _arch in \
+		    "X86_64 defined(__x86_64__) && !defined(__ILP32__)" \
+		    "AARCH64 defined(__AARCH64EL__) && defined(__LP64__)" \
+		    "ARM defined(__ARM_EABI__) && defined(__ARMEL__)" \
+		    "RISCV64 defined(__riscv) && defined(__LP64__)"
+		do
+			AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -274,14 +288,65 @@ if test x"${want_confinement}" != "xno"; then
 #if !(${_arch#* })
 # error
 #endif
-]], [[return (AUDIT_ARCH_${_arch%% *} == PR_SET_SECCOMP);]])],
-			[seccomp_arch="AUDIT_ARCH_${_arch%% *}"], [])
-	done
-	AC_MSG_RESULT([${seccomp_arch}])
-	AS_IF([test x"${seccomp_arch}" != "xno"], [
-		AC_DEFINE_UNQUOTED([SECCOMP_ARCH], [${seccomp_arch}],
-			[Define to the processor's name in linux/audit.h to use seccomp.])
-	])
+]], [[return (AUDIT_ARCH_${_arch%% *} == PR_SET_SECCOMP);]])], [
+				seccomp_arch="AUDIT_ARCH_${_arch%% *}"
+				seccomp_lacks=""
+				break
+			], [seccomp_arch="unknown"])
+		done
+		AC_MSG_RESULT([${seccomp_arch}])
+		AS_IF([test -z "${seccomp_lacks}"], [
+			AC_DEFINE_UNQUOTED([SECCOMP_ARCH], [${seccomp_arch}],
+				[Define to the processor's name in linux/audit.h to use seccomp.])
+		])
+
+		AC_RUN_IFELSE([AC_LANG_SOURCE([[
+#include <sys/types.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#ifdef SECCOMP_ARCH
+# include <linux/seccomp.h>
+#endif
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int
+main(void)
+{
+	FILE	*file = fopen("conftest.lacks", "w");
+
+	if (!file)
+		return (1);
+#ifdef HAVE_LANDLOCK
+	if (0 > syscall(SYS_landlock_create_ruleset, (void *)0, (size_t)0, 1U))
+		fprintf(file, "Landlock: %s\n", EOPNOTSUPP == errno ?
+		    "turned off in this kernel" : ENOSYS == errno ?
+		    "not in this kernel" : strerror(errno));
+#endif
+#ifdef SECCOMP_ARCH
+	(void)prctl(PR_SET_SECCOMP, (unsigned long)SECCOMP_MODE_FILTER,
+	    (void *)0, 0UL, 0UL);
+	if (EFAULT != errno)
+		fprintf(file, "seccomp: %s\n", EINVAL == errno ?
+		    "not in this kernel" : strerror(errno));
+#endif
+	return (0 != fclose(file));
+}
+]])], [
+			test -n "${landlock_lacks}" ||
+			    landlock_lacks="$(sed -n 's/^Landlock: //p' conftest.lacks)"
+			test -n "${seccomp_lacks}" ||
+			    seccomp_lacks="$(sed -n 's/^seccomp: //p' conftest.lacks)"
+		], [], [:])
+
+		case "${landlock_lacks:+x}-${seccomp_lacks:+x}" in
+		-)	confinement="Landlock, seccomp" ;;
+		-x)	confinement="Landlock" ;;
+		x-)	confinement="seccomp" ;;
+		esac
+		;;
+	esac
 fi
 
 
@@ -327,7 +392,13 @@ ${PACKAGE_STRING} has been configured successfully.
 Configuration:
     Charset conversion support ......... : ${use_iconv}
     imsg implementation ................ : ${use_imsg}
+    Confinement ........................ : ${confinement}
     Prefix ............................. : ${prefix}
     AddressSanitizer (for debugging) ... : ${want_asan}
 
 __EOT
+
+AS_IF([test -n "${landlock_lacks}"],
+	[AC_MSG_WARN([confinement: Landlock: ${landlock_lacks}])])
+AS_IF([test -n "${seccomp_lacks}"],
+	[AC_MSG_WARN([confinement: seccomp: ${seccomp_lacks}])])

@@ -84,6 +84,12 @@ confine_tags(const char *filename)
 {
 	return (confine_("stdio rpath wpath", filename));
 }
+
+void
+confine_describe(char *text, size_t size)
+{
+	(void)snprintf(text, size, "enabled: pledge, unveil");
+}
 #else
 # define CONFINE_NUM_PARTS	2
 
@@ -172,4 +178,53 @@ confine_tags(const char *filename)
 
 	return (0);
 }
+
+# ifdef WITHOUT_CONFINEMENT
+void
+confine_describe(char *text, size_t size)
+{
+	(void)snprintf(text, size, "disabled");
+}
+# else
+void
+confine_describe(char *text, size_t size)
+{
+	struct confine_part	parts[CONFINE_NUM_PARTS];
+	const char		*detail, *error;
+	size_t			 len;
+	int			 i, num_working = 0, num_failed = 0;
+
+	parts[0].name = "Landlock";
+	parts[0].state = landlock_find();
+	parts[0].error = errno;
+	parts[1].name = "seccomp";
+	parts[1].state = seccomp_find();
+	parts[1].error = errno;
+	for (i = 0; i < CONFINE_NUM_PARTS; i++) {
+		num_working += 0 < parts[i].state;
+		num_failed += 0 > parts[i].state;
+	}
+	if (0 == num_working && 0 == num_failed) {
+		(void)snprintf(text, size, "n/a");
+		return;
+	}
+
+	(void)snprintf(text, size, "%s:", 0 == num_working ? "failed" :
+	    CONFINE_NUM_PARTS > num_working ? "degraded" : "enabled");
+	for (i = 0; i < CONFINE_NUM_PARTS; i++) {
+		detail = error = "";
+		if (0 == parts[i].state)
+			detail = " missing";
+		else if (0 > parts[i].state && 0 < num_working)
+			detail = " failed";
+		else if (0 > parts[i].state) {
+			detail = ": ";
+			error = strerror(parts[i].error);
+		}
+		len = strlen(text);
+		(void)snprintf(text + len, size - len, "%s %s%s%s",
+		    0 < i ? "," : "", parts[i].name, detail, error);
+	}
+}
+# endif /* WITHOUT_CONFINEMENT */
 #endif /* HAVE_PLEDGE && HAVE_UNVEIL */

@@ -154,7 +154,7 @@ static int	may_read_(const char *);
 
 static struct {
 	int		landlock, seccomp;	/* 0, or the error */
-	int		num_rules, num_lists;
+	int		num_rules, num_rulesets, num_lists;
 	uint64_t	scoped;
 	ino_t		readable[MAX_RULES];
 	unsigned short	len;
@@ -176,6 +176,7 @@ system_(long number, ...)
 	if (SYS_landlock_create_ruleset == number) {
 		data = va_arg(ap, const void *);
 		if (NULL != data) {
+			kernel.num_rulesets++;
 			memcpy(rights, data, sizeof(rights));
 			kernel.scoped = rights[2];
 		}
@@ -320,6 +321,53 @@ START_TEST(test_confine_failed)
 }
 END_TEST
 
+START_TEST(test_confine_describe)
+{
+	static const struct {
+		int		 landlock, seccomp;
+		const char	*text;
+		int		 first_error;
+		const char	*rest;
+		int		 second_error;
+	}	answers[] = {
+		{ 0, 0, "enabled: Landlock, seccomp", 0, "", 0 },
+		{ ENOSYS, 0, "degraded: Landlock missing, seccomp", 0, "", 0 },
+		{ EOPNOTSUPP, 0, "degraded: Landlock missing, seccomp", 0, "",
+		    0 },
+		{ EPERM, 0, "degraded: Landlock failed, seccomp", 0, "", 0 },
+		{ 0, EINVAL, "degraded: Landlock, seccomp missing", 0, "", 0 },
+		{ 0, EPERM, "degraded: Landlock, seccomp failed", 0, "", 0 },
+		{ EPERM, EINVAL, "failed: Landlock: ", EPERM,
+		    ", seccomp missing", 0 },
+		{ ENOSYS, EPERM, "failed: Landlock missing", 0, ", seccomp: ",
+		    EPERM },
+		{ EPERM, EACCES, "failed: Landlock: ", EPERM, ", seccomp: ",
+		    EACCES },
+		{ ENOSYS, EINVAL, "n/a", 0, "", 0 }
+	};
+	size_t	i;
+	int	a, b;
+	char	expected[512], text[512];
+
+	for (i = 0; i < sizeof(answers) / sizeof(answers[0]); i++) {
+		a = answers[i].first_error;
+		b = answers[i].second_error;
+		(void)snprintf(expected, sizeof(expected), "%s%s",
+		    answers[i].text, a ? strerror(a) : "");
+		(void)snprintf(expected + strlen(expected),
+		    sizeof(expected) - strlen(expected), "%s%s",
+		    answers[i].rest, b ? strerror(b) : "");
+		kernel.landlock = answers[i].landlock;
+		kernel.seccomp = answers[i].seccomp;
+		confine_describe(text, sizeof(text));
+		ck_assert_str_eq(text, expected);
+	}
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	ck_assert_int_eq(kernel.num_rulesets, 0);
+	ck_assert_int_eq(kernel.num_lists, 0);
+}
+END_TEST
+
 START_TEST(test_confine_missing)
 {
 	static const struct {
@@ -345,6 +393,24 @@ START_TEST(test_confine_works)
 }
 END_TEST
 
+#ifndef HAVE_BOTH
+START_TEST(test_confine_describe_other)
+{
+	char	text[512];
+
+	confine_describe(text, sizeof(text));
+# if defined(WITHOUT_CONFINEMENT)
+	ck_assert_str_eq(text, "disabled");
+# elif defined(HAVE_PROMISES)
+	ck_assert_str_eq(text, "enabled: pledge, unveil");
+	ck_assert_ptr_eq(kernel.promises, NULL);
+# elif !defined(HAVE_LANDLOCK) && !defined(SECCOMP_ARCH)
+	ck_assert_str_eq(text, "n/a");
+# endif
+}
+END_TEST
+#endif
+
 #ifdef HAVE_BOTH
 /* The log reads the time zone, which may be out of reach later. */
 START_TEST(test_confine_time_zone)
@@ -369,6 +435,9 @@ confine_suite(void)
 	tc_confine = tcase_create("Confine");
 	tcase_add_checked_fixture(tc_confine, setup_checked, teardown_checked);
 	tcase_add_loop_test(tc_confine, test_confine_works, 0, 3);
+#ifndef HAVE_BOTH
+	tcase_add_test(tc_confine, test_confine_describe_other);
+#endif
 #ifdef HAVE_PROMISES
 	tcase_add_loop_test(tc_confine, test_confine_promises, 0, 3);
 	tcase_add_loop_test(tc_confine, test_confine_pledge_failed, 0, 3);
@@ -379,6 +448,7 @@ confine_suite(void)
 	tcase_add_test(tc_confine, test_confine_watcher);
 	tcase_add_test(tc_confine, test_confine_parser);
 	tcase_add_test(tc_confine, test_confine_tags);
+	tcase_add_test(tc_confine, test_confine_describe);
 	tcase_add_loop_test(tc_confine, test_confine_failed, 0, NUM_FAILURES);
 	tcase_add_loop_test(tc_confine, test_confine_missing, 0, 4);
 #endif

@@ -17,6 +17,8 @@
 #ifndef EZ_CONFINE_H
 #define EZ_CONFINE_H
 
+#include <sys/types.h>
+
 /*
  * Takes from the calling process what it doesn't need, as far as the system
  * can. Returns -1 if it failed and the process must end, which has been
@@ -26,5 +28,8 @@
 int	confine_watcher(void);
 int	confine_parser(void);
 int	confine_tags(const char *);
+
+/* What the system has for that, for users. Takes nothing away. */
+void	confine_describe(char *, size_t);
 
 #endif /* EZ_CONFINE_H */

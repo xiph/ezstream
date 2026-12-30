@@ -15,6 +15,7 @@
 
 #include "cfg.h"
 #include "cmdline.h"
+#include "confine.h"
 
 #define TEST_FILE	BUILDDIR "/check_cmdline-file"
 #define NUM_ENTRIES	100
@@ -245,9 +246,15 @@ END_TEST
 
 START_TEST(test_version)
 {
+	char	confinement[256], expected[512];
+
+	confine_describe(confinement, sizeof(confinement));
+	(void)snprintf(expected, sizeof(expected),
+	    PACKAGE_NAME " version " PACKAGE_VERSION " (confinement %s)\n",
+	    confinement);
 	ck_assert_int_eq(parse_("-V", NULL, "/dev/null"), -1);
 	ck_assert_int_eq(exit_status, 0);
-	ck_assert_str_eq(out, PACKAGE_NAME " version " PACKAGE_VERSION "\n");
+	ck_assert_str_eq(out, expected);
 	ck_assert_str_eq(err, "");
 }
 END_TEST

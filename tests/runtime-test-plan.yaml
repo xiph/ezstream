@@ -2431,44 +2431,60 @@ scenarios:
     status: expected
     config: {intake: "<type>playlist</type><filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
     files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
-    run: "on a system with Landlock and seccomp; the variants imitate others"
+    run: "on a system with Landlock and seccomp, after ezstream -V; the
+      variants imitate others"
     expect:
       exit: 0
       log_absent: ["confinement"]
       notes: "ezstream plays both tracks every time, and warns at most once.
-        What the processes can still reach is tried in the harness
-        (tools/reach.py), also on real kernels."
+        -V says \"confinement enabled: Landlock, seccomp\". What the processes
+        can still reach is tried in the harness (tools/reach.py), also on real
+        kernels."
     variants:
       - id: landlock-off
         run: "Landlock is turned off (EOPNOTSUPP)"
-        expect: {log_absent: ["confinement"]}
+        expect:
+          log_absent: ["confinement"]
+          notes: "-V: degraded: Landlock missing, seccomp"
       - id: landlock-missing
         run: "the kernel doesn't have Landlock (ENOSYS)"
-        expect: {log_absent: ["confinement"]}
+        expect:
+          log_absent: ["confinement"]
+          notes: "-V: degraded: Landlock missing, seccomp"
       - id: landlock-failed
         run: "the system refuses Landlock's calls (EPERM)"
         expect:
           log_contains: ["confinement degraded: Landlock: Operation not
             permitted"]
+          notes: "-V: degraded: Landlock failed, seccomp"
       - id: seccomp-missing
         run: "the kernel doesn't have seccomp (EINVAL)"
-        expect: {log_absent: ["confinement"]}
+        expect:
+          log_absent: ["confinement"]
+          notes: "-V: degraded: Landlock, seccomp missing"
       - id: seccomp-failed
         run: "the system refuses a list of calls (EPERM)"
         expect:
           log_contains: ["confinement degraded: seccomp: Operation not
             permitted"]
+          notes: "-V: degraded: Landlock, seccomp failed"
       - id: failed
         run: "it refuses Landlock's calls and doesn't have seccomp"
         expect:
           log_contains: ["confinement failed: Landlock: Operation not
             permitted, seccomp missing"]
+          notes: "-V: failed: Landlock: Operation not permitted, seccomp
+            missing"
       - id: both-missing
         run: "the kernel has neither"
-        expect: {log_absent: ["confinement"]}
+        expect:
+          log_absent: ["confinement"]
+          notes: "-V: n/a"
       - id: disabled
         run: "ezstream is built --without-confinement"
-        expect: {log_absent: ["confinement"]}
+        expect:
+          log_absent: ["confinement"]
+          notes: "-V: disabled"
 
   - id: confinement-openbsd
     title: On OpenBSD, ezstream's processes promise what they need, or end
