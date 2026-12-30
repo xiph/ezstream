@@ -15,6 +15,10 @@
 #ifndef EZ_UTIL_PRIVATE_H
 #define EZ_UTIL_PRIVATE_H
 
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif /* HAVE_CONFIG_H */
+
 #include <sys/types.h>
 #include <sys/stat.h>
 
