@@ -60,7 +60,10 @@
 #define NUM_PROGRAMS	((int)STREAMER_ENCODER + NUM_STREAMS)
 #define TEST_TIMEOUT_S	180
 #define CLOCK_MS	100000LL	/* when a script begins */
-#define PREFIX		"check_intake-"
+#define NUM_PARTS	4	/* programs, each with -DPART=... */
+#define NAME_(part)	"check_intake-" #part "-"
+#define NAME(part)	NAME_(part)
+#define PREFIX		NAME(PART)
 #define LIST		BUILDDIR "/" PREFIX "list.m3u"
 #define TAGGED		BUILDDIR "/" PREFIX "tagged.mp3"
 #define LINK		BUILDDIR "/" PREFIX "link.mp3"
@@ -7017,24 +7020,25 @@ static const struct {
 	int		 can_join;	/* because a track tells the rate */
 	long		 waits_at;	/* the first stream, or 0 */
 	long		 tags_ms;
+	int		 part;		/* each takes about as long */
 } setups[] = {
-	{ "stdin", "ignored", 0, NULL, NULL, 6, 0, 0, 0, 0, 0 },
-	{ "stdin", "ignored", 1, NULL, NULL, 8, 0, 0, 0, 0, 0 },
-	{ "stdin", "ignored", 1, "2", NULL, 8, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, NULL, 8, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 9000, 0, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 1, 0, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 1, 0, 0 },
-	{ "playlist", LIST, 1, NULL, "cf", 15, 0, 0, 1, 0, 0 },
-	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0, 0 },
-	{ "program", "/some/pick", 1, NULL, "ff", 14, 0, 0, 0, 4500, 0 },
-	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 4500, 0 },
-	{ "playlist", LIST, 1, NULL, "fc", 14, 0, 0, 0, 0, 0 },
-	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200 }
+	{ "stdin", "ignored", 0, NULL, NULL, 6, 0, 0, 0, 0, 0, 1 },
+	{ "stdin", "ignored", 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
+	{ "stdin", "ignored", 1, "2", NULL, 8, 0, 0, 0, 0, 0, 1 },
+	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 0, 1 },
+	{ "playlist", LIST, 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
+	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0, 0, 1 },
+	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0, 0, 1 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 0, 0, 2 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 9000, 0, 0, 0, 0, 2 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 1, 0, 0, 0, 3 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 1, 0, 0, 3 },
+	{ "playlist", LIST, 1, NULL, "cf", 15, 0, 0, 1, 0, 0, 1 },
+	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
+	{ "program", "/some/pick", 1, NULL, "ff", 14, 0, 0, 0, 4500, 0, 4 },
+	{ "playlist", LIST, 1, NULL, "ff", 14, 0, 0, 0, 4500, 0, 4 },
+	{ "playlist", LIST, 1, NULL, "fc", 14, 0, 0, 0, 0, 0, 4 },
+	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200, 1 }
 };
 
 #define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
@@ -7978,6 +7982,18 @@ pair_matters_(int first, int second)
 	    !setups[pair_setup].can_join));
 }
 
+/* Or no program would try it. */
+START_TEST(test_intake_every_setup_has_a_part)
+{
+	int	i;
+
+	for (i = 0; i < NUM_SETUPS; i++) {
+		ck_assert_int_ge(setups[i].part, 1);
+		ck_assert_int_le(setups[i].part, NUM_PARTS);
+	}
+}
+END_TEST
+
 START_TEST(test_intake_event_pairs)
 {
 	const int	is_late = 0 < setups[_i].waits_at;
@@ -8021,17 +8037,9 @@ START_TEST(test_intake_event_pairs)
 }
 END_TEST
 
-Suite *
-intake_suite(void)
+static void
+add_others_(TCase *tc_intake)
 {
-	Suite	*s;
-	TCase	*tc_intake;
-
-	s = suite_create("Intake");
-
-	tc_intake = tcase_create("Intake");
-	tcase_add_checked_fixture(tc_intake, setup_checked, teardown_checked);
-	tcase_set_timeout(tc_intake, TEST_TIMEOUT_S);
 	tcase_add_test(tc_intake, test_intake_reports);
 	tcase_add_test(tc_intake, test_intake_playlist);
 	tcase_add_test(tc_intake, test_intake_shuffle);
@@ -8174,7 +8182,27 @@ intake_suite(void)
 	tcase_add_test(tc_intake, test_intake_streams_usr2);
 	tcase_add_test(tc_intake, test_intake_streams_give_up);
 	tcase_add_test(tc_intake, test_intake_streams_end_unread);
-	tcase_add_loop_test(tc_intake, test_intake_event_pairs, 0, NUM_SETUPS);
+	tcase_add_test(tc_intake, test_intake_every_setup_has_a_part);
+}
+
+Suite *
+intake_suite(void)
+{
+	Suite	*s;
+	TCase	*tc_intake;
+	int	 i;
+
+	s = suite_create("Intake");
+
+	tc_intake = tcase_create("Intake");
+	tcase_add_checked_fixture(tc_intake, setup_checked, teardown_checked);
+	tcase_set_timeout(tc_intake, TEST_TIMEOUT_S);
+	if (1 == PART)
+		add_others_(tc_intake);
+	for (i = 0; i < NUM_SETUPS; i++)
+		if (PART == setups[i].part)
+			tcase_add_loop_test(tc_intake, test_intake_event_pairs,
+			    i, i + 1);
 	suite_add_tcase(s, tc_intake);
 
 	return (s);

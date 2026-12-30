@@ -16,6 +16,9 @@ TESTS		 = \
 	check_control \
 	check_imsg \
 	check_intake \
+	check_intake_2 \
+	check_intake_3 \
+	check_intake_4 \
 	check_landlock \
 	check_log \
 	check_mdata \
@@ -105,9 +108,24 @@ check_imsg_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_imsg_LDADD = $(check_imsg_DEPENDENCIES) @CHECK_LIBS@
 
 check_intake_SOURCES = check_intake.c hooks.c hooks.h script.c script.h
-check_intake_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_intake_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS -DPART=1
 check_intake_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_intake_LDADD = $(check_intake_DEPENDENCIES) @CHECK_LIBS@
+
+check_intake_2_SOURCES = $(check_intake_SOURCES)
+check_intake_2_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS -DPART=2
+check_intake_2_DEPENDENCIES = $(check_intake_DEPENDENCIES)
+check_intake_2_LDADD = $(check_intake_LDADD)
+
+check_intake_3_SOURCES = $(check_intake_SOURCES)
+check_intake_3_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS -DPART=3
+check_intake_3_DEPENDENCIES = $(check_intake_DEPENDENCIES)
+check_intake_3_LDADD = $(check_intake_LDADD)
+
+check_intake_4_SOURCES = $(check_intake_SOURCES)
+check_intake_4_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS -DPART=4
+check_intake_4_DEPENDENCIES = $(check_intake_DEPENDENCIES)
+check_intake_4_LDADD = $(check_intake_LDADD)
 
 check_landlock_SOURCES = check_landlock.c hooks.c hooks.h
 check_landlock_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
