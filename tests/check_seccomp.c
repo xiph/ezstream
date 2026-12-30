@@ -20,6 +20,7 @@
 
 #include "compat.h"
 
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -60,7 +61,7 @@ static uint32_t 	call_(long, uint64_t, uint64_t, uint64_t);
 
 static struct {
 	int			query_error, failing, error, no_new_privs;
-	int			log_error;
+	int			log_error, num_connects;
 	unsigned short		len;
 	struct sock_filter	filter[MAX_FILTER];
 }	kernel;
@@ -112,6 +113,7 @@ connect_(int fd, const struct sockaddr *address, socklen_t len)
 	socklen_t		type_len = sizeof(int);
 	int			type;
 
+	kernel.num_connects++;
 	ck_assert_uint_eq(len, sizeof(un));
 	memcpy(&un, address, sizeof(un));
 	ck_assert_int_eq(un.sun_family, AF_UNIX);
@@ -298,6 +300,26 @@ START_TEST(test_seccomp_sockets)
 }
 END_TEST
 
+/* Without a descriptor, nobody can ask which kind of socket the log has. */
+START_TEST(test_seccomp_no_socket)
+{
+	struct rlimit	limit, none;
+
+	kernel.log_error = EPROTOTYPE;
+	ck_assert_int_eq(getrlimit(RLIMIT_NOFILE, &limit), 0);
+	none = limit;
+	none.rlim_cur = (rlim_t)hooks_next_fd();
+	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &none), 0);
+	ck_assert_int_eq(seccomp_confine(0), 1);
+	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &limit), 0);
+	ck_assert_int_eq(kernel.num_connects, 0);
+	ck_assert_uint_eq(call_(SYS_socket, AF_UNIX, SOCK_DGRAM, 0),
+	    SECCOMP_RET_ALLOW);
+	ck_assert_uint_eq(call_(SYS_socket, AF_UNIX, SOCK_STREAM, 0),
+	    REFUSED);
+}
+END_TEST
+
 static const long	signals[] = {
 	SYS_kill, SYS_tkill, SYS_tgkill, SYS_rt_sigqueueinfo,
 	SYS_rt_tgsigqueueinfo
@@ -384,6 +406,7 @@ seccomp_suite(void)
 	tcase_add_test(tc_seccomp, test_seccomp_other_numbers);
 	tcase_add_test(tc_seccomp, test_seccomp_open);
 	tcase_add_loop_test(tc_seccomp, test_seccomp_sockets, 0, 3);
+	tcase_add_test(tc_seccomp, test_seccomp_no_socket);
 	tcase_add_loop_test(tc_seccomp, test_seccomp_signals, 0, NUM_SIGNALS);
 	tcase_add_loop_test(tc_seccomp, test_seccomp_signals_to_others, 0,
 	    NUM_SIGNALS);

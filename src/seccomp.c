@@ -166,8 +166,8 @@ seccomp_log_type_(void)
 	memset(&log, 0, sizeof(log));
 	log.sun_family = AF_UNIX;
 	(void)strlcpy(log.sun_path, _PATH_LOG, sizeof(log.sun_path));
-	is_stream = 0 > seccomp_libc.connect(fd, (struct sockaddr *)&log,
-	    sizeof(log)) && EPROTOTYPE == errno;
+	is_stream = 0 <= fd && 0 > seccomp_libc.connect(fd,
+	    (struct sockaddr *)&log, sizeof(log)) && EPROTOTYPE == errno;
 	(void)close(fd);
 
 	return (is_stream ? SOCK_STREAM : SOCK_DGRAM);
