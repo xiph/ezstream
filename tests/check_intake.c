@@ -712,7 +712,9 @@ act_as_worker_(const char *what)
 	else if (0 == strcmp(what, "decoder closes")) {
 		ck_assert_int_eq(close(raw_output), 0);
 		raw_output = -1;
-	} else if (0 == strcmp(what, "stopped"))
+	} else if (0 == strcmp(what, "encoders recover"))
+		encoder_status = 0;
+	else if (0 == strcmp(what, "stopped"))
 		is_stopped = 1;
 	else if (0 == strcmp(what, "continues")) {
 		is_stopped = 0;
@@ -5501,6 +5503,31 @@ START_TEST(test_intake_kinds_encoder_fails)
 }
 END_TEST
 
+START_TEST(test_intake_kinds_encoder_fails_once)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "2000", "2 ended at 2000" },
+		{ "2500", "encoders recover" },
+		{ "3000", "ended at 3000" },
+		{ "5000", "2 ended at 5000" },
+		{ "skip", "ended at 13100" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cr");
+	write_list_("abc");
+	encoder_status = 256;
+	run_through_(steps);
+	ck_assert_int_eq(count_(" log 4: encoder exited with code 1: "), 1);
+	expect_part_("< track [   2/3   ] " PREFIX "b b at 3000\n");
+	expect_part_("5000 > 2 ended at 5000\n13000" CUT(CFG_DEFAULT));
+	expect_part_("< track [   3/3   ] " PREFIX "c c at 13100\n");
+}
+END_TEST
+
 /* It fails while a metadata program hangs. */
 START_TEST(test_intake_kinds_encoder_fails_meanwhile)
 {
@@ -8136,6 +8163,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_kinds_late_next_to_another);
 	tcase_add_test(tc_intake, test_intake_kinds_no_decoder);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails);
+	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails_once);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails_meanwhile);
 	tcase_add_test(tc_intake, test_intake_kinds_start);
 	tcase_add_test(tc_intake, test_intake_streams_start);
