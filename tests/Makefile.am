@@ -12,6 +12,7 @@ TESTS		 = \
 	check_child \
 	check_cmdline \
 	check_confine \
+	check_confined \
 	check_control \
 	check_imsg \
 	check_intake \
@@ -89,6 +90,10 @@ check_confine_SOURCES = check_confine.c hooks.c hooks.h
 check_confine_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_confine_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_confine_LDADD = $(check_confine_DEPENDENCIES) @CHECK_LIBS@
+
+check_confined_SOURCES = check_confined.c
+check_confined_DEPENDENCIES = $(top_builddir)/src/libezstream.la
+check_confined_LDADD = $(check_confined_DEPENDENCIES) @CHECK_LIBS@
 
 check_control_SOURCES = check_control.c hooks.c hooks.h
 check_control_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
