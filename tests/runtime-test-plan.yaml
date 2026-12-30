@@ -2425,6 +2425,81 @@ scenarios:
     run: "as in tags-fail, in an ISO-8859-1 locale, with a non-ASCII name"
     expect: {exit: 0, notes: "the server gets the name in UTF-8"}
 
+  - id: confinement
+    title: On Linux, ezstream's processes give up what they don't need
+    refs: ["multi-output story 12, part 12c"]
+    status: expected
+    config: {intake: "<type>playlist</type><filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
+    files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+    run: "on a system with Landlock and seccomp; the variants imitate others"
+    expect:
+      exit: 0
+      log_absent: ["confinement"]
+      notes: "ezstream plays both tracks every time, and warns at most once.
+        What the processes can still reach is tried in the harness
+        (tools/reach.py), also on real kernels."
+    variants:
+      - id: landlock-off
+        run: "Landlock is turned off (EOPNOTSUPP)"
+        expect: {log_absent: ["confinement"]}
+      - id: landlock-missing
+        run: "the kernel doesn't have Landlock (ENOSYS)"
+        expect: {log_absent: ["confinement"]}
+      - id: landlock-failed
+        run: "the system refuses Landlock's calls (EPERM)"
+        expect:
+          log_contains: ["confinement degraded: Landlock: Operation not
+            permitted"]
+      - id: seccomp-missing
+        run: "the kernel doesn't have seccomp (EINVAL)"
+        expect: {log_absent: ["confinement"]}
+      - id: seccomp-failed
+        run: "the system refuses a list of calls (EPERM)"
+        expect:
+          log_contains: ["confinement degraded: seccomp: Operation not
+            permitted"]
+      - id: failed
+        run: "it refuses Landlock's calls and doesn't have seccomp"
+        expect:
+          log_contains: ["confinement failed: Landlock: Operation not
+            permitted, seccomp missing"]
+      - id: both-missing
+        run: "the kernel has neither"
+        expect: {log_absent: ["confinement"]}
+      - id: disabled
+        run: "ezstream is built --without-confinement"
+        expect: {log_absent: ["confinement"]}
+
+  - id: confined-first
+    title: A process is confined before it reads what others have written
+    refs: ["multi-output story 12, part 12c"]
+    status: expected
+    config: "as in confinement"
+    run: "trace what the process for tags opens and reads"
+    expect:
+      exit: 0
+      notes: "before it is confined, only the system's own files; after that,
+        the track"
+    variants:
+      - id: parser
+        run: "trace the parser"
+        expect: {notes: "the configuration, after it is confined"}
+      - id: watcher
+        run: "trace the watcher"
+        expect: {notes: "the worker's PID, after it is confined"}
+
+  - id: config-encoding
+    title: The configuration may be in an encoding whose conversion the C
+      library loads
+    refs: ["multi-output story 12, part 12c"]
+    status: expected
+    config: {intake: "<filename>{media:A.ogg}</filename><stream_once>Yes</stream_once>",
+      stream_extra: "<stream_name>5 \u20ac</stream_name>"}
+    run: "with the configuration in ISO-8859-15, declared in its first line"
+    expect:
+      exit: 0
+      notes: "the server gets the name in UTF-8"
+
   - id: handles
     title: Every process of ezstream holds only the descriptors it needs
     refs: ["multi-output story 12, part 12a"]

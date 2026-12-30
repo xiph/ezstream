@@ -28,6 +28,7 @@
 
 #include "cfg.h"
 #include "cmdline.h"
+#include "confine.h"
 #include "control.h"
 #include "intake.h"
 #include "log.h"
@@ -166,12 +167,18 @@ main(int argc, char *argv[])
 	if (0 > cfg_init() ||
 	    0 > log_init(util_get_progname(argv[0])))
 		return (ez_shutdown_(ret));
-	if (process_is_watcher(argc, argv))
+	if (process_is_watcher(argc, argv)) {
+		confine_watcher();
 		return (ez_shutdown_(process_watch()));
-	if (parser_is_requested(argc, argv))
+	}
+	if (parser_is_requested(argc, argv)) {
+		confine_parser();
 		return (ez_shutdown_(parser_run(argv)));
-	if (tags_is_requested(argc, argv))
+	}
+	if (tags_is_requested(argc, argv)) {
+		confine_tags(argv[2]);
 		return (ez_shutdown_(tags_run(argv)));
+	}
 	switch (streamer_requested(argc, argv)) {
 	case STREAMER_INTAKE:
 		return (run_intake_(argv));

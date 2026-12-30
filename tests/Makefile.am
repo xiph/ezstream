@@ -11,9 +11,11 @@ TESTS		 = \
 	check_cfgfile_xml \
 	check_child \
 	check_cmdline \
+	check_confine \
 	check_control \
 	check_imsg \
 	check_intake \
+	check_landlock \
 	check_log \
 	check_mdata \
 	check_parser \
@@ -25,6 +27,7 @@ TESTS		 = \
 	check_rate \
 	check_reencode \
 	check_relay \
+	check_seccomp \
 	check_sender \
 	check_status \
 	check_stream \
@@ -82,6 +85,11 @@ check_cmdline_SOURCES = check_cmdline.c
 check_cmdline_DEPENDENCIES = $(top_builddir)/src/libezstream.la
 check_cmdline_LDADD = $(check_cmdline_DEPENDENCIES) @CHECK_LIBS@
 
+check_confine_SOURCES = check_confine.c hooks.c hooks.h
+check_confine_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_confine_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_confine_LDADD = $(check_confine_DEPENDENCIES) @CHECK_LIBS@
+
 check_control_SOURCES = check_control.c hooks.c hooks.h
 check_control_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_control_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
@@ -95,6 +103,11 @@ check_intake_SOURCES = check_intake.c hooks.c hooks.h script.c script.h
 check_intake_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_intake_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_intake_LDADD = $(check_intake_DEPENDENCIES) @CHECK_LIBS@
+
+check_landlock_SOURCES = check_landlock.c hooks.c hooks.h
+check_landlock_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_landlock_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_landlock_LDADD = $(check_landlock_DEPENDENCIES) @CHECK_LIBS@
 
 check_log_SOURCES = check_log.c hooks.c hooks.h
 check_log_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
@@ -149,6 +162,11 @@ check_relay_SOURCES = check_relay.c
 check_relay_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
 check_relay_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
 check_relay_LDADD = $(check_relay_DEPENDENCIES) @CHECK_LIBS@
+
+check_seccomp_SOURCES = check_seccomp.c hooks.c hooks.h
+check_seccomp_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS
+check_seccomp_DEPENDENCIES = $(top_builddir)/src/libezstream_test.la
+check_seccomp_LDADD = $(check_seccomp_DEPENDENCIES) @CHECK_LIBS@
 
 check_sender_SOURCES = check_sender.c hooks.c hooks.h script.c script.h
 check_sender_CPPFLAGS = $(AM_CPPFLAGS) -DEZ_TEST_HOOKS

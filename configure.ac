@@ -238,6 +238,51 @@ AC_CHECK_LIB([util], [imsgbuf_get], [
 AM_CONDITIONAL([BUNDLED_IMSG], [test x"${use_imsg}" = "xbundled"])
 
 
+dnl #################
+dnl ## CONFINEMENT #####################################################
+dnl #################
+
+dnl AddressSanitizer and process confinement have conflicting requirements
+want_confinement="yes"
+AS_IF([test x"${want_asan}" = "xyes"], [want_confinement="no"])
+AC_ARG_WITH([confinement],
+	[AS_HELP_STRING([--without-confinement],
+		[do not restrict ezstream's processes (default with --with-asan)])],
+	[want_confinement="${withval}"], [])
+
+seccomp_arch="no"
+if test x"${want_confinement}" != "xno"; then
+	AC_CHECK_DECL([SYS_landlock_create_ruleset], [
+		AC_DEFINE([HAVE_LANDLOCK], [1],
+			[Define to 1 if the system knows the calls of Landlock.])
+	], [], [#include <sys/syscall.h>])
+
+	AC_MSG_CHECKING([for the processor's name for seccomp])
+	for _arch in \
+	    "X86_64 defined(__x86_64__) && !defined(__ILP32__)" \
+	    "AARCH64 defined(__AARCH64EL__) && defined(__LP64__)" \
+	    "ARM defined(__ARM_EABI__) && defined(__ARMEL__)" \
+	    "RISCV64 defined(__riscv) && defined(__LP64__)"
+	do
+		AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
+#if !(${_arch#* })
+# error
+#endif
+]], [[return (AUDIT_ARCH_${_arch%% *} == PR_SET_SECCOMP);]])],
+			[seccomp_arch="AUDIT_ARCH_${_arch%% *}"], [])
+	done
+	AC_MSG_RESULT([${seccomp_arch}])
+	AS_IF([test x"${seccomp_arch}" != "xno"], [
+		AC_DEFINE_UNQUOTED([SECCOMP_ARCH], [${seccomp_arch}],
+			[Define to the processor's name in linux/audit.h to use seccomp.])
+	])
+fi
+
+
 dnl ##################
 dnl ## MISCELLANEOUS ###################################################
 dnl ##################

@@ -16,10 +16,13 @@ noinst_HEADERS	 = \
 	child.h \
 	child_private.h \
 	cmdline.h \
+	confine.h \
 	control.h \
 	ezconfig0.h \
 	intake.h \
 	intake_private.h \
+	landlock.h \
+	landlock_private.h \
 	log.h \
 	log_private.h \
 	mdata.h \
@@ -36,6 +39,8 @@ noinst_HEADERS	 = \
 	reencode.h \
 	relay.h \
 	relay_private.h \
+	seccomp.h \
+	seccomp_private.h \
 	sender.h \
 	sender_private.h \
 	status.h \
@@ -74,8 +79,10 @@ libcommon_test_la_LIBADD = @EZ_LIBS@ \
 libezstream_la_SOURCES = \
 	child.c \
 	cmdline.c \
+	confine.c \
 	control.c \
 	intake.c \
+	landlock.c \
 	mdata.c \
 	parser.c \
 	playlist.c \
@@ -86,6 +93,7 @@ libezstream_la_SOURCES = \
 	rate.c \
 	reencode.c \
 	relay.c \
+	seccomp.c \
 	sender.c \
 	status.c \
 	stream.c \
