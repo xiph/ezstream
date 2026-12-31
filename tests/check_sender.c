@@ -57,6 +57,7 @@
 #define NUM_TRACKS	400
 #define TEST_TIMEOUT_S	60
 #define BYTES_PER_S	4096
+#define AN_HOUR 	3600000
 #define SERVER		"server http://localhost:8000/m"
 #define CONNECTED	"0 open\n0 log 5: connected: http://localhost:8000/m\n" \
 			    "0 < connected\n"
@@ -80,7 +81,7 @@ static void	model_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
-	"?", "?", "?", "?", "?", "connected", "ended", "refused", "lost",
+	"?", "?", "?", "?", "?", "?", "connected", "ended", "refused", "lost",
 	"on time", "short"
 };
 static struct sender_libc	 saved_sender;
@@ -94,6 +95,7 @@ static char			 report[128];
 static int			 report_pause;
 static int			 tells_reports;
 static int			 is_encoded;
+static int			 is_at_once;
 static int			 deaf;
 static int			 feed;
 static int			 num_tracks;
@@ -277,8 +279,11 @@ play_(size_t bytes, int live)
 	memset(data, 'a' + num_tracks++, sizeof(data));
 	script_int_eq(pipe(fds), 0);
 	script_int_eq(write(fds[1], data, bytes), (ssize_t)bytes);
-	script_int_eq(sender_compose_track(&peer, fds[0], most_silent,
-	    start_(), position, md), 0);
+	if (is_at_once)
+		sender_compose_live(&peer, fds[0], most_silent, md);
+	else
+		script_int_eq(sender_compose_track(&peer, fds[0], most_silent,
+		    start_(), position, md), 0);
 	mdata_destroy(&md);
 	if (live)
 		feed = fds[1];
@@ -361,7 +366,8 @@ lose_track_(int has_tags)
 
 	memcpy(data, head, sizeof(head));
 	memcpy(data + sizeof(head), tail, len);
-	ck_assert_int_eq(imsg_compose(&peer, SENDER_TRACK, 0, 0, -1, data,
+	ck_assert_int_eq(imsg_compose(&peer, is_at_once ? SENDER_LIVE :
+	    SENDER_TRACK, 0, 0, -1, data,
 	    sizeof(head) + (has_tags ? len : 0)), 1);
 	xfree(data);
 	xfree(tail);
@@ -733,6 +739,150 @@ START_TEST(test_sender_live)
 	    "500 send 4096 a\n3000 > cut\n3000 send 1904 a\n3000 < ended\n"
 	    "3000 > hang-up\n3000 close\n"
 	    "3000 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_at_once)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 12288" },
+		{ "500", "more 4096" },
+		{ "600", "more 100" },
+		{ "700", "step 20000" },
+		{ "700", "more 8092" },
+		{ "800", "ask" },
+		{ "short", "cut" },
+		{ "ended", "live 0" },
+		{ "900", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const char			expected[] = CONNECTED
+	    "0 > live 12288\n0 send 4096 a\n0 send 4096 a\n0 send 4096 a\n"
+	    "500 > more 4096\n500 send 4096 a\n600 > more 100\n"
+	    "700 > step 20000\n700 > more 8092\n700 send 4096 a\n"
+	    "700 send 4096 a\n800 > ask\n800 < short\n800 > cut\n"
+	    "800 < ended\n800 due 0\n800 > live 0\n900 > cut\n900 < ended\n"
+	    "900 due 0\n900 > hang-up\n900 close\n900 log 6: exiting\n";
+
+	is_at_once = tells_due = 1;
+	tags[0] = tags[1] = NULL;
+	expect_(script, 0, expected);
+	first_time = AN_HOUR;
+	expect_(script, 0, expected);
+}
+END_TEST
+
+START_TEST(test_sender_at_once_stuck)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 8192" },
+		{ "1000", "ask" },
+		{ "2000", "more 8192" },
+		{ "short", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	is_at_once = 1;
+	tags[0] = tags[1] = NULL;
+	stall_at = 2;
+	expect_(script, 0, CONNECTED "0 > live 8192\n0 send 4096 a\n"
+	    "0 send 4096 a\n1000 > ask\n2000 > more 8192\n7000 goes on\n"
+	    "7000 send 4096 a\n7000 send 4096 a\n7000 < short\n"
+	    "7000 > cut\n7000 < ended\n7000 > hang-up\n7000 close\n"
+	    "7000 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_at_once_reconnect)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 8192" },
+		{ "lost", "cut" },
+		{ "1000", "live 8192" },
+		{ "1500", "more 4096" },
+		{ "1500", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	is_at_once = 1;
+	tags[0] = tags[1] = NULL;
+	first_time = AN_HOUR;
+	fail_at = 2;
+	expect_(script, 0, CONNECTED "0 > live 8192\n0 send 4096 a\n"
+	    "0 send fails 4096 a\n0 log 4: stream: default: send: localhost\n"
+	    "0 close\n0 < lost\n0 > cut\n" RECONNECT(0, "1") "0 open\n"
+	    "0 log 5: reconnect: localhost: success\n0 < connected\n"
+	    "1000 > live 8192\n1000 send 4096 b\n1000 send 4096 b\n"
+	    "1500 > more 4096\n1500 > cut\n1500 send 4096 b\n1500 < ended\n"
+	    "1500 > hang-up\n1500 close\n1500 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_at_once_silent)
+{
+	const struct script_step	script[] = {
+		{ "connected", "limit 2000" },
+		{ "0", "play 4096" },
+		{ "1999", "play 4096" },
+		{ "3999", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	is_at_once = 1;
+	tags[0] = tags[1] = NULL;
+	first_time = AN_HOUR;
+	expect_(script, 0, CONNECTED "0 > limit 2000\n0 > play 4096\n"
+	    "0 send 4096 a\n0 < ended\n1999 > play 4096\n"
+	    "1999 send 4096 b\n1999 < ended\n3999 > play 100\n"
+	    ANEW(3999, "2.0") "3999 open\n"
+	    "3999 log 5: reconnect: localhost: success\n3999 < connected\n"
+	    "3999 send 100 c\n3999 < ended\n3999 > hang-up\n3999 close\n"
+	    "3999 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_at_once_metadata)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 4096" },
+		{ "500", "update x" },
+		{ "600", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	is_at_once = 1;
+	tags[0] = NULL;
+	expect_(script, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
+	    "500 > update x\n"
+	    "500 log 6: stream metadata: artist=\"Artist\" title=\"x\"\n"
+	    "500 metadata\n500 log 6: new metadata: Info\n600 > cut\n"
+	    "600 < ended\n600 > hang-up\n600 close\n"
+	    "600 log 6: exiting\n");
+
+	use_format_("mp3");
+	expect_(script, 0, CONNECTED "0 > live 4096\n"
+	    "0 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
+	    "0 metadata\n0 send 4096 a\n500 > update x\n"
+	    "500 log 6: stream metadata: artist=\"Artist\" title=\"x\"\n"
+	    "500 metadata\n500 log 6: new metadata: Info\n600 > cut\n"
+	    "600 < ended\n600 > hang-up\n600 close\n"
+	    "600 log 6: exiting\n");
+
+	metadata_error = SHOUTERR_INSANE;
+	expect_(script, 0, CONNECTED "0 > live 4096\n"
+	    "0 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
+	    "0 metadata\n0 log 4: shout_set_metadata: error -1\n"
+	    "0 send 4096 a\n500 > update x\n"
+	    "500 log 6: stream metadata: artist=\"Artist\" title=\"x\"\n"
+	    "500 metadata\n500 log 4: shout_set_metadata: error -1\n"
+	    "500 log 4: metadata update failed; keeping the current metadata\n"
+	    "600 > cut\n600 < ended\n600 > hang-up\n600 close\n"
+	    "600 log 6: exiting\n");
 }
 END_TEST
 
@@ -1775,6 +1925,8 @@ START_TEST(test_sender_track_lost)
 	(void)snprintf(expected, sizeof(expected), format, "lost",
 	    "standard input", strerror(EMFILE));
 	expect_(script, 1, expected);
+	is_at_once = 1;
+	expect_(script, 1, expected);
 }
 END_TEST
 
@@ -2265,15 +2417,18 @@ static const struct {
 	int		 has_file;
 	int		 is_live;
 	int		 is_encoded;
+	int		 is_at_once;
 } setups[] = {
-	{ "ogg", 1, 1, 0, 0 },
-	{ "mp3", 1, 1, 0, 0 },
-	{ "mp3", 1, 1, 1, 0 },
-	{ "ogg", 0, 0, 1, 0 },
-	{ "ogg", 1, 0, 1, 0 },
-	{ "webm", 1, 1, 0, 0 },
-	{ "mp3", 1, 1, 0, 1 },
-	{ "mp3", 1, 1, 1, 1 }
+	{ "ogg", 1, 1, 0, 0, 0 },
+	{ "mp3", 1, 1, 0, 0, 0 },
+	{ "mp3", 1, 1, 1, 0, 0 },
+	{ "ogg", 0, 0, 1, 0, 0 },
+	{ "ogg", 1, 0, 1, 0, 0 },
+	{ "webm", 1, 1, 0, 0, 0 },
+	{ "mp3", 1, 1, 0, 1, 0 },
+	{ "mp3", 1, 1, 1, 1, 0 },
+	{ "mp3", 1, 1, 1, 1, 1 },
+	{ "webm", 1, 1, 1, 1, 1 }
 };
 
 #define NUM_EVENTS	((int)(sizeof(events) / sizeof(events[0])))
@@ -2362,9 +2517,9 @@ model_has_piece_(void)
 static int
 model_is_late_(void)
 {
-	return (0 < model.taken && model_has_piece_() &&
+	return (0 < model.taken && model_has_piece_() && (is_at_once ||
 	    (long)(model.sent * 1000 / BYTES_PER_S) <
-	    script_now() - model.begun);
+	    script_now() - model.begun));
 }
 
 static void
@@ -2613,7 +2768,7 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 	else if (starts_over && 0 == model.taken &&
 	    2 * len >= model.taken_before)
 		model.sent -= model.taken_before;
-	model_expect_((long)(model.sent * 1000 / BYTES_PER_S) <=
+	model_expect_(is_at_once || (long)(model.sent * 1000 / BYTES_PER_S) <=
 	    script_now() - model.begun, "data before its time");
 	(void)send_fake_(shout, data, len);
 	model.taken += len;
@@ -2640,6 +2795,8 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 	if (is_encoded && 0 < timeout && 0 > model.next_open)
 		model_expect_(0 <= fds[1].fd || 0 == last_read,
 		    "the encoder waits");
+	model_expect_(!is_at_once || 0 >= timeout || 0 <= model.next_open,
+	    "it waits with data");
 
 	return (poll_fake_(fds, num, timeout));
 }
@@ -2724,7 +2881,8 @@ START_TEST(test_sender_event_pairs)
 	starts_over = 0 == strcmp(setups[_i].format, "webm");
 	/* Or a delay happens to be 0, which says nothing, far too often. */
 	first_time = starts_over ? 7 : 0;
-	if (!setups[_i].has_file)
+	is_at_once = setups[_i].is_at_once;
+	if (!setups[_i].has_file || is_at_once)
 		tags[0] = NULL;
 	if (!setups[_i].has_name)
 		tags[1] = NULL;
@@ -2755,6 +2913,11 @@ sender_suite(void)
 	tcase_set_timeout(tc_sender, TEST_TIMEOUT_S);
 	tcase_add_test(tc_sender, test_sender_tracks);
 	tcase_add_test(tc_sender, test_sender_live);
+	tcase_add_test(tc_sender, test_sender_at_once);
+	tcase_add_test(tc_sender, test_sender_at_once_stuck);
+	tcase_add_test(tc_sender, test_sender_at_once_reconnect);
+	tcase_add_test(tc_sender, test_sender_at_once_silent);
+	tcase_add_test(tc_sender, test_sender_at_once_metadata);
 	tcase_add_test(tc_sender, test_sender_skip);
 	tcase_add_test(tc_sender, test_sender_stuck);
 	tcase_add_test(tc_sender, test_sender_on_time);
@@ -2841,7 +3004,7 @@ setup_checked(void)
 	script_start(&other_end, NULL);
 	deaf = 0;
 	is_heard = 1;
-	is_encoded = 0;
+	is_encoded = is_at_once = 0;
 	stall_at = fail_at = 0;
 	num_silent = 0;
 	starts_over = 0;

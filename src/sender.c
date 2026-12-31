@@ -72,6 +72,7 @@ struct sender {
 
 	/* The track, unless input is -1. */
 	int		 input;
+	int		 is_live;
 	char		*filename;
 	char		*ring;
 	size_t		 size;
@@ -112,6 +113,7 @@ static void	sender_report_server_(struct sender *);
 static void	sender_report_wait_(struct sender *, int);
 static char *	sender_name_server_(stream_t);
 static char *	sender_pack_track_(long long, const char *, mdata_t, size_t *);
+static int	sender_copies_stdin_(const struct sender *);
 static void	sender_forget_(struct sender *);
 static void	sender_end_track_(struct sender *, enum sender_msg);
 static void	sender_move_(struct sender *, long long);
@@ -234,6 +236,12 @@ sender_pack_track_(long long start, const char *position, mdata_t md,
 	return (data);
 }
 
+static int
+sender_copies_stdin_(const struct sender *s)
+{
+	return (NULL == s->filename && !s->is_live);
+}
+
 static void
 sender_forget_(struct sender *s)
 {
@@ -322,8 +330,8 @@ sender_start_track_(struct sender *s, const char *position, mdata_t md)
 	if (NULL != mdata_get_filename(md))
 		s->filename = xstrdup(mdata_get_filename(md));
 
-	/* Files in other formats bring their own. */
-	if (NULL == s->filename ||
+	/* Files and encoders of other formats bring their own. */
+	if (sender_copies_stdin_(s) ||
 	    CFG_STREAM_MP3 == cfg_stream_get_format(cfg_stream)) {
 		s->metadata = md;
 		s->is_update = 0;
@@ -363,7 +371,7 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 		return (-1);
 
 	fd = imsg_get_fd(msg);
-	if (0 > fd && SENDER_TRACK == imsg_get_type(msg)) {
+	if (0 > fd && SENDER_GO_ON != imsg_get_type(msg)) {
 		sender_log_lost_(md);
 		mdata_destroy(&md);
 		return (SENDER_FATAL);
@@ -375,6 +383,7 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 	}
 	if (0 <= fd) {
 		s->input = fd;
+		s->is_live = SENDER_LIVE == imsg_get_type(msg);
 		most = imsg_get_id(msg);
 		if (0 < most && (s->is_within_matroska ||
 		    most <= sender_silence_(s, start)))
@@ -424,6 +433,7 @@ sender_obey_(struct sender *s, struct imsg *msg)
 		s->has_told_wait = 0;
 	switch (imsg_get_type(msg)) {
 	case SENDER_TRACK:
+	case SENDER_LIVE:
 	case SENDER_GO_ON:
 		return (sender_receive_track_(s, msg));
 	case SENDER_METADATA:
@@ -497,7 +507,7 @@ sender_send_metadata_(struct sender *s)
 		log_warning("metadata update failed; keeping the current metadata");
 	else if (s->is_update && NULL != sent)
 		log_info("new metadata: %s", sent);
-	else if (0 > ret && NULL == s->filename)
+	else if (0 > ret && sender_copies_stdin_(s))
 		sender_end_track_(s, SENDER_REFUSED);
 	xfree(sent);
 }
@@ -577,9 +587,11 @@ sender_send_piece_(struct sender *s)
 			    s->len;
 	struct timespec now;
 
-	sender_even_out_(s);
-	if (0 == s->begun)
-		sender_begin_(s);
+	if (!s->is_live) {
+		sender_even_out_(s);
+		if (0 == s->begun)
+			sender_begin_(s);
+	}
 	if (0 > stream_send(s->stream, &s->ring[s->first], len)) {
 		s->connected = 0;
 		s->begun = 0;
@@ -593,7 +605,8 @@ sender_send_piece_(struct sender *s)
 
 	s->active_at = sender_now_();
 	s->is_within_matroska = s->is_matroska;
-	sender_ask_(s);
+	if (!s->is_live)
+		sender_ask_(s);
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 		status_sent(&s->status, len, &now);
@@ -808,6 +821,18 @@ sender_compose_track(struct imsgbuf *channel, int fd, uint32_t most_silent,
 	xfree(data);
 
 	return (0);
+}
+
+void
+sender_compose_live(struct imsgbuf *channel, int fd, uint32_t most_silent,
+    mdata_t md)
+{
+	char	*data;
+	size_t	 len;
+
+	data = sender_pack_track_(0, "", md, &len);
+	child_compose(channel, SENDER_LIVE, most_silent, fd, data, len);
+	xfree(data);
 }
 
 void

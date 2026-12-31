@@ -30,11 +30,14 @@ struct imsgbuf;
  * The track says when it starts, and the answer when the next one is due: in ms
  * by CLOCK_MONOTONIC, or 0 if unknown.
  *
- * The ID of SENDER_TRACK limits how many ms a stream may have been silent when
- * the track starts. After more, it connects anew, because libshout doesn't
- * notice that the server has dropped the connection. It also does so if the
- * last WebM or Matroska file was cut off, because libshout would read the next
- * file as the rest of a frame. With an ID of 0, it keeps its connection.
+ * SENDER_LIVE is a SENDER_TRACK without a schedule: whatever arrives is sent at
+ * once, and the answer is always 0.
+ *
+ * The ID of both limits how many ms a stream may have been silent when the
+ * track starts. After more, it connects anew, because libshout doesn't notice
+ * that the server has dropped the connection. It also does so if the last WebM
+ * or Matroska file was cut off, because libshout would read the next file as
+ * the rest of a frame. With an ID of 0, it keeps its connection.
  *
  * SENDER_ASK is answered once: with SENDER_ON_TIME as soon as no audio is
  * overdue, or with SENDER_SHORT if there is none to send. The ID of
@@ -42,6 +45,7 @@ struct imsgbuf;
  */
 enum sender_msg {
 	SENDER_TRACK,
+	SENDER_LIVE,
 	SENDER_GO_ON,
 	SENDER_METADATA,
 	SENDER_SKIP,
@@ -56,6 +60,7 @@ enum sender_msg {
 
 int	sender_compose_track(struct imsgbuf *, int, uint32_t, long long,
 	    const char *, mdata_t);
+void	sender_compose_live(struct imsgbuf *, int, uint32_t, mdata_t);
 void	sender_compose_metadata(struct imsgbuf *, mdata_t);
 
 int	sender_run(stream_t, struct imsgbuf *, struct imsgbuf *);
