@@ -2416,6 +2416,21 @@ scenarios:
           exit: 0
           server: "the second receives exactly {media:tone8.ogg}"
           notes: "the decoder reads 0 bytes in all three tracks"
+      - id: piped-playlist
+        config: "the first intake is
+          <type>playlist</type><filename>/dev/stdin</filename>"
+        run: {stdin: "the name of {media:C.ogg}, through a pipe"}
+        expect:
+          exit: 0
+          server: "the first receives exactly {media:C.ogg}, the second one
+            exactly its own intake's tracks"
+      - id: piped-playlist-for-the-other
+        config: "as piped-playlist, but for Other"
+        run: {stdin: "the name of {media:C.ogg}, through a pipe"}
+        expect:
+          exit: 0
+          server: "the second receives exactly {media:C.ogg}, the first one
+            exactly its own intake's tracks"
       - id: signals
         config: "both intakes play {media:tone60.ogg}, and there is a metadata
           program"
@@ -2857,8 +2872,8 @@ scenarios:
         config: "as in several-intakes, without encoders, and with a metadata
           program"
         expect:
-          notes: "Only the first intake's process has standard input, the
-            other one has /dev/null. Each has the channels to its own streams."
+          notes: "Both intakes' processes have standard input. Each has the
+            channels to its own streams."
       - id: stdin
         config: {intake: "<type>stdin</type><stream_once>Yes</stream_once>"}
         run: {stdin: "{media:tone60.ogg}, through a pipe"}

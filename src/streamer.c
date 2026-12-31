@@ -94,7 +94,6 @@ struct streamer_programme {
 	int			 status;
 	struct timespec 	 over_since;
 	int			 is_due;
-	int			 has_stdin;
 	struct pollfd		*fds;
 	size_t			 num_left;
 };
@@ -118,7 +117,6 @@ static void	streamer_find_encoders_(struct streamer_programme *);
 static void	streamer_prepare_(struct streamer_programme *,
 		    const struct programme *);
 static void	streamer_forget_(struct streamer_programme *);
-static void	streamer_give_stdin_(struct streamer_worker *);
 static size_t	streamer_num_reencoded_(const struct streamer_programme *);
 static size_t	streamer_num_files_(const struct streamer_worker *);
 static int	streamer_check_files_(const struct streamer_worker *);
@@ -263,20 +261,6 @@ streamer_forget_(struct streamer_programme *p)
 	xfree(p->let_go);
 }
 
-static void
-streamer_give_stdin_(struct streamer_worker *w)
-{
-	struct streamer_programme	*owner = &w->programmes[0];
-	size_t				 i;
-
-	for (i = 1; i < w->num; i++) {
-		if (NULL != w->programmes[i].intake &&
-		    cfg_intake_reads_stdin(w->programmes[i].intake))
-			owner = &w->programmes[i];
-	}
-	owner->has_stdin = 1;
-}
-
 static size_t
 streamer_num_reencoded_(const struct streamer_programme *p)
 {
@@ -378,8 +362,7 @@ streamer_start_intake_(struct streamer_programme *p)
 	}
 	p->signals_fd = fds[1];
 	(void)snprintf(signals, sizeof(signals), "%d", fds[0]);
-	ret = streamer_start_child_(p, STREAMER_INTAKE, args,
-	    p->has_stdin ? STDIN_FILENO : PROCESS_NO_INPUT);
+	ret = streamer_start_child_(p, STREAMER_INTAKE, args, STDIN_FILENO);
 	(void)close(fds[0]);
 
 	return (ret);
@@ -1117,7 +1100,6 @@ streamer_run(const char *path, const struct programme programmes[], size_t num)
 	w.programmes = xcalloc(num, sizeof(*w.programmes));
 	for (i = 0; i < num; i++)
 		streamer_prepare_(&w.programmes[i], &programmes[i]);
-	streamer_give_stdin_(&w);
 	streamer_open_all_(&w);
 	if (0 == streamer_check_files_(&w) && 0 == streamer_start_all_(&w))
 		ret = streamer_wait_(&w);
