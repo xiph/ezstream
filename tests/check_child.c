@@ -585,14 +585,12 @@ START_TEST(test_child_push)
 
 	child_compose(&from, 1, 2, -1, NULL, 0);
 	for (i = 1; i <= 3; i++) {
-		ck_assert_int_eq(child_push(&from, &tries), 0);
+		ck_assert_int_eq(child_push(&from, &tries), 1);
 		ck_assert_int_eq(tries, i);
-		ck_assert_int_eq(paused_ms, 50 * i);
 		ck_assert_uint_eq(imsgbuf_queuelen(&from), 1);
 	}
 	ck_assert_int_eq(child_push(&from, &tries), 0);
 	ck_assert_int_eq(tries, 0);
-	ck_assert_int_eq(paused_ms, 150);
 	ck_assert_uint_eq(imsgbuf_queuelen(&from), 0);
 
 	child_compose(&from, 1, 2, -1, NULL, 0);
@@ -602,16 +600,16 @@ START_TEST(test_child_push)
 		ck_assert_int_eq(child_push(&from, &tries), 0);
 		ck_assert_int_eq(tries, 0);
 	}
-	ck_assert_int_eq(paused_ms, 150);
 	expect_logged_("");
 
 	refusal = EMFILE;
-	paused_ms = 0;
 	for (i = 1; i < MAX_TRIES; i++)
-		ck_assert_int_eq(child_push(&from, &tries), 0);
+		ck_assert_int_eq(child_push(&from, &tries), 1);
 	expect_logged_("");
 	ck_assert_int_eq(child_push(&from, &tries), -1);
-	ck_assert_int_eq(paused_ms, 50 * (MAX_TRIES - 1));
+	ck_assert_int_eq(paused_ms, 0);
+	child_pause();
+	ck_assert_int_eq(paused_ms, 50);
 	(void)snprintf(expected, sizeof(expected), "%s: 1: sendmsg: %s\n",
 	    role, strerror(EMFILE));
 	expect_logged_(expected);

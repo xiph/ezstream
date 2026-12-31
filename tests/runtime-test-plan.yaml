@@ -3907,6 +3907,20 @@ scenarios:
       server: {bytes: "size of A.ogg"}
       notes: "until then, sendmsg() fails with ETOOMANYREFS, which a control
         with the same limit has to show"
+    variants:
+      - id: one-stream
+        config: "as in several-streams, but both streams have no encoder and play
+          {media:tone60.ogg}"
+        run:
+          setup: "once both play, somebody sends 40 descriptors that nobody
+            receives, and the second server goes away and comes back"
+          limits: "32 descriptors for each process of ezstream (ulimit -n)"
+        expect:
+          exit: 1
+          duration: "about 10 s after the second stream is connected again"
+          log_count: {"sendmsg: Too many references": 1}
+          notes: "the first stream plays until then, so other messages do get
+            through"
 
   - id: too-few-files
     title: ezstream refuses to start if it may not open as many files as its

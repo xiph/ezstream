@@ -41,6 +41,7 @@ void	child_compose(struct imsgbuf *, uint32_t, uint32_t, int,
 	    const void *, size_t);
 int	child_flush(struct imsgbuf *);
 int	child_push(struct imsgbuf *, int *);
+void	child_pause(void);
 void	child_send(struct imsgbuf *, uint32_t, uint32_t, int, const void *,
 	    size_t);
 

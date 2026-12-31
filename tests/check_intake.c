@@ -117,6 +117,7 @@ static struct {
 	int		 deaf;
 	size_t		 num_filled;
 	int		 is_stuck;
+	int		 is_blocked;
 	int		 encoder_stops;
 	long long	 due;
 	int		 raw_input;
@@ -857,6 +858,8 @@ act_as_stream_(size_t i, const char *what)
 		hang_up_one_(i);
 	else if (0 == strcmp(what, "stuck"))
 		streams[i].is_stuck = 1;
+	else if (0 == strcmp(what, "blocked") || 0 == strcmp(what, "unblocked"))
+		streams[i].is_blocked = 'b' == what[0];
 	else if (0 == strcmp(what, "deaf"))
 		stop_reading_(i);
 	else if (0 == strcmp(what, "listens"))
@@ -1128,7 +1131,14 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 static int
 write_fake_(struct imsgbuf *channel)
 {
-	if (!is_refusing)
+	int	is_refused = is_refusing;
+	size_t	i;
+
+	for (i = 0; i < num_streams; i++) {
+		if (streams[i].channel == channel && streams[i].is_blocked)
+			is_refused = 1;
+	}
+	if (!is_refused)
 		return (imsgbuf_write(channel));
 	errno = EMFILE;
 
@@ -1156,6 +1166,7 @@ open_stream_(size_t i, struct streamer_peer *peer)
 	streams[i].deaf = 0;
 	streams[i].num_filled = 0;
 	streams[i].is_stuck = streams[i].encoder_stops = 0;
+	streams[i].is_blocked = 0;
 	streams[i].due = 0;
 	streams[i].raw_input = -1;
 	streams[i].num_encoders = 0;
@@ -3111,7 +3122,7 @@ START_TEST(test_intake_refused_messages)
 	(void)snprintf(expected, sizeof(expected), "0 > refuse\n" START
 	    "8000 log 4: " PREFIX "a.raw: failed to read tags: timeout\n"
 	    "8000 no more tags\n" NAMED(8000, "a")
-	    "9950 log 1: sendmsg: %s\n", strerror(EMFILE));
+	    "17950 log 1: sendmsg: %s\n", strerror(EMFILE));
 	expect_(forever, 1, expected);
 	ck_assert_int_eq(run_(steps), 0);
 	expect_starts_("1000 ");
@@ -4645,6 +4656,58 @@ expect_part_(const char *expected)
 	if (NULL == strstr(script_trace(), expected))
 		ck_abort_msg("no\n%s\nin\n%s", expected, script_trace());
 }
+
+START_TEST(test_intake_streams_refused_messages)
+{
+	struct script_step		one[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "blocked" },
+		{ "20000", "unblocked" },
+		{ NULL, NULL }
+	};
+	const struct script_step	both[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "blocked" },
+		{ "0", "2 blocked" },
+		{ "20000", "2 unblocked" },
+		{ NULL, NULL }
+	};
+	const struct script_step	for_a_while[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "2 blocked" },
+		{ "9500", "2 unblocked" },
+		{ "15000", "report" },
+		{ "15000", "hang-up" },
+		{ NULL, NULL }
+	};
+	char				refused[128];
+
+	use_streams_(2);
+	write_list_("a");
+	is_lasting = 1;
+	(void)snprintf(refused, sizeof(refused), "log 1: sendmsg: %s\n",
+	    strerror(EMFILE));
+	ck_assert_int_eq(run_(one), 1);
+	expect_part_("9950 log 1: sendmsg: ");
+	expect_part_("0 2 < track [   1/1   ] " PREFIX "a");
+	one[2].what = "2 blocked";
+	one[3].what = "2 unblocked";
+	ck_assert_int_eq(run_(one), 1);
+	expect_part_(refused);
+	expect_part_("9950 log 1: sendmsg: ");
+	expect_part_("0 < track [   1/1   ] " PREFIX "a");
+	ck_assert_int_eq(run_(for_a_while), 0);
+	ck_assert_ptr_eq(strstr(script_trace(), refused), NULL);
+	expect_part_("9500 2 < track [   1/1   ] " PREFIX "a");
+
+	write_list_("ab");
+	ck_assert_int_eq(run_(both), 1);
+	expect_part_("9950 log 1: sendmsg: ");
+}
+END_TEST
 
 START_TEST(test_intake_streams_shorter)
 {
@@ -8289,6 +8352,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_stdin_metadata);
 	tcase_add_test(tc_intake, test_intake_poll_fails);
 	tcase_add_test(tc_intake, test_intake_refused_messages);
+	tcase_add_test(tc_intake, test_intake_streams_refused_messages);
 	tcase_add_test(tc_intake, test_intake_stdin_closed);
 	tcase_add_test(tc_intake, test_intake_stdin_lost_meanwhile);
 	tcase_add_test(tc_intake, test_intake_errors);
