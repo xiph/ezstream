@@ -75,6 +75,7 @@
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
 #define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
 #define RUNNING 	DECODING "intake: 6: running command: "
+#define NOTE_INTAKE	"cat >/dev/null; printf %s $EZSTREAM_INTAKE"
 #define INVALID 	"worker: 3: intake process sent an invalid message\n"
 #define NOT_DONE(name)	"worker: 4: stream: " name ": not done after 8" \
 			    " seconds; ending without it\n"
@@ -1909,6 +1910,39 @@ START_TEST(test_streamer_queries)
 }
 END_TEST
 
+START_TEST(test_streamer_programs_intake)
+{
+	const char	name[] = "it's \"$HOME\" = \\ Radio";
+	const char	named[] = "IT'S \"$home\" = \\ radio";
+	cfg_intake_t	i;
+
+	ck_assert_int_eq(setenv("EZSTREAM_INTAKE", "outer", 1), 0);
+	configure_queries_("echo \"$EZSTREAM_INTAKE\"");
+	write_program_(PLAYLIST, "echo \"$EZSTREAM_INTAKE\"", 0700);
+	expect_end_("query", 0, "intake: 3: default|, 0\n");
+	expect_end_("pick", 0, "intake: 3: default|, 0\n");
+
+	i = cfg_intake_list_get(cfg_get_intakes(), name);
+	ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(), "program",
+	    NULL), 0);
+	ck_assert_int_eq(cfg_intake_set_filename(i, cfg_get_intakes(),
+	    PLAYLIST, NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_intake(cfg_stream_list_find(
+	    cfg_get_streams(), CFG_DEFAULT), cfg_get_streams(), named, NULL),
+	    0);
+	expect_end_("query", 0,
+	    "intake: 3: it's \"$HOME\" = \\ Radio|, 0\n");
+	expect_end_("pick", 0,
+	    "intake: 3: it's \"$HOME\" = \\ Radio|, 0\n");
+
+	configure_(NOTE_INTAKE);
+	expect_end_("tracks", 0,
+	    RUNNING NOTE_INTAKE "\nintake: 3: outer, running\n"
+	    RUNNING NOTE_INTAKE "\nintake: 3: outer, running\n");
+	ck_assert_int_eq(unsetenv("EZSTREAM_INTAKE"), 0);
+}
+END_TEST
+
 START_TEST(test_streamer_query_output)
 {
 	configure_queries_("echo text; cat /dev/zero 2>/dev/null; exit 0");
@@ -2984,6 +3018,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_reencode_long_metadata);
 	tcase_add_test(tc_streamer, test_streamer_reencode_quiet);
 	tcase_add_test(tc_streamer, test_streamer_queries);
+	tcase_add_test(tc_streamer, test_streamer_programs_intake);
 	tcase_add_test(tc_streamer, test_streamer_query_output);
 	tcase_add_test(tc_streamer, test_streamer_queries_meanwhile);
 	tcase_add_test(tc_streamer, test_streamer_queries_refused);

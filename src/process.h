@@ -41,7 +41,9 @@ int	process_start(struct process *, const char *, const char *,
 int	process_channel(int [2]);
 int	process_start_child(struct process_child *, const char *,
 	    char *const [], int);
-int	process_start_shell(const char *, int, int, pid_t *);
+char **	process_environment_create(const char *, const char *);
+void	process_environment_destroy(char *[]);
+int	process_start_shell(const char *, int, int, char *const [], pid_t *);
 int	process_rewatch(struct process *, const char *);
 void	process_unwatch(struct process *);
 int	process_group_exists(pid_t);

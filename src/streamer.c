@@ -52,6 +52,9 @@
 #include "xalloc.h"
 
 #define STREAMER_PIPE_ENDS	2
+#define STREAMER_VARIABLE	"EZSTREAM_INTAKE"
+
+extern char	**environ;
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -73,6 +76,7 @@ static const struct {
 };
 
 struct streamer_programme {
+	cfg_intake_t		 intake;
 	const char *const	*streams;
 	cfg_encoder_t		*encoders;
 	size_t			 num_streams;
@@ -81,6 +85,7 @@ struct streamer_programme {
 	int			 signals_fd;
 	pid_t			*programs;
 	size_t			 num_programs;
+	char			**environment;
 	int			 reads_tags;
 	pid_t			*let_go;
 	size_t			 num_let_go;
@@ -95,6 +100,7 @@ static int		 streamer_ended[2];
 
 static void	streamer_child_ended_(int);
 static void	streamer_handle_children_(void (*)(int));
+static void	streamer_find_intake_(struct streamer_programme *);
 static void	streamer_find_encoders_(struct streamer_programme *);
 static void	streamer_prepare_(struct streamer_programme *,
 		    const char *const *, size_t);
@@ -171,6 +177,18 @@ streamer_handle_children_(void (*handler)(int))
 }
 
 static void
+streamer_find_intake_(struct streamer_programme *p)
+{
+	const cfg_stream_t	 s = cfg_stream_list_find(cfg_get_streams(),
+				    p->streams[0]);
+	const char		*name = NULL != s ? cfg_stream_get_intake(s) :
+				    NULL;
+
+	p->intake = cfg_intake_list_find(cfg_get_intakes(),
+	    NULL != name ? name : CFG_DEFAULT);
+}
+
+static void
 streamer_find_encoders_(struct streamer_programme *p)
 {
 	cfg_stream_t	 s;
@@ -194,12 +212,15 @@ streamer_prepare_(struct streamer_programme *p, const char *const *streams,
 	memset(p, 0, sizeof(*p));
 	p->streams = streams;
 	p->num_streams = num;
+	streamer_find_intake_(p);
 	streamer_find_encoders_(p);
 	p->num_children = STREAMER_STREAM + num;
 	p->children = xcalloc(p->num_children, sizeof(*p->children));
 	p->signals_fd = -1;
 	p->num_programs = STREAMER_ENCODER + num;
 	p->programs = xcalloc(p->num_programs, sizeof(*p->programs));
+	p->environment = process_environment_create(STREAMER_VARIABLE,
+	    NULL != p->intake ? cfg_intake_get_name(p->intake) : CFG_DEFAULT);
 	progress_start(&p->progress, p->num_children);
 }
 
@@ -212,6 +233,7 @@ streamer_forget_(struct streamer_programme *p)
 	xfree(p->children);
 	xfree(p->encoders);
 	xfree(p->programs);
+	process_environment_destroy(p->environment);
 	xfree(p->let_go);
 }
 
@@ -418,20 +440,11 @@ streamer_build_metadata_(struct imsg *msg, char **command)
 	return (0);
 }
 
-/* All streams share one intake. */
 static int
 streamer_build_playlist_(const struct streamer_programme *p, char **command)
 {
-	const cfg_stream_t	 s = cfg_stream_list_find(cfg_get_streams(),
-				    p->streams[0]);
-	const char		*name;
-	cfg_intake_t		 i;
+	const cfg_intake_t	i = p->intake;
 
-	if (NULL == s)
-		return (-1);
-	name = cfg_stream_get_intake(s);
-	i = cfg_intake_list_find(cfg_get_intakes(),
-	    NULL != name ? name : CFG_DEFAULT);
 	if (NULL == i || CFG_INTAKE_PROGRAM != cfg_intake_get_type(i) ||
 	    NULL == cfg_intake_get_filename(i))
 		return (-1);
@@ -521,6 +534,7 @@ streamer_start_program_(struct streamer_programme *p, size_t number,
 	else
 		output = process_start_shell(command, in,
 		    STREAMER_QUERY != number && cfg_get_program_quiet_stderr(),
+		    STREAMER_QUERY == number ? p->environment : environ,
 		    &p->programs[number]);
 	if (0 > output)
 		child_send(channel, STREAMER_FAILED, (uint32_t)errno, -1,

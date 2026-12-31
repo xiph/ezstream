@@ -820,6 +820,10 @@ utility creates such a group, unless it is started with
 .It
 The program must not require arbitrary command line options to function.
 A wrapper script must be used if there is no other way.
+.It
+Playlist and metadata programs find the name of the intake that they run for in
+the environment variable
+.Ev EZSTREAM_INTAKE .
 .El
 .Ss Playlist Programs
 .Bl -dash -compact

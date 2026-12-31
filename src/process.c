@@ -73,7 +73,8 @@ static void	process_exec_program_(const char *, char *const [], int, int,
 		    const sigset_t *);
 static void	process_exec_child_(const char *, char *const [], int, int,
 		    int, const sigset_t *);
-static void	process_exec_shell_(char *const [], int, int, int);
+static void	process_exec_shell_(char *const [], int, int, int,
+		    char *const []);
 static int	process_started_(pid_t, const int [2], int);
 static int	process_start_watcher_(struct process *, const char *,
 		    const int [2]);
@@ -238,7 +239,8 @@ process_exec_child_(const char *path, char *const argv[], int in,
 }
 
 static void
-process_exec_shell_(char *const argv[], int in, int quiet, int output)
+process_exec_shell_(char *const argv[], int in, int quiet, int output,
+    char *const environment[])
 {
 	int	fd;
 
@@ -252,7 +254,7 @@ process_exec_shell_(char *const argv[], int in, int quiet, int output)
 		(void)dup2(fd, STDERR_FILENO);
 		(void)close(fd);
 	}
-	(void)execve(PROCESS_SHELL, argv, environ);
+	(void)execve(PROCESS_SHELL, argv, environment);
 	_exit(127);
 }
 
@@ -422,12 +424,42 @@ process_start_child(struct process_child *c, const char *path,
 	return (-1);
 }
 
+char **
+process_environment_create(const char *name, const char *value)
+{
+	const size_t	  len = strlen(name) + 1;
+	const size_t	  size = len + strlen(value) + 1;
+	char		**environment;
+	size_t		  i, num = 0;
+
+	while (NULL != environ[num])
+		num++;
+	environment = xcalloc(num + 2, sizeof(*environment));
+	environment[0] = xmalloc(size);
+	(void)snprintf(environment[0], size, "%s=%s", name, value);
+	num = 1;
+	for (i = 0; NULL != environ[i]; i++) {
+		if (0 != strncmp(environ[i], environment[0], len))
+			environment[num++] = environ[i];
+	}
+
+	return (environment);
+}
+
+void
+process_environment_destroy(char *environment[])
+{
+	xfree(environment[0]);
+	xfree(environment);
+}
+
 /*
  * Does what popen(3) does, but with any standard input, and returns the
  * descriptor of the output.
  */
 int
-process_start_shell(const char *command, int in, int quiet, pid_t *pid)
+process_start_shell(const char *command, int in, int quiet,
+    char *const environment[], pid_t *pid)
 {
 	char	*argv[4];
 	int	 output[2], error;
@@ -441,7 +473,7 @@ process_start_shell(const char *command, int in, int quiet, pid_t *pid)
 	argv[3] = NULL;
 	shell = process_libc.fork();
 	if (0 == shell)
-		process_exec_shell_(argv, in, quiet, output[1]);
+		process_exec_shell_(argv, in, quiet, output[1], environment);
 	error = errno;
 	xfree(argv[2]);
 	(void)close(output[1]);

@@ -36,6 +36,8 @@
 #define TEST_TIMEOUT_S	30
 #define STAND_IN_TIMEOUT_S	10
 
+extern char	**environ;
+
 Suite * process_suite(void);
 void	setup_checked(void);
 void	teardown_checked(void);
@@ -1052,10 +1054,12 @@ START_TEST(test_process_start_shell)
 	saved[1] = dup(STDERR_FILENO);
 	(void)dup2(in[0], STDIN_FILENO);
 	(void)dup2(err[1], STDERR_FILENO);
-	fds[0] = process_start_shell(script, STDIN_FILENO, 0, &pid[0]);
+	fds[0] = process_start_shell(script, STDIN_FILENO, 0, environ,
+	    &pid[0]);
 	(void)waitpid(pid[0], &status[0], 0);
 	n = write(in[1], "two\n", 4);
-	fds[1] = process_start_shell(script, STDIN_FILENO, 1, &pid[1]);
+	fds[1] = process_start_shell(script, STDIN_FILENO, 1, environ,
+	    &pid[1]);
 	(void)waitpid(pid[1], &status[1], 0);
 	(void)dup2(saved[0], STDIN_FILENO);
 	(void)dup2(saved[1], STDERR_FILENO);
@@ -1090,7 +1094,7 @@ START_TEST(test_process_start_shell_input)
 	(void)fcntl(in[1], F_SETFD, FD_CLOEXEC);
 	ck_assert_int_eq(write(in[1], "input\n", 6), 6);
 	(void)fflush(NULL);
-	fd = process_start_shell("cat; echo end", in[0], 0, &pid);
+	fd = process_start_shell("cat; echo end", in[0], 0, environ, &pid);
 	ck_assert_int_eq(close(in[1]), 0);
 	expect_output_(fd, "input\nend\n");
 	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
@@ -1119,11 +1123,37 @@ START_TEST(test_process_start_shell_signals)
 		previous = signal(tests[i].sig, SIG_IGN);
 		(void)fflush(NULL);
 		fd = process_start_shell(tests[i].script, STDIN_FILENO, 0,
-		    &pid);
+		    environ, &pid);
 		(void)signal(tests[i].sig, previous);
 		ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
 		expect_output_(fd, "x\n");
 	}
+}
+END_TEST
+
+START_TEST(test_process_environment)
+{
+	const char	  script[] = "echo \"$EZ_ONE|$EZ_ONE_MORE|$EZ_TWO\"";
+	char		**environment;
+	pid_t		  pid;
+	int		  fd;
+
+	ck_assert_int_eq(setenv("EZ_ONE_MORE", "more", 1), 0);
+	ck_assert_int_eq(setenv("EZ_TWO", "two", 1), 0);
+	(void)fflush(NULL);
+	environment = process_environment_create("EZ_ONE", "it's = $HOME");
+	fd = process_start_shell(script, STDIN_FILENO, 0, environment, &pid);
+	process_environment_destroy(environment);
+	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
+	expect_output_(fd, "it's = $HOME|more|two\n");
+
+	ck_assert_int_eq(setenv("EZ_ONE", "outer", 1), 0);
+	environment = process_environment_create("EZ_ONE", "");
+	fd = process_start_shell(script, STDIN_FILENO, 0, environment, &pid);
+	process_environment_destroy(environment);
+	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
+	expect_output_(fd, "|more|two\n");
+	ck_assert_str_eq(getenv("EZ_ONE"), "outer");
 }
 END_TEST
 
@@ -1135,13 +1165,15 @@ START_TEST(test_process_start_shell_fails)
 	num_fds = open_fds_();
 	calls_left = 0;
 	process_libc.pipe = pipe_fail_;
-	ck_assert_int_eq(process_start_shell("exit", STDIN_FILENO, 0, &pid),
+	ck_assert_int_eq(process_start_shell("exit", STDIN_FILENO, 0,
+	    environ, &pid),
 	    -1);
 	ck_assert_int_eq(errno, EMFILE);
 	process_libc = saved_libc;
 	calls_left = 0;
 	process_libc.fork = fork_fail_;
-	ck_assert_int_eq(process_start_shell("exit", STDIN_FILENO, 0, &pid),
+	ck_assert_int_eq(process_start_shell("exit", STDIN_FILENO, 0,
+	    environ, &pid),
 	    -1);
 	ck_assert_int_eq(errno, EAGAIN);
 	ck_assert_int_eq(pid, 7);
@@ -1517,6 +1549,7 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_start_shell_input);
 	tcase_add_test(tc_process, test_process_start_shell_signals);
 	tcase_add_test(tc_process, test_process_start_shell_fails);
+	tcase_add_test(tc_process, test_process_environment);
 	tcase_add_test(tc_process, test_process_start_child);
 	tcase_add_test(tc_process, test_process_start_child_channel_ends);
 	tcase_add_test(tc_process, test_process_start_child_input);

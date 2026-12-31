@@ -1060,6 +1060,15 @@ scenarios:
         config: "as queries"
         run: {args: "-q"}
         expect: {notes: "standard error is ezstream's, too"}
+      - id: intake
+        config:
+          stream_extra: "<encoder>E</encoder><intake>RADIO 'one'</intake>"
+          intake: "<name>Radio 'one'</name><type>program</type><filename>{dir}/list.sh</filename><stream_once>Yes</stream_once>"
+          blocks: "as in the first one, and as in queries"
+        run: {environment: "EZSTREAM_INTAKE=outer"}
+        files: "each program notes $EZSTREAM_INTAKE"
+        expect: {notes: "meta.sh and list.sh get the name of the intake, as its
+          own block writes it. dec.sh and enc.sh get what ezstream got"}
 
   - id: old-programs
     title: ezstream waits up to 2 s for the programs of the last track
