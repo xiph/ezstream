@@ -19,6 +19,11 @@
 
 #include <stddef.h>
 
+struct programme {
+	const char	*const *streams;
+	size_t		 num_streams;
+};
+
 const char **
 	programme_find_streams(size_t *);
 

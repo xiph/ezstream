@@ -28,7 +28,7 @@
 #include "programme.h"
 #include "xalloc.h"
 
-struct programme {
+struct programme_search {
 	cfg_stream_t	*streams;
 	size_t		 num;
 };
@@ -41,9 +41,9 @@ static int	programme_reads_stdin_(cfg_stream_t);
 static void	programme_find_first_(cfg_stream_t, void *);
 static void	programme_add_(cfg_stream_t, void *);
 static int	programme_is_same_target_(cfg_stream_t, cfg_stream_t);
-static int	programme_check_targets_(const struct programme *);
+static int	programme_check_targets_(const struct programme_search *);
 static const char **
-		programme_names_(const struct programme *);
+		programme_names_(const struct programme_search *);
 
 static const char *
 programme_intake_(cfg_stream_t s)
@@ -83,7 +83,7 @@ programme_find_first_(cfg_stream_t s, void *arg)
 static void
 programme_add_(cfg_stream_t s, void *arg)
 {
-	struct programme	*p = arg;
+	struct programme_search	*p = arg;
 	const cfg_stream_t	 first = p->streams[0];
 
 	if (s == first)
@@ -118,7 +118,7 @@ programme_is_same_target_(cfg_stream_t a, cfg_stream_t b)
 }
 
 static int
-programme_check_targets_(const struct programme *p)
+programme_check_targets_(const struct programme_search *p)
 {
 	size_t	i, j;
 
@@ -140,7 +140,7 @@ programme_check_targets_(const struct programme *p)
 }
 
 static const char **
-programme_names_(const struct programme *p)
+programme_names_(const struct programme_search *p)
 {
 	const char	**names = xcalloc(p->num, sizeof(*names));
 	size_t		  i;
@@ -157,7 +157,7 @@ programme_find_streams(size_t *num)
 {
 	const cfg_stream_list_t	  list = cfg_get_streams();
 	const char		**names = NULL;
-	struct programme	  p;
+	struct programme_search	  p;
 
 	p.streams = xcalloc(cfg_stream_list_nentries(list) + 1UL,
 	    sizeof(*p.streams));

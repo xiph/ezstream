@@ -50,27 +50,32 @@
 
 #define TEST_TIMEOUT_S	60
 #define STREAM_LIMIT_S	50
-#define NUM_FDS 	64
-/* With two streams, as in the model. */
-#define NUM_PROCESSES	3
+#define NUM_FDS 	256
+#define NUM_PROCESSES	4
 #define NUM_PROGRAMS	((int)STREAMER_ENCODER + 2)
-#define LOG		BUILDDIR "/check_streamer-messages"
+#define NUM_FIFOS	4
+#define OTHER_INTAKE	3
+#define NAME_(part)	BUILDDIR "/check_streamer-" #part "-"
+#define NAME(part)	NAME_(part)
+#define PREFIX		NAME(PART)
+#define LOG		PREFIX "messages"
 #define ROLE_ENV	"CHECK_STREAMER_ROLE"
 #define STREAM_ENV	"CHECK_STREAMER_STREAM"
 #define SECOND_ENV	"CHECK_STREAMER_SECOND"
+#define OTHER_ENV	"CHECK_STREAMER_OTHER"
 #define READY_ENV	"CHECK_STREAMER_READY"
 #define ORDERS_ENV	"CHECK_STREAMER_ORDERS"
 #define ORDER_SIZE	16
-#define DECODER_FIFO	BUILDDIR "/check_streamer-decoder-%d.txt"
-#define ENCODER_FIFO	BUILDDIR "/check_streamer-encoder-%d.txt"
-#define SECOND_FIFO	BUILDDIR "/check_streamer-second-%d.txt"
-#define QUERY_FIFO	BUILDDIR "/check_streamer-query-"
-#define TRACK		BUILDDIR "/check_streamer-track.txt"
-#define MARKER		BUILDDIR "/check_streamer-marker"
-#define NOISE		BUILDDIR "/check_streamer-noise"
-#define METADATA	BUILDDIR "/check_streamer-meta.sh"
-#define PLAYLIST	BUILDDIR "/check_streamer-list.sh"
-#define PIDS		BUILDDIR "/check_streamer-pids"
+#define DECODER_FIFO	PREFIX "decoder-%d.txt"
+#define ENCODER_FIFO	PREFIX "encoder-%d.txt"
+#define SECOND_FIFO	PREFIX "second-%d.txt"
+#define QUERY_FIFO	PREFIX "query-"
+#define TRACK		PREFIX "track.txt"
+#define MARKER		PREFIX "marker"
+#define NOISE		PREFIX "noise"
+#define METADATA	PREFIX "meta.sh"
+#define PLAYLIST	PREFIX "list.sh"
+#define PIDS		PREFIX "pids"
 #define SERVERS_SIZE	128
 #define LINGERS 	"cat; exec >&-; echo $$ >>" PIDS "; exec sleep 60"
 #define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
@@ -87,6 +92,9 @@ void	teardown_checked(void);
 static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static int	signals_(void);
+static int	is_other_(void);
+static int	outlast_(void);
+static void	read_log_(char *, size_t);
 static int	stream_stand_in_(const char *);
 static void	add_server_(cfg_server_t, void *);
 static const char *
@@ -137,13 +145,18 @@ static void	configure_servers_(void);
 static void	configure_(const char *);
 static void	configure_stream_(const char *, const char *, const char *);
 static ssize_t	write_full_once_(int, const void *, size_t);
+static int	clock_simulated_(clockid_t, struct timespec *);
+static int	poll_simulated_(struct pollfd *, nfds_t, int);
 static pid_t	fork_once_(void);
 static int	pipe_some_(int [2]);
 static int	socketpair_some_(int, int, int, int [2]);
 static int	open_some_(const char *, int, ...);
 static long	sysconf_(int);
 static void	expect_files_(int, const char *);
+static int	start_worker_(const char *, const char *const *);
 static void	stream_does_(const char *);
+static cfg_intake_t
+		configure_two_(const char *, const char *);
 static void	write_program_(const char *, const char *, mode_t);
 static void	configure_queries_(const char *);
 
@@ -156,6 +169,7 @@ static const char *const	many_names[] = {
 	"1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 static size_t		num_streams;
+static size_t		num_programmes;
 static const char	*role = "worker";
 static const char	*config;
 static char		*self;
@@ -167,6 +181,9 @@ static struct worker_libc	saved_worker;
 static struct progress_libc	saved_progress;
 static struct util_libc	saved_util;
 static int		num_forks;
+static int		num_to_end;
+static long		simulated_s;
+static pid_t		worker_pid;
 static int		num_channels;
 static int		num_pipes;
 static int		num_full;
@@ -196,6 +213,12 @@ report_log_(int priority, const char *fmt, va_list ap)
 }
 
 static int
+is_other_(void)
+{
+	return (0 != strcmp(peers[0].stream, stream_names[0]));
+}
+
+static int
 next_signal_(void)
 {
 	struct pollfd	fds;
@@ -217,6 +240,8 @@ signals_(void)
 		if (signals[i] != next_signal_())
 			return (1);
 	}
+
+	log_error("all signals");
 
 	return (0 == worker_next_signal() ? 0 : 2);
 }
@@ -770,6 +795,20 @@ finishes_(const char *what)
 }
 
 static int
+outlast_(void)
+{
+	char	text[256];
+
+	do {
+		(void)poll(NULL, 0, 1);
+		read_log_(text, sizeof(text));
+	} while (NULL == strstr(text, NOT_DONE("default")));
+	(void)poll(NULL, 0, 50);
+
+	return (0);
+}
+
+static int
 stream_stand_in_(const char *what)
 {
 	struct imsgbuf	*const peer = &peers[0].channel;
@@ -846,17 +885,21 @@ static int
 obey_(enum streamer_role requested)
 {
 	char	order[ORDER_SIZE], path[64];
-	int	fds[NUM_PROCESSES + 1], num[3] = { 0, 0, 0 }, who, reply;
+	int	fds[NUM_PROCESSES + 1], num[3] = { 0, 0, 0 }, who, reply, i;
 	mdata_t md;
 	ssize_t n;
 
-	if (4 != sscanf(getenv(ORDERS_ENV), "%d %d %d %d", &fds[0], &fds[1],
-	    &fds[2], &fds[3]))
+	if (5 != sscanf(getenv(ORDERS_ENV), "%d %d %d %d %d", &fds[0],
+	    &fds[1], &fds[2], &fds[3], &fds[4]))
 		return (71);
 	who = (int)requested;
-	if (STREAMER_STREAM == requested &&
-	    0 == strcmp(peers[0].stream, stream_names[1]))
+	if (STREAMER_STREAM == requested && is_other_())
 		who++;
+	if (STREAMER_INTAKE == requested && is_other_()) {
+		who = OTHER_INTAKE;
+		for (i = 0; i < 3; i++)
+			num[i] = NUM_FIFOS;
+	}
 	reply = fds[NUM_PROCESSES];
 	while (sizeof(order) == read(fds[who], order, sizeof(order))) {
 		if (0 == strncmp(order, "exit ", 5))
@@ -946,6 +989,10 @@ stand_in_(int argc, char *argv[])
 	if (STREAMER_STREAM == requested &&
 	    0 == strcmp(peers[0].stream, stream_names[1]))
 		what = getenv(SECOND_ENV);
+	if (STREAMER_INTAKE == requested && is_other_()) {
+		what = getenv(OTHER_ENV);
+		role = "other intake";
+	}
 	program_init(&programs, &worker, (size_t)num_peers);
 	decoder = &programs.kinds[STREAMER_DECODER];
 	encoder = &programs.kinds[STREAMER_ENCODER];
@@ -972,8 +1019,12 @@ stand_in_(int argc, char *argv[])
 	}
 	if (0 == strcmp(what, "signals"))
 		return (signals_());
-	if (0 == strcmp(what, "USR2"))
-		return (SIGUSR2 == next_signal_() ? 0 : 1);
+	if (0 == strcmp(what, "a signal")) {
+		log_error("signal %d", next_signal_());
+		return (0);
+	}
+	if (0 == strcmp(what, "outlast"))
+		return (outlast_());
 	if (0 == strncmp(what, "exit ", 5))
 		return (atoi(&what[5]));
 	if (0 == strcmp(what, "wait"))
@@ -1047,6 +1098,19 @@ open_fds_(void)
 	return (num);
 }
 
+static int
+start_worker_(const char *path, const char *const *names)
+{
+	struct programme	programmes[2];
+
+	programmes[0].streams = names;
+	programmes[0].num_streams = num_streams - (num_programmes - 1);
+	programmes[1].streams = &names[programmes[0].num_streams];
+	programmes[1].num_streams = num_programmes - 1;
+
+	return (streamer_run(path, programmes, num_programmes));
+}
+
 static void
 stream_does_(const char *what)
 {
@@ -1065,7 +1129,7 @@ run_(const char *what)
 	(void)unlink(LOG);
 	num_fds = open_fds_();
 	(void)fflush(NULL);
-	ret = streamer_run(self, stream_names, num_streams);
+	ret = start_worker_(self, stream_names);
 	ck_assert_int_eq(open_fds_(), num_fds - num_passwords);
 	num_passwords = 0;
 	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
@@ -1202,6 +1266,201 @@ START_TEST(test_streamer_one_status_line)
 }
 END_TEST
 
+static cfg_intake_t
+configure_two_(const char *type, const char *other_type)
+{
+	const char	*const names[] = { CFG_DEFAULT, "other" };
+	const char	*const types[] = { type, other_type };
+	cfg_intake_t	 i = NULL;
+	size_t		 n;
+
+	num_streams = num_programmes = 2;
+	for (n = 0; n < 2; n++) {
+		i = cfg_intake_list_get(cfg_get_intakes(), names[n]);
+		ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(),
+		    types[n], NULL), 0);
+		ck_assert_int_eq(cfg_intake_set_filename(i, cfg_get_intakes(),
+		    PLAYLIST, NULL), 0);
+		ck_assert_int_eq(cfg_stream_set_intake(cfg_stream_list_get(
+		    cfg_get_streams(), stream_names[n]), cfg_get_streams(),
+		    names[n], NULL), 0);
+	}
+
+	return (i);
+}
+
+static int
+compare_lines_(const void *a, const void *b)
+{
+	return (strcmp(*(const char *const *)a, *(const char *const *)b));
+}
+
+static void
+sort_lines_(char *text, size_t size)
+{
+	char	*copy = xstrdup(text), *line, *lines[16];
+	size_t	 i, num = 0;
+
+	for (line = strtok(copy, "\n"); NULL != line; line = strtok(NULL, "\n"))
+		lines[num++] = line;
+	qsort(lines, num, sizeof(*lines), compare_lines_);
+	text[0] = '\0';
+	for (i = 0; i < num; i++) {
+		(void)strlcat(text, lines[i], size);
+		(void)strlcat(text, "\n", size);
+	}
+	xfree(copy);
+}
+
+static void
+expect_both_end_(const char *what, const char *other, int status,
+    const char *logged)
+{
+	char	text[2048], expected[2048];
+
+	ck_assert_int_eq(setenv(OTHER_ENV, other, 1), 0);
+	ck_assert_int_eq(run_(what), status);
+	read_log_(text, sizeof(text));
+	(void)strlcpy(expected, logged, sizeof(expected));
+	sort_lines_(text, sizeof(text));
+	sort_lines_(expected, sizeof(expected));
+	ck_assert_str_eq(text, expected);
+}
+
+START_TEST(test_streamer_two_peers)
+{
+	(void)configure_two_("playlist", "playlist");
+	ck_assert_int_eq(cfg_set_program_rtstatus_output(1, NULL), 0);
+	stream_does_("peers");
+	expect_both_end_("peers", "peers", 0, "intake: 3: default\n"
+	    "stream: 3: default, default, 1, status\n"
+	    "other intake: 3: second\nstream: 3: second, second, 1\n");
+}
+END_TEST
+
+START_TEST(test_streamer_two_stdin)
+{
+	static const struct {
+		const char	*types[2];
+		int		 is_other;
+	}		setups[] = {
+		{ { "playlist", "playlist" }, 0 },
+		{ { "stdin", "playlist" }, 0 },
+		{ { "playlist", "stdin" }, 1 }
+	};
+	const char	*const got[] = { setups[_i].is_other ? "" : "one",
+			    setups[_i].is_other ? "one" : "" };
+	char		 expected[256];
+	int		 in[2], saved = dup(STDIN_FILENO);
+
+	configure_queries_("read -r line; echo \"<$line>\"");
+	(void)configure_two_(setups[_i].types[0], setups[_i].types[1]);
+	ck_assert_int_eq(pipe(in), 0);
+	ck_assert_int_eq(dup2(in[0], STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(write(in[1], "one\n", 4), 4);
+	(void)snprintf(expected, sizeof(expected), "intake: 3: <%s>|, 0\n"
+	    "other intake: 3: <%s>|, 0\n", got[0], got[1]);
+	expect_both_end_("query", "query", 0, expected);
+
+	ck_assert_int_eq(write(in[1], "one", 3), 3);
+	ck_assert_int_eq(close(in[1]), 0);
+	(void)snprintf(expected, sizeof(expected),
+	    "intake: 3: 2, %s, signals, radio.xml\n"
+	    "other intake: 3: 2, %s, signals, radio.xml\n",
+	    setups[_i].is_other ? "none" : "one",
+	    setups[_i].is_other ? "one" : "none");
+	expect_both_end_("settings", "settings", 0, expected);
+
+	ck_assert_int_eq(dup2(saved, STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(close(saved), 0);
+	ck_assert_int_eq(close(in[0]), 0);
+}
+END_TEST
+
+static pid_t
+fork_counted_(void)
+{
+	num_forks++;
+
+	return (fork());
+}
+
+static int
+open_before_programs_(const char *path, int flags, ...)
+{
+	if (getpid() == worker_pid && 4 <= num_forks) {
+		errno = EMFILE;
+		return (-1);
+	}
+
+	return (open(path, flags));
+}
+
+START_TEST(test_streamer_two_no_null)
+{
+	char	expected[PATH_MAX * 2 + 256], *real[2];
+
+	configure_queries_("echo text");
+	(void)configure_two_("program", "program");
+	real[0] = realpath(METADATA, NULL);
+	real[1] = realpath(PLAYLIST, NULL);
+	(void)snprintf(expected, sizeof(expected), "intake: 3: text|, 0\n"
+	    "other intake: 3: execution error: '%s' artist: %s\n"
+	    "other intake: 3: execution error: '%s': %s\n", real[0],
+	    strerror(EMFILE), real[1], strerror(EMFILE));
+	free(real[0]);
+	free(real[1]);
+	worker_pid = getpid();
+	num_forks = 0;
+	process_libc.fork = fork_counted_;
+	util_libc.open = open_before_programs_;
+	expect_both_end_("query", "queries refused", 0, expected);
+}
+END_TEST
+
+START_TEST(test_streamer_two_signals)
+{
+	char	expected[128];
+	size_t	i;
+
+	(void)configure_two_("playlist", "playlist");
+	for (i = 0; i < 3; i++)
+		ck_assert_int_eq(worker_send_signal(control[1], signals[i]),
+		    0);
+	expect_both_end_("signals", "signals", 0,
+	    "intake: 3: all signals\nother intake: 3: all signals\n");
+
+	ck_assert_int_eq(worker_send_signal(control[1], SIGUSR1), 0);
+	ck_assert_int_eq(worker_send_signal(control[1], SIGUSR2), 0);
+	(void)snprintf(expected, sizeof(expected), "worker: 4: signal %d lost:"
+	    " the intake process does not respond\nintake: 3: signal %d\n"
+	    "other intake: 3: signal %d\n", SIGUSR1, SIGUSR2, SIGUSR1);
+	num_full = 1;
+	worker_libc.write = write_full_once_;
+	expect_both_end_("a signal", "a signal", 0, expected);
+}
+END_TEST
+
+START_TEST(test_streamer_two_end)
+{
+	(void)configure_two_("playlist", "playlist");
+	expect_both_end_("exit 0", "exit 0", 0, "");
+	expect_both_end_("wait", "exit 4", 4, "");
+	expect_both_end_("exit 5", "wait", 5, "");
+
+	streamer_libc.clock_gettime = clock_simulated_;
+	streamer_libc.poll = poll_simulated_;
+	ck_assert_int_eq(setenv(STREAM_ENV, "stuck", 1), 0);
+	num_to_end = 1;
+	expect_both_end_("finish 0 ends", "outlast", 0, NOT_DONE("default"));
+	num_to_end = 0;
+	expect_both_end_("finish 0", "outlast", 0, NOT_DONE("default"));
+	expect_both_end_("finish 1", "wait", 1, NOT_DONE("default"));
+	num_to_end = 1;
+	expect_both_end_("finish 1 ends", "wait", 1, "");
+}
+END_TEST
+
 START_TEST(test_streamer_signals)
 {
 	size_t	i;
@@ -1209,7 +1468,7 @@ START_TEST(test_streamer_signals)
 	for (i = 0; i < 3; i++)
 		ck_assert_int_eq(worker_send_signal(control[1], signals[i]),
 		    0);
-	expect_end_("signals", 0, "");
+	expect_end_("signals", 0, "intake: 3: all signals\n");
 }
 END_TEST
 
@@ -1231,10 +1490,11 @@ START_TEST(test_streamer_signal_lost)
 	ck_assert_int_eq(worker_send_signal(control[1], SIGUSR1), 0);
 	ck_assert_int_eq(worker_send_signal(control[1], SIGUSR2), 0);
 	(void)snprintf(expected, sizeof(expected), "worker: 4: signal %d lost:"
-	    " the intake process does not respond\n", SIGUSR1);
+	    " the intake process does not respond\nintake: 3: signal %d\n",
+	    SIGUSR1, SIGUSR2);
 	num_full = 1;
 	worker_libc.write = write_full_once_;
-	expect_end_("USR2", 0, expected);
+	expect_end_("a signal", 0, expected);
 }
 END_TEST
 
@@ -1278,21 +1538,35 @@ START_TEST(test_streamer_status)
 END_TEST
 
 static int
-clock_quick_(clockid_t id, struct timespec *ts)
+clock_simulated_(clockid_t id, struct timespec *ts)
 {
-	int	ret = clock_gettime(id, ts);
+	(void)id;
+	ts->tv_sec = (time_t)simulated_s;
+	ts->tv_nsec = 0;
 
-	ts->tv_sec *= 100;
-	ts->tv_sec += ts->tv_nsec / 10000000;
-	ts->tv_nsec = ts->tv_nsec % 10000000 * 100;
-
-	return (ret);
+	return (0);
 }
 
 static int
-poll_quick_(struct pollfd *fds, nfds_t num, int timeout)
+poll_simulated_(struct pollfd *fds, nfds_t num, int timeout)
 {
-	return (poll(fds, num, 0 < timeout ? 1 + timeout / 100 : timeout));
+	nfds_t	i;
+	int	num_gone = 0;
+
+	for (i = 0; i < num; i++)
+		num_gone += 0 > fds[i].fd;
+	if (num_gone < num_to_end)
+		return (poll(fds, num, -1));
+	simulated_s += timeout / 1000;
+
+	return (poll(fds, num, 0 < timeout ? 1 : 0));
+}
+
+static void
+expect_finish_(const char *what, int num, int status, const char *logged)
+{
+	num_to_end = num;
+	expect_end_(what, status, logged);
 }
 
 static int
@@ -1333,28 +1607,29 @@ END_TEST
 
 START_TEST(test_streamer_finished)
 {
-	streamer_libc.clock_gettime = clock_quick_;
-	streamer_libc.poll = poll_quick_;
-	expect_end_("finish 0 ends", 0, "");
+	streamer_libc.clock_gettime = clock_simulated_;
+	streamer_libc.poll = poll_simulated_;
+	expect_finish_("finish 0 ends", 2, 0, "");
 	stream_does_("stuck");
-	expect_end_("finish 0 ends", 0, NOT_DONE("default"));
-	expect_end_("finish 0", 0, NOT_DONE("default"));
-	expect_end_("finish 1", 1, NOT_DONE("default"));
+	expect_finish_("finish 0 ends", 1, 0, NOT_DONE("default"));
+	expect_finish_("finish 0", 0, 0, NOT_DONE("default"));
+	expect_finish_("finish 1", 0, 1, NOT_DONE("default"));
 
 	num_streams = 3;
 	ck_assert_int_eq(setenv(SECOND_ENV, "", 1), 0);
-	expect_end_("finish 0 ends", 0, NOT_DONE("default") NOT_DONE("third"));
+	expect_finish_("finish 0 ends", 2, 0,
+	    NOT_DONE("default") NOT_DONE("third"));
 	ck_assert_int_eq(setenv(STREAM_ENV, "", 1), 0);
 	ck_assert_int_eq(setenv(SECOND_ENV, "stuck", 1), 0);
-	expect_end_("finish 0 ends", 0, NOT_DONE("second"));
+	expect_finish_("finish 0 ends", 3, 0, NOT_DONE("second"));
 	ck_assert_int_eq(setenv(SECOND_ENV, "exit 5", 1), 0);
-	expect_end_("finish 0 ends", 5, "");
+	expect_finish_("finish 0 ends", 4, 5, "");
 
 	num_streams = 1;
 	stream_does_("exit 0");
-	expect_end_("wait", 0, "");
+	expect_finish_("wait", 2, 0, "");
 	stream_does_("finish 0");
-	expect_end_("wait", 1,
+	expect_finish_("wait", 2, 1,
 	    "worker: 3: stream process sent an invalid message\n");
 }
 END_TEST
@@ -1365,26 +1640,23 @@ END_TEST
  */
 START_TEST(test_streamer_outlives_program)
 {
-	siginfo_t	info;
-
 	configure_("cat; exec >&-; sleep 0.1; echo >" MARKER);
 	(void)unlink(MARKER);
 	stream_does_("outlives a program");
 	ck_assert_int_eq(setenv(ROLE_ENV, "leaves a program", 1), 0);
 	(void)unlink(LOG);
 	(void)fflush(NULL);
-	ck_assert_int_eq(streamer_run(self, stream_names, num_streams), 0);
-	ck_assert_int_eq(waitid(P_ALL, 0, &info, WEXITED | WNOWAIT), 0);
+	ck_assert_int_eq(start_worker_(self, stream_names), 0);
+	ck_assert_int_eq(waitpid(-1, NULL, WNOHANG), -1);
+	ck_assert_int_eq(errno, ECHILD);
 	expect_logged_(RUNNING "cat; exec >&-; sleep 0.1; echo >" MARKER
 	    "\n");
 	ck_assert_int_eq(unlink(MARKER), 0);
 
 	stream_does_("");
 	ck_assert_int_eq(setenv(ROLE_ENV, "tracks", 1), 0);
-	ck_assert_int_eq(streamer_run(self, stream_names, num_streams), 0);
-	/* The decoder may have ended before the intake process. */
-	ck_assert_int_gt(waitpid(-1, NULL, WNOHANG), 0);
-	while (0 < waitpid(-1, NULL, WNOHANG))
+	ck_assert_int_eq(start_worker_(self, stream_names), 0);
+	while (0 < waitpid(-1, NULL, 0))
 		;
 	ck_assert_int_eq(errno, ECHILD);
 }
@@ -1500,8 +1772,8 @@ START_TEST(test_streamer_start_fails)
 	int	i;
 
 	(void)unlink(LOG);
-	ck_assert_int_eq(streamer_run(BUILDDIR "/check_streamer-missing",
-	    stream_names, num_streams), 1);
+	ck_assert_int_eq(start_worker_(PREFIX "missing",
+	    stream_names), 1);
 	ck_assert_int_eq(fcntl(worker_signals_fd(), F_GETFD), FD_CLOEXEC);
 	(void)snprintf(expected, sizeof(expected),
 	    "worker: 3: cannot start the intake process: %s\n",
@@ -1530,7 +1802,41 @@ START_TEST(test_streamer_start_fails)
 	(void)snprintf(expected, sizeof(expected),
 	    "worker: 3: socketpair: %s\n", strerror(EMFILE));
 	for (i = 0; i < 2; i++) {
-		num_channels = NUM_PROCESSES + i;
+		num_channels = 3 + i;
+		expect_end_("", 1, expected);
+	}
+}
+END_TEST
+
+START_TEST(test_streamer_two_start_fails)
+{
+	const char	*const names[] = { "intake", "stream" };
+	char		 expected[128];
+	int		 i;
+
+	(void)configure_two_("playlist", "playlist");
+	process_libc.fork = fork_once_;
+	for (i = 0; i < 4; i++) {
+		num_forks = i;
+		(void)snprintf(expected, sizeof(expected),
+		    "worker: 3: cannot start the %s process: %s\n", names[i % 2],
+		    strerror(EAGAIN));
+		expect_end_("exit 0", 1, expected);
+	}
+	process_libc.fork = saved_process.fork;
+
+	num_pipes = 2;
+	worker_libc.pipe = pipe_some_;
+	(void)snprintf(expected, sizeof(expected), "worker: 3: pipe: %s\n",
+	    strerror(EMFILE));
+	expect_end_("", 1, expected);
+	worker_libc.pipe = saved_worker.pipe;
+
+	process_libc.socketpair = socketpair_some_;
+	(void)snprintf(expected, sizeof(expected),
+	    "worker: 3: socketpair: %s\n", strerror(EMFILE));
+	for (i = 0; i < 2; i++) {
+		num_channels = 4 + i;
 		expect_end_("", 1, expected);
 	}
 }
@@ -1562,7 +1868,7 @@ expect_files_(int opens, const char *expected)
 	(void)unlink(LOG);
 	num_opens = opens;
 	num_forks = 0;
-	ck_assert_int_eq(streamer_run(self, many_names, num_streams), 1);
+	ck_assert_int_eq(start_worker_(self, many_names), 1);
 	ck_assert_int_eq(open_fds_(), num_fds);
 	expect_logged_(expected);
 }
@@ -1570,18 +1876,20 @@ expect_files_(int opens, const char *expected)
 START_TEST(test_streamer_too_few_files)
 {
 	static const struct {
-		size_t	num, num_reencoded, num_configured;
+		size_t	num, num_reencoded, num_configured, num_programmes;
 		int	num_files;
 	}		setups[] = {
-		{ 1, 0, 1, 7 },
-		{ 1, 1, 1, 7 },
-		{ 5, 5, 5, 11 },
-		{ 7, 5, 7, 13 },
-		{ 7, 7, 7, 14 },
-		{ 7, 7, 9, 13 },
-		{ 8, 0, 8, 14 },
-		{ 8, 7, 8, 15 },
-		{ 8, 8, 8, 16 }
+		{ 1, 0, 1, 1, 7 },
+		{ 1, 1, 1, 1, 7 },
+		{ 5, 5, 5, 1, 11 },
+		{ 7, 5, 7, 1, 13 },
+		{ 7, 7, 7, 1, 14 },
+		{ 7, 7, 9, 1, 13 },
+		{ 8, 0, 8, 1, 14 },
+		{ 8, 7, 8, 1, 15 },
+		{ 8, 8, 8, 1, 16 },
+		{ 2, 2, 2, 2, 10 },
+		{ 9, 9, 9, 2, 17 }
 	};
 	const int	needed = setups[_i].num_files;
 	char		expected[256];
@@ -1595,6 +1903,7 @@ START_TEST(test_streamer_too_few_files)
 		configure_stream_(many_names[i],
 		    i < setups[_i].num_reencoded ? "E" : "reader", "cat");
 	num_streams = setups[_i].num;
+	num_programmes = setups[_i].num_programmes;
 	util_libc.open = open_some_;
 	streamer_libc.sysconf = sysconf_;
 	process_libc.fork = fork_once_;
@@ -2127,7 +2436,7 @@ START_TEST(test_streamer_run_fails)
 	few = saved;
 	few.rlim_cur = (rlim_t)hooks_next_fd() + 1;
 	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &few), 0);
-	ck_assert_int_eq(streamer_run(self, stream_names, num_streams), 1);
+	ck_assert_int_eq(start_worker_(self, stream_names), 1);
 	ck_assert_int_eq(setrlimit(RLIMIT_NOFILE, &saved), 0);
 	(void)snprintf(expected, sizeof(expected), "worker: 3: pipe: %s\n",
 	    strerror(EMFILE));
@@ -2173,10 +2482,10 @@ enum event {
 };
 
 #define NUM_LASTING	((int)EVENT_INTAKE_FAILS)
-#define NUM_FIFOS	4
 #define NUM_OLD 	3	/* of one stream, one of each */
 #define MAX_EVENTS	8
-#define MAX_PROGRAMS	(NUM_PROGRAMS * NUM_FIFOS)
+#define MAX_PROGRAMS	(NUM_PROGRAMS * NUM_FIFOS * 2)
+#define OTHER(event)	(NUM_EVENTS + (int)(event))
 #define COLLECT_MS	10000
 
 /* The processes are numbered in the order of their start. */
@@ -2203,15 +2512,31 @@ static const struct {
 };
 
 static const char *const	waits[NUM_PROCESSES] = {
-	"a file", "a server", "a socket"
+	"a file", "a server", "a socket", "a drive"
+};
+
+struct model_programme {
+	int		 first;
+	int		 num_processes;
+	int		 is_late;
+	int		 is_over;
+	long		 finished_s;
+	int		 num_kinds;
+	int		 num_asked[NUM_PROGRAMS];
+	int		 has_ended[NUM_PROGRAMS][NUM_FIFOS];
+	int		 query_reads_tags[NUM_FIFOS];
+	int		 last_query_let_go;
 };
 
 static struct {
 	int		 orders[NUM_PROCESSES][2];
 	int		 reply[2];
-	int		 fifos[NUM_PROGRAMS][NUM_FIFOS][2];
+	int		 fifos[NUM_PROGRAMS][2 * NUM_FIFOS][2];
 
-	enum event	 events[MAX_EVENTS];
+	struct model_programme	 programmes[2];
+	int		 num_programmes;
+
+	int		 events[MAX_EVENTS];
 	int		 num_events;
 	int		 num_done;
 	int		 at_once;	/* the number of the event, or 0 */
@@ -2219,10 +2544,9 @@ static struct {
 	int		 num_processes;
 	int		 is_alive[NUM_PROCESSES];
 	int		 is_waiting[NUM_PROCESSES];
-	int		 is_late;
-	int		 is_over;
-	long		 finished_s;
+	int		 is_due;
 	long		 now_s;
+	int		 seconds_passed;
 	int		 seconds_away;	/* before both events are seen */
 	int		 seconds_between;
 	char		 warnings[256];
@@ -2236,11 +2560,7 @@ static struct {
 	pid_t		 pids[NUM_PROCESSES + MAX_PROGRAMS];
 	int		 num_pids;
 	int		 kinds[MAX_PROGRAMS];
-	int		 num_kinds;
-	int		 num_asked[NUM_PROGRAMS];
-	int		 has_ended[NUM_PROGRAMS][NUM_FIFOS];
-	int		 query_reads_tags[NUM_FIFOS];
-	int		 last_query_let_go;
+	int		 owners[MAX_PROGRAMS];
 } model;
 
 static pid_t
@@ -2267,14 +2587,17 @@ model_clock_gettime_(clockid_t id, struct timespec *ts)
 static int
 model_is_tags_(pid_t pid)
 {
-	int	i, number = 0;
+	const struct model_programme	*p;
+	int				 i, number[2] = { 0, 0 }, owner;
 
 	for (i = 0; i < model.num_pids - model.num_processes; i++) {
 		if (STREAMER_QUERY != model.kinds[i])
 			continue;
+		owner = model.owners[i];
+		p = &model.programmes[owner];
 		if (pid == model.pids[model.num_processes + i])
-			return (model.query_reads_tags[number]);
-		number++;
+			return (p->query_reads_tags[number[owner]]);
+		number[owner]++;
 	}
 
 	return (0);
@@ -2302,20 +2625,22 @@ model_kill_(pid_t pid, int sig)
 static void
 model_order_(int to, const char *what)
 {
-	char	order[ORDER_SIZE] = "";
+	const int	is_two = 1 < model.num_programmes;
+	const int	slot = is_two && 2 <= to ? 2 + OTHER_INTAKE - to : to;
+	char		order[ORDER_SIZE] = "";
 
 	(void)snprintf(order, sizeof(order), "%s", what);
-	ck_assert_int_eq((int)write(model.orders[to][1], order,
+	ck_assert_int_eq((int)write(model.orders[slot][1], order,
 	    sizeof(order)), (int)sizeof(order));
 }
 
 static int
-model_find_program_(int kind, pid_t *pid)
+model_find_program_(int owner, int kind, pid_t *pid)
 {
 	int	i, num = 0;
 
 	for (i = 0; i < model.num_pids - model.num_processes; i++) {
-		if (kind == model.kinds[i]) {
+		if (owner == model.owners[i] && kind == model.kinds[i]) {
 			*pid = model.pids[model.num_processes + i];
 			num++;
 		}
@@ -2343,55 +2668,64 @@ model_wait_for_reply_(void)
 }
 
 static void
-model_end_program_(int kind, int number, pid_t pid)
+model_end_program_(int owner, int kind, int number, pid_t pid)
 {
-	if (0 > number || model.has_ended[kind][number])
+	struct model_programme	*const p = &model.programmes[owner];
+	const int		 fifo = owner * NUM_FIFOS + number;
+
+	if (0 > number || p->has_ended[kind][number])
 		return;
-	ck_assert_int_eq((int)write(model.fifos[kind][number][1], "\n", 1),
-	    1);
-	model.has_ended[kind][number] = 1;
+	ck_assert_int_eq((int)write(model.fifos[kind][fifo][1], "\n", 1), 1);
+	p->has_ended[kind][number] = 1;
 	model_wait_(pid);
 }
 
 static void
-model_let_query_go_(void)
+model_let_query_go_(struct model_programme *p)
 {
-	const int	last = model.num_asked[STREAMER_QUERY] - 1;
+	const int	last = p->num_asked[STREAMER_QUERY] - 1;
 
-	if (0 <= last && model.query_reads_tags[last])
-		model.has_ended[STREAMER_QUERY][last] = 1;
+	if (0 <= last && p->query_reads_tags[last])
+		p->has_ended[STREAMER_QUERY][last] = 1;
 }
 
 static void
-model_ask_(int kind, int is_tags)
+model_ask_(int owner, int kind, int is_tags)
 {
-	const char	*names[] = { "query ", "decoder", "encoder", "second" };
-	char		 order[ORDER_SIZE];
-	int		 i, num = 0;
+	const char		*names[] = {
+		"query ", "decoder", "encoder", "second"
+	};
+	struct model_programme	*const p = &model.programmes[owner];
+	const int		 number = p->num_asked[kind];
+	char			 order[ORDER_SIZE];
+	int			 i, num = 0;
 
 	if (STREAMER_QUERY == kind) {
-		model_let_query_go_();
-		model.query_reads_tags[model.num_asked[kind]] = is_tags;
-		model.last_query_let_go = 0;
+		model_let_query_go_(p);
+		p->query_reads_tags[number] = is_tags;
+		p->last_query_let_go = 0;
 	}
 
 	for (i = 0; i < NUM_PROGRAMS; i++)
-		num += model.num_asked[i];
+		num += model.programmes[0].num_asked[i] +
+		    model.programmes[1].num_asked[i];
 	model.kinds[num] = kind;
+	model.owners[num] = owner;
 	(void)snprintf(order, sizeof(order), "%s", names[kind]);
 	if (STREAMER_QUERY == kind)
 		(void)snprintf(order, sizeof(order), "%s%d",
-		    is_tags ? "tags " : names[kind], model.num_asked[kind]);
-	model.num_asked[kind]++;
-	model_order_(STREAMER_INTAKE, order);
+		    is_tags ? "tags " : names[kind],
+		    is_tags ? owner * NUM_FIFOS + number : number);
+	p->num_asked[kind]++;
+	model_order_(p->first, order);
 	model_wait_for_reply_();
 }
 
 /* The numbers of these events are in the order of what ends. */
 static void
-model_end_process_(int end)
+model_end_process_(const struct model_programme *p, int end)
 {
-	const int	who = ends[end].who;
+	const int	who = p->first + ends[end].who;
 
 	if (!model.is_alive[who])
 		return;
@@ -2420,39 +2754,43 @@ model_end_control_(void)
 }
 
 static void
-model_do_(enum event event)
+model_do_(int numbered)
 {
-	const int	kind = (int)event % NUM_PROGRAMS;
-	int		who, number;
-	pid_t		pid = 0;
-	char		order[ORDER_SIZE];
+	const int		 owner = numbered / NUM_EVENTS;
+	const enum event	 event = (enum event)(numbered % NUM_EVENTS);
+	const int		 kind = (int)event % NUM_PROGRAMS;
+	struct model_programme	*const p = &model.programmes[owner];
+	const int		 has_intake = model.is_alive[p->first];
+	int			 who, number;
+	pid_t			 pid = 0;
+	char			 order[ORDER_SIZE];
 
 	switch (event) {
 	case EVENT_QUERY:
 	case EVENT_DECODER:
 	case EVENT_ENCODER:
 	case EVENT_SECOND_ENCODER:
-		if (model.is_alive[STREAMER_INTAKE])
-			model_ask_(kind, 0);
+		if (has_intake)
+			model_ask_(owner, kind, 0);
 		break;
 	case EVENT_TAGS:
-		if (model.is_alive[STREAMER_INTAKE])
-			model_ask_(STREAMER_QUERY, 1);
+		if (has_intake)
+			model_ask_(owner, STREAMER_QUERY, 1);
 		break;
 	case EVENT_LET_GO:
-		if (!model.is_alive[STREAMER_INTAKE])
+		if (!has_intake)
 			break;
-		model_order_(STREAMER_INTAKE, "let go");
+		model_order_(p->first, "let go");
 		model_wait_for_reply_();
-		model_let_query_go_();
-		model.last_query_let_go = 1;
+		model_let_query_go_(p);
+		p->last_query_let_go = 1;
 		break;
 	case EVENT_QUERY_ENDS:
 	case EVENT_DECODER_ENDS:
 	case EVENT_ENCODER_ENDS:
 	case EVENT_SECOND_ENCODER_ENDS:
-		number = model_find_program_(kind, &pid);
-		model_end_program_(kind, number, pid);
+		number = model_find_program_(owner, kind, &pid);
+		model_end_program_(owner, kind, number, pid);
 		break;
 	case EVENT_CONTROL_ENDS:
 		model_end_control_();
@@ -2466,7 +2804,7 @@ model_do_(enum event event)
 	case EVENT_INTAKE_WAITS:
 	case EVENT_STREAM_WAITS:
 	case EVENT_SECOND_WAITS:
-		who = (int)event - (int)EVENT_INTAKE_WAITS;
+		who = p->first + (int)event - (int)EVENT_INTAKE_WAITS;
 		if (!model.is_alive[who])
 			break;
 		(void)snprintf(order, sizeof(order), "waits %s", waits[who]);
@@ -2475,34 +2813,34 @@ model_do_(enum event event)
 		model.is_waiting[who] = 1;
 		break;
 	case EVENT_FINISHED:
-		if (!model.is_alive[STREAMER_INTAKE])
+		if (!has_intake)
 			break;
-		model_order_(STREAMER_INTAKE, "finish");
+		model_order_(p->first, "finish");
 		model_wait_for_reply_();
-		model.finished_s = model.now_s;
+		p->finished_s = model.now_s;
 		break;
 	case EVENT_OLD_ENDS:
 		if (NUM_OLD >= model.num_pids - model.num_processes)
 			break;
 		for (number = 0; number < NUM_OLD; number++)
-			model_end_program_(model.kinds[number], 0,
+			model_end_program_(0, model.kinds[number], 0,
 			    model.pids[model.num_processes + number]);
 		break;
 	default:
-		model_end_process_((int)event - (int)EVENT_INTAKE_ENDS);
+		model_end_process_(p, (int)event - (int)EVENT_INTAKE_ENDS);
 		break;
 	}
 }
 
 static char
-model_state_(int kind)
+model_state_(const struct model_programme *p, int kind)
 {
-	const int	last = model.num_asked[kind] - 1;
+	const int	last = p->num_asked[kind] - 1;
 
-	if (0 > last || (STREAMER_QUERY == kind && model.last_query_let_go))
+	if (0 > last || (STREAMER_QUERY == kind && p->last_query_let_go))
 		return ('-');
 
-	return (model.has_ended[kind][last] ? 'e' : 'r');
+	return (p->has_ended[kind][last] ? 'e' : 'r');
 }
 
 /* SIGCHLD may come a moment after the end of a program. */
@@ -2510,10 +2848,14 @@ static int
 model_is_collected_(void)
 {
 	siginfo_t	info;
-	int		i, num[NUM_PROGRAMS] = { 0 };
+	int		i, num[2][NUM_PROGRAMS] = { { 0 }, { 0 } };
+	int		owner, kind, number;
 
 	for (i = 0; i < model.num_pids - model.num_processes; i++) {
-		if (model.has_ended[model.kinds[i]][num[model.kinds[i]]++] &&
+		owner = model.owners[i];
+		kind = model.kinds[i];
+		number = num[owner][kind]++;
+		if (model.programmes[owner].has_ended[kind][number] &&
 		    0 == waitid(P_PID,
 		    (id_t)model.pids[model.num_processes + i], &info,
 		    WEXITED | WNOWAIT | WNOHANG))
@@ -2524,17 +2866,17 @@ model_is_collected_(void)
 }
 
 static void
-model_check_programs_(void)
+model_check_programs_(const struct model_programme *p)
 {
 	char	text[NUM_PROGRAMS + 1];
 	int	i;
 
-	model_order_(STREAMER_INTAKE, "report");
+	model_order_(p->first, "report");
 	ck_assert_int_eq((int)read(model.reply[0], text, sizeof(text)),
-	    model.num_kinds + 1);
-	for (i = 0; i < model.num_kinds; i++)
-		ck_assert_int_eq(text[i], model_state_(i));
-	ck_assert_int_eq(text[model.num_kinds], '0' + model.num_signals);
+	    p->num_kinds + 1);
+	for (i = 0; i < p->num_kinds; i++)
+		ck_assert_int_eq(text[i], model_state_(p, i));
+	ck_assert_int_eq(text[p->num_kinds], '0' + model.num_signals);
 }
 
 static void
@@ -2547,86 +2889,164 @@ model_expect_warning_(const char *how, const char *what)
 }
 
 /* Whoever has ended doesn't wait. If nobody does, they wait for each other. */
-static void
+static int
+model_is_running_(const struct model_programme *p)
+{
+	int	i;
+
+	for (i = 0; i < p->num_processes; i++) {
+		if (model.is_alive[p->first + i])
+			return (1);
+	}
+
+	return (0);
+}
+
+static int
+model_is_finishing_(const struct model_programme *p)
+{
+	return (0 <= p->finished_s && !p->is_over && model_is_running_(p));
+}
+
+static int
 model_be_late_(void)
 {
-	const char	*how[] = { "still waiting", "waited 10 seconds" };
-	int		 i, who, num;
+	const char		*how[] = {
+		"still waiting", "waited 10 seconds"
+	};
+	struct model_programme	*p;
+	int			 i, n, who, num, num_late = 0;
 
-	model.is_late = 1;
-	model.now_s += 10;
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < model.num_programmes; i++) {
+		p = &model.programmes[i];
+		num_late += model_is_running_(p) && !p->is_late;
+	}
+	if (0 == num_late)
+		return (0);
+	for (i = 0; i < 2 * model.num_programmes; i++) {
+		p = &model.programmes[i % model.num_programmes];
+		if (!model_is_running_(p))
+			continue;
 		num = 0;
-		for (who = 0; who < model.num_processes; who++) {
+		for (n = 0; n < p->num_processes; n++) {
+			who = p->first + n;
 			if (!model.is_alive[who] || !model.is_waiting[who])
 				continue;
-			model_expect_warning_(how[i], waits[who]);
+			model_expect_warning_(how[i / model.num_programmes],
+			    waits[who]);
 			num++;
 		}
 		if (0 == num)
-			model_expect_warning_(how[i], "the next track");
+			model_expect_warning_(how[i / model.num_programmes],
+			    "the next track");
+		p->is_late = 1;
 	}
+	model.now_s += 10 - model.seconds_passed;
+
+	return (1);
+}
+
+static int
+model_be_over_(void)
+{
+	struct model_programme	*p;
+	size_t			 len;
+	int			 i, n;
+
+	for (n = 0; n < model.num_programmes; n++) {
+		p = &model.programmes[n];
+		if (!model_is_finishing_(p))
+			continue;
+		p->is_over = model.is_due = 1;
+		model.now_s = p->finished_s + STREAMER_LAG_S;
+		model.seconds_passed = STREAMER_LAG_S;
+		if (0 < model.seconds_between)
+			model_expect_warning_("still waiting",
+			    waits[STREAMER_STREAM]);
+		for (i = STREAMER_STREAM; i < p->num_processes; i++) {
+			len = strlen(model.warnings);
+			if (model.is_alive[p->first + i])
+				(void)snprintf(&model.warnings[len],
+				    sizeof(model.warnings) - len,
+				    NOT_DONE("%s"),
+				    stream_names[n + i - STREAMER_STREAM]);
+		}
+	}
+
+	return (model.is_due);
 }
 
 static void
-model_be_over_(void)
+model_give_up_(void)
 {
-	size_t	len;
-	int	i;
+	const struct model_programme	*p;
+	int				 i, n;
 
-	model.is_over = 1;
-	model.now_s = model.finished_s + STREAMER_LAG_S;
-	if (0 < model.seconds_between)
-		model_expect_warning_("still waiting", waits[STREAMER_STREAM]);
-	for (i = STREAMER_STREAM; i < model.num_processes; i++) {
-		len = strlen(model.warnings);
-		if (model.is_alive[i])
-			(void)snprintf(&model.warnings[len],
-			    sizeof(model.warnings) - len, NOT_DONE("%s"),
-			    stream_names[i - STREAMER_STREAM]);
+	model.is_due = 0;
+	for (n = 0; n < model.num_programmes; n++) {
+		p = &model.programmes[n];
+		for (i = 0; p->is_over && i < p->num_processes; i++)
+			model.is_alive[p->first + i] = 0;
 	}
+}
+
+static int
+model_timeout_(void)
+{
+	const struct model_programme	*p;
+	int				 n, left, least = -1;
+
+	for (n = 0; n < model.num_programmes; n++) {
+		p = &model.programmes[n];
+		if (!model_is_running_(p))
+			continue;
+		left = p->is_late ? -1 : 10 - model.seconds_passed;
+		if (model_is_finishing_(p)) {
+			left -= model.seconds_between;
+			if (STREAMER_LAG_S < left)
+				left = STREAMER_LAG_S;
+		}
+		if (0 <= left && (0 > least || left < least))
+			least = left;
+	}
+
+	return (0 > least ? -1 : 1000 * least);
 }
 
 static int
 model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 {
-	const int	is_finishing = 0 <= model.finished_s;
-	int		ret, report_s = 10;
+	const struct model_programme	*p;
+	int				 ret, n, end;
 
 	while (0 >= (ret = poll(fds, num, 0))) {
 		if (0 > ret)
 			continue;
 		ck_assert_int_eq(model.num_failures, 0);
 		ck_assert(model.has_control);
-		if (model.is_alive[STREAMER_INTAKE]) {
-			if (!model_is_collected_()) {
-				ck_assert_int_ne(poll(fds, num, COLLECT_MS),
-				    0);
-				continue;
-			}
-			model_check_programs_();
+		if (!model_is_collected_()) {
+			ck_assert_int_ne(poll(fds, num, COLLECT_MS), 0);
+			continue;
 		}
-		if (model.is_over) {
+		for (n = 0; n < model.num_programmes; n++) {
+			p = &model.programmes[n];
+			if (model.is_alive[p->first])
+				model_check_programs_(p);
+		}
+		if (model.is_due) {
 			ck_assert_int_eq(timeout, 0);
+			model_give_up_();
 			return (0);
 		}
-		if (is_finishing)
-			report_s -= model.seconds_between;
-		ck_assert_int_eq(timeout, model.is_late ? -1 : 1000 *
-		    (is_finishing && STREAMER_LAG_S < report_s ?
-		    STREAMER_LAG_S : report_s));
-		if (model.num_done == model.num_events && is_finishing) {
-			model_be_over_();
-			return (0);
-		}
-		if (model.num_done == model.num_events && !model.is_late) {
-			model_be_late_();
-			return (0);
-		}
+		ck_assert_int_eq(timeout, model_timeout_());
 		if (model.num_done == model.num_events) {
-			model_do_(EVENT_INTAKE_ENDS);
-			model_do_(EVENT_STREAM_ENDS);
-			model_do_(EVENT_SECOND_ENDS);
+			if (model_be_over_() || model_be_late_())
+				return (0);
+			for (n = 0; n < model.num_programmes; n++) {
+				p = &model.programmes[n];
+				for (end = 0; end < p->num_processes; end++)
+					model_end_process_(p, end);
+			}
 			continue;
 		}
 		if (model.num_done == model.num_events - 1)
@@ -2660,12 +3080,14 @@ model_end_programs_(void)
 {
 	siginfo_t	info;
 	pid_t		pid;
-	int		i, num[NUM_PROGRAMS] = { 0 };
+	int		i, num[2][NUM_PROGRAMS] = { { 0 }, { 0 } };
+	int		owner, kind;
 
 	for (i = 0; i < model.num_pids - model.num_processes; i++) {
+		owner = model.owners[i];
+		kind = model.kinds[i];
 		pid = model.pids[model.num_processes + i];
-		model_end_program_(model.kinds[i], num[model.kinds[i]], pid);
-		num[model.kinds[i]]++;
+		model_end_program_(owner, kind, num[owner][kind]++, pid);
 		if (model_is_tags_(pid) && 0 == waitid(P_PID, (id_t)pid,
 		    &info, WEXITED | WNOWAIT | WNOHANG))
 			(void)kill(pid, SIGKILL);
@@ -2687,8 +3109,8 @@ model_is_right_(int ret, const char *logged)
 			return (1);
 	}
 
-	for (i = 0; i < model.num_processes; i++) {
-		if (model.is_alive[i] && !model.is_over)
+	for (i = 0; i < model.num_programmes; i++) {
+		if (model_is_running_(&model.programmes[i]))
 			return (0);
 	}
 
@@ -2697,27 +3119,34 @@ model_is_right_(int ret, const char *logged)
 }
 
 static void
-try_events_(const enum event *before, int num_before, int first, int second,
+try_events_(const int *before, int num_before, int first, int second,
     int at_once)
 {
-	int	i, ret, num_fds = open_fds_();
-	char	logged[4096];
+	struct model_programme	*p;
+	int			 i, num, ret, num_fds = open_fds_();
+	char			 logged[4096];
 
-	model.num_processes = (int)num_streams + 1;
-	model.num_kinds = (int)STREAMER_ENCODER + (int)num_streams;
+	memset(model.programmes, 0, sizeof(model.programmes));
+	model.num_programmes = (int)num_programmes;
+	model.num_processes = 0;
+	for (i = 0; i < model.num_programmes; i++) {
+		p = &model.programmes[i];
+		num = 0 < i ? 1 : (int)num_streams - model.num_programmes + 1;
+		p->first = model.num_processes;
+		p->num_processes = 1 + num;
+		p->num_kinds = (int)STREAMER_ENCODER + num;
+		p->finished_s = -1;
+		model.num_processes += p->num_processes;
+	}
 	for (i = 0; i < NUM_PROCESSES; i++)
 		model.is_alive[i] = i < model.num_processes;
 	memset(model.is_waiting, 0, sizeof(model.is_waiting));
-	model.is_late = model.is_over = 0;
-	model.finished_s = -1;
+	model.is_due = model.seconds_passed = 0;
 	model.warnings[0] = '\0';
-	memset(model.num_asked, 0, sizeof(model.num_asked));
-	memset(model.has_ended, 0, sizeof(model.has_ended));
-	model.last_query_let_go = 0;
 	for (i = 0; i < num_before; i++)
 		model.events[i] = before[i];
-	model.events[num_before] = (enum event)first;
-	model.events[num_before + 1] = (enum event)second;
+	model.events[num_before] = first;
+	model.events[num_before + 1] = second;
 	model.num_events = num_before + 2;
 	model.at_once = at_once ? num_before + 1 : 0;
 	model.num_done = model.num_failures = model.num_pids = 0;
@@ -2727,7 +3156,7 @@ try_events_(const enum event *before, int num_before, int first, int second,
 
 	(void)unlink(LOG);
 	(void)fflush(NULL);
-	ret = streamer_run(self, stream_names, num_streams);
+	ret = start_worker_(self, stream_names);
 	model_end_programs_();
 	ck_assert_msg(model.has_control || model.all_killed,
 	    "events %d, %d: control's end was missed", first, second);
@@ -2759,13 +3188,15 @@ static void
 model_name_fifo_(char *path, size_t size, int kind, int number)
 {
 	const char	*queries[] = { "artist", "album", "title", "" };
+	const char	*intakes[] = { CFG_DEFAULT, "other" };
 
 	if (STREAMER_DECODER == kind)
 		(void)snprintf(path, size, DECODER_FIFO, number);
 	else if (STREAMER_ENCODER == kind)
 		(void)snprintf(path, size, ENCODER_FIFO, number);
 	else if (STREAMER_QUERY == kind)
-		(void)snprintf(path, size, QUERY_FIFO "%s", queries[number]);
+		(void)snprintf(path, size, QUERY_FIFO "%s%s",
+		    intakes[number / NUM_FIFOS], queries[number % NUM_FIFOS]);
 	else
 		(void)snprintf(path, size, SECOND_FIFO, number);
 }
@@ -2774,12 +3205,13 @@ static void
 model_open_(void)
 {
 	char	text[64];
-	int	i, kind;
+	int	i, kind, n;
 
 	for (i = 0; i < MAX_PROGRAMS; i++) {
-		kind = i / NUM_FIFOS;
-		model_name_fifo_(text, sizeof(text), kind, i % NUM_FIFOS);
-		model_open_fifo_(text, model.fifos[kind][i % NUM_FIFOS]);
+		kind = i / (2 * NUM_FIFOS);
+		n = i % (2 * NUM_FIFOS);
+		model_name_fifo_(text, sizeof(text), kind, n);
+		model_open_fifo_(text, model.fifos[kind][n]);
 	}
 	for (i = 0; i < NUM_PROCESSES; i++) {
 		ck_assert_int_eq(pipe(model.orders[i]), 0);
@@ -2788,8 +3220,9 @@ model_open_(void)
 	}
 	ck_assert_int_eq(pipe(model.reply), 0);
 	ck_assert_int_eq(fcntl(model.reply[0], F_SETFD, FD_CLOEXEC), 0);
-	(void)snprintf(text, sizeof(text), "%d %d %d %d", model.orders[0][0],
-	    model.orders[1][0], model.orders[2][0], model.reply[1]);
+	(void)snprintf(text, sizeof(text), "%d %d %d %d %d",
+	    model.orders[0][0], model.orders[1][0], model.orders[2][0],
+	    model.orders[3][0], model.reply[1]);
 	ck_assert_int_eq(setenv(ORDERS_ENV, text, 1), 0);
 }
 
@@ -2797,16 +3230,15 @@ static void
 model_close_(void)
 {
 	char	path[64];
-	int	i, kind;
+	int	i, kind, n;
 
 	for (i = 0; i < MAX_PROGRAMS; i++) {
-		kind = i / NUM_FIFOS;
-		model_name_fifo_(path, sizeof(path), kind, i % NUM_FIFOS);
+		kind = i / (2 * NUM_FIFOS);
+		n = i % (2 * NUM_FIFOS);
+		model_name_fifo_(path, sizeof(path), kind, n);
 		(void)unlink(path);
-		ck_assert_int_eq(close(model.fifos[kind][i % NUM_FIFOS][0]),
-		    0);
-		ck_assert_int_eq(close(model.fifos[kind][i % NUM_FIFOS][1]),
-		    0);
+		ck_assert_int_eq(close(model.fifos[kind][n][0]), 0);
+		ck_assert_int_eq(close(model.fifos[kind][n][1]), 0);
 	}
 	for (i = 0; i < 2; i++) {
 		for (kind = 0; kind < NUM_PROCESSES; kind++)
@@ -2841,19 +3273,16 @@ can_be_at_once_(int first, int second)
 	return (is_request_(first) || first < second);
 }
 
-START_TEST(test_streamer_event_pairs)
+static int
+is_of_both_(int event)
 {
-	const enum event before[2][MAX_EVENTS] = {
-		{ EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY,
-		    EVENT_DECODER, EVENT_ENCODER, EVENT_TAGS },
-		{ EVENT_DECODER, EVENT_ENCODER, EVENT_SECOND_ENCODER,
-		    EVENT_QUERY, EVENT_SECOND_ENCODER }
-	};
-	const int	 is_second = 2 <= _i;
-	const int	 num_before = 0 == _i % 2 ? 0 : is_second ? 5 : 6;
-	int		 first, second, num_fds = open_fds_();
+	return (EVENT_CONTROL_ENDS == event || EVENT_SIGNAL == event);
+}
 
-	configure_queries_("read line <" QUERY_FIFO "$1");
+static void
+configure_pairs_(void)
+{
+	configure_queries_("read line <" QUERY_FIFO "$EZSTREAM_INTAKE$1");
 	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(
 	    cfg_get_decoders(), "D"), cfg_get_decoders(),
 	    "read line <@T@", NULL), 0);
@@ -2864,12 +3293,28 @@ START_TEST(test_streamer_event_pairs)
 	ck_assert_int_eq(cfg_set_program_verbosity(0, NULL), 0);
 	model_open_();
 	ck_assert_int_eq(setenv(ROLE_ENV, "obey", 1), 0);
+	ck_assert_int_eq(setenv(OTHER_ENV, "obey", 1), 0);
 	stream_does_("obey");
 	process_libc.fork = model_fork_;
 	progress_libc.clock_gettime = model_clock_gettime_;
 	streamer_libc.clock_gettime = model_clock_gettime_;
 	streamer_libc.kill = model_kill_;
 	streamer_libc.poll = model_poll_;
+}
+
+START_TEST(test_streamer_event_pairs)
+{
+	const int	before[2][MAX_EVENTS] = {
+		{ EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY,
+		    EVENT_DECODER, EVENT_ENCODER, EVENT_TAGS },
+		{ EVENT_DECODER, EVENT_ENCODER, EVENT_SECOND_ENCODER,
+		    EVENT_QUERY, EVENT_SECOND_ENCODER }
+	};
+	const int	is_second = 2 <= _i;
+	const int	num_before = 0 == _i % 2 ? 0 : is_second ? 5 : 6;
+	int		first, second, num_fds = open_fds_();
+
+	configure_pairs_();
 	num_streams = is_second ? 2 : 1;
 	for (first = 0; first < NUM_EVENTS; first++) {
 		for (second = 0; second < NUM_EVENTS; second++) {
@@ -2882,6 +3327,37 @@ START_TEST(test_streamer_event_pairs)
 			if (can_be_at_once_(first, second))
 				try_events_(before[is_second], num_before,
 				    first, second, 1);
+		}
+	}
+	model_close_();
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
+START_TEST(test_streamer_two_event_pairs)
+{
+	const int	before[] = {
+		EVENT_DECODER, EVENT_ENCODER, EVENT_QUERY,
+		OTHER(EVENT_DECODER), OTHER(EVENT_ENCODER), OTHER(EVENT_QUERY)
+	};
+	int		first, second, num_fds = open_fds_();
+
+	configure_pairs_();
+	(void)configure_two_("program", "program");
+	for (first = 0; first < NUM_EVENTS; first++) {
+		for (second = 0; second < NUM_EVENTS; second++) {
+			if (is_about_second_(first) ||
+			    is_about_second_(second) || is_of_both_(second))
+				continue;
+			if (0 == _i && first < NUM_LASTING)
+				try_events_(before, 6, first, OTHER(second),
+				    0);
+			if (1 == _i && second < NUM_LASTING)
+				try_events_(before, 6, OTHER(second), first,
+				    0);
+			if (2 == _i)
+				try_events_(before, 6, first, OTHER(second),
+				    1);
 		}
 	}
 	model_close_();
@@ -2979,22 +3455,18 @@ START_TEST(test_streamer_was_away)
 }
 END_TEST
 
-Suite *
-streamer_suite(void)
+static void
+add_others_(TCase *tc_streamer)
 {
-	Suite	*s;
-	TCase	*tc_streamer;
-
-	s = suite_create("Streamer");
-
-	tc_streamer = tcase_create("Streamer");
-	tcase_add_checked_fixture(tc_streamer, setup_checked,
-	    teardown_checked);
-	tcase_set_timeout(tc_streamer, TEST_TIMEOUT_S);
 	tcase_add_test(tc_streamer, test_streamer_requested);
 	tcase_add_test(tc_streamer, test_streamer_settings);
 	tcase_add_loop_test(tc_streamer, test_streamer_peers, 1, 4);
 	tcase_add_test(tc_streamer, test_streamer_one_status_line);
+	tcase_add_test(tc_streamer, test_streamer_two_peers);
+	tcase_add_loop_test(tc_streamer, test_streamer_two_stdin, 0, 3);
+	tcase_add_test(tc_streamer, test_streamer_two_no_null);
+	tcase_add_test(tc_streamer, test_streamer_two_signals);
+	tcase_add_test(tc_streamer, test_streamer_two_end);
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_signal_lost);
 	tcase_add_test(tc_streamer, test_streamer_dies);
@@ -3028,10 +3500,34 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_control_gone);
 	tcase_add_test(tc_streamer, test_streamer_run_fails);
 	tcase_add_test(tc_streamer, test_streamer_was_away);
-	tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 0, 4);
 	tcase_add_test(tc_streamer, test_streamer_start_fails);
-	tcase_add_loop_test(tc_streamer, test_streamer_too_few_files, 0, 9);
+	tcase_add_test(tc_streamer, test_streamer_two_start_fails);
+	tcase_add_loop_test(tc_streamer, test_streamer_too_few_files, 0, 11);
 	tcase_add_test(tc_streamer, test_streamer_init_fails);
+}
+
+Suite *
+streamer_suite(void)
+{
+	Suite	*s;
+	TCase	*tc_streamer;
+
+	s = suite_create("Streamer");
+
+	tc_streamer = tcase_create("Streamer");
+	tcase_add_checked_fixture(tc_streamer, setup_checked,
+	    teardown_checked);
+	tcase_set_timeout(tc_streamer, TEST_TIMEOUT_S);
+	if (1 == PART) {
+		add_others_(tc_streamer);
+		tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 0,
+		    3);
+	} else {
+		tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 3,
+		    4);
+		tcase_add_loop_test(tc_streamer, test_streamer_two_event_pairs,
+		    0, 3);
+	}
 	suite_add_tcase(s, tc_streamer);
 
 	return (s);
@@ -3074,7 +3570,7 @@ setup_checked(void)
 	saved_util = util_libc;
 	num_forks = 1;
 	num_passwords = 0;
-	num_streams = 1;
+	num_streams = num_programmes = 1;
 	stream_does_("");
 }
 

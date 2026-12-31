@@ -20,6 +20,8 @@
 #include <imsg.h>
 #include <stddef.h>
 
+#include "programme.h"
+
 /* In the order of their start, with a process for each stream. */
 enum streamer_role {
 	STREAMER_INTAKE,
@@ -69,7 +71,7 @@ struct streamer_peer {
 	struct imsgbuf	 channel;
 };
 
-int	streamer_run(const char *, const char *const *, size_t);
+int	streamer_run(const char *, const struct programme [], size_t);
 
 enum streamer_role
 	streamer_requested(int, char *[]);
