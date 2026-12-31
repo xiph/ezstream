@@ -797,6 +797,9 @@ and must not be writable by others
 .It
 The program must write one line to standard output and exit with status 0.
 .It
+Standard input is not available to the program, unless it is an encoder that
+gets the output of a decoder.
+.It
 A decoder, encoder or metadata program that is still running two seconds after
 its track has ended may overlap with the next one.
 .It

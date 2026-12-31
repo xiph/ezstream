@@ -131,6 +131,7 @@ static void	streamer_kill_(struct streamer_programme *);
 static void	streamer_send_settings_(struct streamer_programme *);
 static void	streamer_forget_password_(cfg_stream_t, void *);
 static int	streamer_introduce_(struct streamer_programme *);
+static int	streamer_drop_stdin_(void);
 static int	streamer_start_all_(struct streamer_worker *);
 static int	streamer_encodes_(const struct streamer_programme *,
 		    struct imsg *);
@@ -462,6 +463,21 @@ streamer_introduce_(struct streamer_programme *p)
 }
 
 static int
+streamer_drop_stdin_(void)
+{
+	const int	null = util_open_null();
+
+	if (0 > null) {
+		log_syserr(ERROR, errno, "/dev/null");
+		return (-1);
+	}
+	(void)dup2(null, STDIN_FILENO);
+	(void)close(null);
+
+	return (0);
+}
+
+static int
 streamer_start_all_(struct streamer_worker *w)
 {
 	size_t	i;
@@ -469,7 +485,7 @@ streamer_start_all_(struct streamer_worker *w)
 
 	for (i = 0; i < w->num && 0 == ret; i++)
 		ret = streamer_start_(&w->programmes[i]);
-	if (0 > ret)
+	if (0 > ret || 0 > streamer_drop_stdin_())
 		return (-1);
 	for (i = 0; i < w->num; i++)
 		streamer_send_settings_(&w->programmes[i]);
@@ -631,7 +647,7 @@ streamer_input_(const struct streamer_programme *p, struct imsg *msg)
 		return (-1);
 	}
 
-	return (p->has_stdin ? STDIN_FILENO : util_open_null());
+	return (STDIN_FILENO);
 }
 
 static void

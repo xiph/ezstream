@@ -1348,20 +1348,22 @@ START_TEST(test_streamer_two_stdin)
 		{ { "stdin", "playlist" }, 0 },
 		{ { "playlist", "stdin" }, 1 }
 	};
-	const char	*const got[] = { setups[_i].is_other ? "" : "one",
-			    setups[_i].is_other ? "one" : "" };
-	char		 expected[256];
+	const char	*const lines = "one\ntwo\n";
+	char		 expected[256], left[16] = "";
 	int		 in[2], saved = dup(STDIN_FILENO);
 
 	configure_queries_("read -r line; echo \"<$line>\"");
 	(void)configure_two_(setups[_i].types[0], setups[_i].types[1]);
 	ck_assert_int_eq(pipe(in), 0);
 	ck_assert_int_eq(dup2(in[0], STDIN_FILENO), STDIN_FILENO);
-	ck_assert_int_eq(write(in[1], "one\n", 4), 4);
-	(void)snprintf(expected, sizeof(expected), "intake: 3: <%s>|, 0\n"
-	    "other intake: 3: <%s>|, 0\n", got[0], got[1]);
-	expect_both_end_("query", "query", 0, expected);
+	ck_assert_int_eq(write(in[1], lines, strlen(lines)), strlen(lines));
+	expect_both_end_("query", "query", 0,
+	    "intake: 3: <>|, 0\nother intake: 3: <>|, 0\n");
+	ck_assert_int_eq(hooks_is_null(STDIN_FILENO), 1);
+	ck_assert_int_eq(read(in[0], left, sizeof(left) - 1), strlen(lines));
+	ck_assert_str_eq(left, lines);
 
+	ck_assert_int_eq(dup2(in[0], STDIN_FILENO), STDIN_FILENO);
 	ck_assert_int_eq(write(in[1], "one", 3), 3);
 	ck_assert_int_eq(close(in[1]), 0);
 	(void)snprintf(expected, sizeof(expected),
@@ -1386,9 +1388,9 @@ fork_counted_(void)
 }
 
 static int
-open_before_programs_(const char *path, int flags, ...)
+open_before_start_(const char *path, int flags, ...)
 {
-	if (getpid() == worker_pid && 4 <= num_forks) {
+	if (getpid() == worker_pid && num_forks == (int)num_streams + 1) {
 		errno = EMFILE;
 		return (-1);
 	}
@@ -1396,25 +1398,17 @@ open_before_programs_(const char *path, int flags, ...)
 	return (open(path, flags));
 }
 
-START_TEST(test_streamer_two_no_null)
+START_TEST(test_streamer_no_null)
 {
-	char	expected[PATH_MAX * 2 + 256], *real[2];
+	char	expected[128];
 
-	configure_queries_("echo text");
-	(void)configure_two_("program", "program");
-	real[0] = realpath(METADATA, NULL);
-	real[1] = realpath(PLAYLIST, NULL);
-	(void)snprintf(expected, sizeof(expected), "intake: 3: text|, 0\n"
-	    "other intake: 3: execution error: '%s' artist: %s\n"
-	    "other intake: 3: execution error: '%s': %s\n", real[0],
-	    strerror(EMFILE), real[1], strerror(EMFILE));
-	free(real[0]);
-	free(real[1]);
+	(void)snprintf(expected, sizeof(expected), "worker: 3: /dev/null: %s\n",
+	    strerror(EMFILE));
 	worker_pid = getpid();
 	num_forks = 0;
 	process_libc.fork = fork_counted_;
-	util_libc.open = open_before_programs_;
-	expect_both_end_("query", "queries refused", 0, expected);
+	util_libc.open = open_before_start_;
+	expect_end_("exit 0", 1, expected);
 }
 END_TEST
 
@@ -3464,7 +3458,7 @@ add_others_(TCase *tc_streamer)
 	tcase_add_test(tc_streamer, test_streamer_one_status_line);
 	tcase_add_test(tc_streamer, test_streamer_two_peers);
 	tcase_add_loop_test(tc_streamer, test_streamer_two_stdin, 0, 3);
-	tcase_add_test(tc_streamer, test_streamer_two_no_null);
+	tcase_add_test(tc_streamer, test_streamer_no_null);
 	tcase_add_test(tc_streamer, test_streamer_two_signals);
 	tcase_add_test(tc_streamer, test_streamer_two_end);
 	tcase_add_test(tc_streamer, test_streamer_signals);

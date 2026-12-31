@@ -1030,7 +1030,7 @@ scenarios:
           notes: "the warning comes after 10 s"
 
   - id: program-environment
-    title: Programs get nothing else than popen(3) would give them
+    title: Programs get no more than popen(3) would give them
     refs: ["multi-output story 4"]
     status: expected
     config:
@@ -1041,11 +1041,13 @@ scenarios:
         <encoders><encoder><name>E</name><format>Ogg</format><program>{dir}/enc.sh</program></encoder></encoders>
     files: "dec.sh and enc.sh note their signals and descriptors from /proc
       and copy their input"
+    run: {stdin: "a pipe with some text"}
     expect:
       exit: 0
       notes: "both ignore SIGPIPE only, block no signal, and have descriptors
-        0 to 2 only; the decoder's standard input and the standard error of
-        both are ezstream's, so that progress is shown as they write it"
+        0 to 2 only; the decoder's standard input is /dev/null, and the
+        standard error of both is ezstream's, so that progress is shown as they
+        write it"
     variants:
       - id: quiet
         run: {args: "-q"}
@@ -1055,7 +1057,7 @@ scenarios:
           intake: "<type>program</type><filename>{dir}/list.sh</filename><stream_once>Yes</stream_once>"
           blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"
         files: "meta.sh and list.sh note the same"
-        expect: {notes: "as above; both have ezstream's standard input"}
+        expect: {notes: "as above; the standard input of both is /dev/null"}
       - id: queries-quiet
         config: "as queries"
         run: {args: "-q"}
@@ -2832,9 +2834,10 @@ scenarios:
       and program when it starts, and of ezstream's processes while both
       streams play"
     expect:
-      notes: "The worker holds standard input for the programs, and the intake
-        process because a playlist's names may lead there. Control and the
-        streams have /dev/null instead, once the worker runs. Every other
+      notes: "The intake process holds standard input, because a playlist's
+        names may lead there. The programs and the streams have /dev/null
+        instead, and so have control, once the worker runs, and the worker,
+        once the intake process does. Every other
         descriptor is a standard output, the log, a channel to a process that
         is named, the server's connection, the track or a pipe of the worker's
         own."
@@ -2843,9 +2846,8 @@ scenarios:
         config: "as in several-intakes, without encoders, and with a metadata
           program"
         expect:
-          notes: "Only the first intake's process and its programs have standard
-            input, the others have /dev/null. Each intake's process has the
-            channels to its own streams."
+          notes: "Only the first intake's process has standard input, the
+            other one has /dev/null. Each has the channels to its own streams."
       - id: stdin
         config: {intake: "<type>stdin</type><stream_once>Yes</stream_once>"}
         run: {stdin: "{media:tone60.ogg}, through a pipe"}
