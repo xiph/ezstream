@@ -95,6 +95,7 @@ static mdata_t	metadata_(const char *, size_t);
 static void	report_track_(void);
 static int	track_(const char *, size_t);
 static int	encoder_alone_(void);
+static int	encoder_without_input_(void);
 static int	encoders_(void);
 static int	decodes_(void);
 static int	closes_input_(void);
@@ -377,6 +378,17 @@ encoder_alone_(void)
 }
 
 static int
+encoder_without_input_(void)
+{
+	mdata_t 	md = metadata_(TRACK, 0);
+	const int	ret = start_encoder_(md, -1);
+
+	mdata_destroy(&md);
+
+	return (0 > ret && PROGRAM_NONE == encoder->state ? 0 : 11);
+}
+
+static int
 encoders_(void)
 {
 	mdata_t md = metadata_(TRACK, 0);
@@ -385,7 +397,8 @@ encoders_(void)
 	int	i;
 
 	for (i = 0; i < num_peers; i++) {
-		(void)program_ask_encoder(&programs, (size_t)i, md, -1);
+		(void)program_ask_encoder(&programs, (size_t)i, md,
+		    util_open_null());
 		while (PROGRAM_ASKED == encoder[i].state)
 			turn_();
 	}
@@ -846,13 +859,15 @@ obey_(enum streamer_role requested)
 			(void)snprintf(path, sizeof(path), ENCODER_FIFO,
 			    num[1]++);
 			md = metadata_(path, 0);
-			(void)program_ask_encoder(&programs, 0, md, -1);
+			(void)program_ask_encoder(&programs, 0, md,
+			    util_open_null());
 			mdata_destroy(&md);
 		} else if (0 == strcmp(order, "second")) {
 			(void)snprintf(path, sizeof(path), SECOND_FIFO,
 			    num[2]++);
 			md = metadata_(path, 0);
-			(void)program_ask_encoder(&programs, 1, md, -1);
+			(void)program_ask_encoder(&programs, 1, md,
+			    util_open_null());
 			mdata_destroy(&md);
 		} else if (0 == strncmp(order, "tags ", 5)) {
 			model_name_fifo_(path, sizeof(path), STREAMER_QUERY,
@@ -954,6 +969,8 @@ stand_in_(int argc, char *argv[])
 		return (let_go_());
 	if (0 == strcmp(what, "encoder alone"))
 		return (encoder_alone_());
+	if (0 == strcmp(what, "encoder without input"))
+		return (encoder_without_input_());
 	if (0 == strcmp(what, "encoders"))
 		return (encoders_());
 	if (0 == strcmp(what, "decodes"))
@@ -1636,6 +1653,20 @@ START_TEST(test_streamer_encoder_reads_files)
 	    "E"), encoders, ".txt", NULL), 0);
 	expect_end_("encoder alone", 0, DECODING
 	    "intake: 3: content, running\n");
+}
+END_TEST
+
+START_TEST(test_streamer_encoder_without_input)
+{
+	char	expected[256];
+
+	configure_("echo >" MARKER);
+	(void)snprintf(expected, sizeof(expected), "intake: 6: running command: "
+	    "echo >" MARKER "\nintake: 3: execution error: echo >" MARKER
+	    ": %s\n", strerror(EMFILE));
+	expect_end_("encoder without input", 0, expected);
+	ck_assert_int_eq(access(MARKER, F_OK), -1);
+	ck_assert_int_eq(errno, ENOENT);
 }
 END_TEST
 
@@ -2826,6 +2857,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_invalid);
 	tcase_add_test(tc_streamer, test_streamer_reencode);
 	tcase_add_test(tc_streamer, test_streamer_encoder_reads_files);
+	tcase_add_test(tc_streamer, test_streamer_encoder_without_input);
 	tcase_add_test(tc_streamer, test_streamer_encoders);
 	tcase_add_test(tc_streamer, test_streamer_encoder_closes_input);
 	tcase_add_test(tc_streamer, test_streamer_sleeps);

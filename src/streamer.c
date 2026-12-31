@@ -107,6 +107,7 @@ static int	streamer_build_playlist_(char **);
 static int	streamer_copy_filename_(struct imsg *, char **);
 static int	streamer_build_(struct imsg *, char **);
 static size_t	streamer_number_(struct imsg *);
+static int	streamer_needs_input_(struct imsg *);
 static int	streamer_input_(struct imsg *);
 static void	streamer_start_program_(struct imsgbuf *, size_t,
 		    const char *, int);
@@ -442,12 +443,19 @@ streamer_number_(struct imsg *msg)
 }
 
 static int
+streamer_needs_input_(struct imsg *msg)
+{
+	return (STREAMER_ENCODE == imsg_get_type(msg) &&
+	    !cfg_encoder_reads_files(streamer_encoders[imsg_get_id(msg)]));
+}
+
+static int
 streamer_input_(struct imsg *msg)
 {
 	const int	fd = imsg_get_fd(msg);
 
 	if (0 > fd)
-		return (STDIN_FILENO);
+		return (streamer_needs_input_(msg) ? -1 : STDIN_FILENO);
 	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
 
 	return (fd);
@@ -505,8 +513,12 @@ streamer_answer_(struct imsgbuf *channel, struct imsg *msg)
 		child_send(channel, STREAMER_REFUSED, 0, -1, NULL, 0);
 	else {
 		in = streamer_input_(msg);
-		streamer_start_program_(channel, number, command, in);
-		if (STDIN_FILENO != in)
+		if (0 > in)
+			child_send(channel, STREAMER_FAILED, EMFILE, -1,
+			    command, strlen(command) + 1);
+		else
+			streamer_start_program_(channel, number, command, in);
+		if (STDIN_FILENO < in)
 			(void)close(in);
 	}
 	xfree(command);
