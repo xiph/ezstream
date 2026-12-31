@@ -2189,6 +2189,17 @@ START_TEST(test_intake_newest_title)
 		{ "5000", "ended" },
 		{ NULL, NULL }
 	};
+	const struct script_step	slow[] = {
+		{ "0", "connected" },
+		{ "track", "deaf" },
+		{ "1000", "USR2" },
+		{ "2000", "USR2" },
+		{ "2500", "slow" },
+		{ "3000", "USR1" },
+		{ "4000", "listens" },
+		{ "9000", "ended" },
+		{ NULL, NULL }
+	};
 
 	write_list_("a");
 	use_queries_(NULL, 0);
@@ -2224,6 +2235,11 @@ START_TEST(test_intake_newest_title)
 	    "3000 query\n3000 log 5: streaming: S4 (stdin)\n"
 	    "4000 > listens\n4000 < update T2\n"
 	    "4000 < track [] T4 same input \n5000 > ended\n"), NULL);
+	ck_assert_int_eq(run_(slow), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n3000 > USR1\n"
+	    "3000 query\n4000 > listens\n4000 < update T2\n"
+	    "4000 < update T3\n8000 log 5: streaming: S4 (stdin)\n"
+	    "8000 < track [] T4 same input \n9000 > ended\n"), NULL);
 }
 END_TEST
 
