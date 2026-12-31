@@ -312,7 +312,7 @@ START_TEST(test_cfg_msg_stream)
 	ck_assert_uint_eq(cfg_stream_list_nentries(cfg_get_streams()), 1);
 	st = cfg_stream_list_find(cfg_get_streams(), "two");
 	ck_assert_ptr_ne(st, NULL);
-	ck_assert_str_eq(cfg_stream_get_mountpoint(st), "two");
+	ck_assert_str_eq(cfg_stream_get_mountpoint(st), "/two");
 	ck_assert_uint_eq(cfg_encoder_list_nentries(cfg_get_encoders()), 1);
 	e = cfg_encoder_list_find(cfg_get_encoders(), "B");
 	ck_assert_ptr_ne(e, NULL);

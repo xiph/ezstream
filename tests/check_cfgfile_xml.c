@@ -906,7 +906,6 @@ START_TEST(test_print_special_characters)
 		const char	*(*get)(cfg_stream_t);
 	}			 stream[] = {
 		{ cfg_stream_set_name, cfg_stream_get_name },
-		{ cfg_stream_set_mountpoint, cfg_stream_get_mountpoint },
 		{ cfg_stream_set_intake, cfg_stream_get_intake },
 		{ cfg_stream_set_server, cfg_stream_get_server },
 		{ cfg_stream_set_encoder, cfg_stream_get_encoder },
@@ -943,6 +942,8 @@ START_TEST(test_print_special_characters)
 	for (i = 0; i < num_stream; i++)
 		ck_assert_int_eq(stream[i].set(st, cfg_get_streams(),
 		    special_(i), NULL), 0);
+	ck_assert_int_eq(cfg_stream_set_mountpoint(st, cfg_get_streams(),
+	    special_(i), NULL), 0);
 	in = cfg_intake_list_get(cfg_get_intakes(), special_(0));
 	ck_assert_int_eq(cfg_intake_set_filename(in, cfg_get_intakes(),
 	    special_(1), NULL), 0);
@@ -971,6 +972,8 @@ START_TEST(test_print_special_characters)
 	ck_assert_ptr_ne(st, NULL);
 	for (i = 0; i < num_stream; i++)
 		ck_assert_str_eq(stream[i].get(st), special_(i));
+	ck_assert_int_eq(cfg_stream_get_mountpoint(st)[0], '/');
+	ck_assert_str_eq(&cfg_stream_get_mountpoint(st)[1], special_(i));
 	in = cfg_intake_list_find(cfg_get_intakes(), special_(0));
 	ck_assert_ptr_ne(in, NULL);
 	ck_assert_str_eq(cfg_intake_get_filename(in), special_(1));

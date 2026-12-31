@@ -86,8 +86,19 @@ END_TEST
 
 START_TEST(test_stream_mountpoint)
 {
-	TEST_XSTRDUP_T(cfg_stream_t, cfg_stream_list_get, streams,
-	    cfg_stream_set_mountpoint, cfg_stream_get_mountpoint);
+	cfg_stream_t	str = cfg_stream_list_get(streams, "test");
+
+	TEST_EMPTYSTR_T(cfg_stream_t, cfg_stream_list_get, streams,
+	    cfg_stream_set_mountpoint);
+	ck_assert_int_eq(cfg_stream_set_mountpoint(str, streams, "/one", NULL),
+	    0);
+	ck_assert_str_eq(cfg_stream_get_mountpoint(str), "/one");
+	ck_assert_int_eq(cfg_stream_set_mountpoint(str, streams, "two", NULL),
+	    0);
+	ck_assert_str_eq(cfg_stream_get_mountpoint(str), "/two");
+	ck_assert_int_eq(cfg_stream_set_mountpoint(str, streams, "", NULL),
+	    -1);
+	ck_assert_str_eq(cfg_stream_get_mountpoint(str), "/two");
 }
 END_TEST
 

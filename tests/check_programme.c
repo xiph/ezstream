@@ -253,6 +253,8 @@ START_TEST(test_programme_mountpoints)
 	expect_(NULL, TAKEN("e", "/a", "a"));
 	(void)stream_at_("e", "again", "/b");
 	expect_(NULL, TAKEN("e", "/b", "b"));
+	(void)stream_at_("e", "again", "b");
+	expect_(NULL, TAKEN("e", "/b", "b"));
 
 	set_intake_(stream_("e"), "I");
 	expect_(NULL, TAKEN("e", "/b", "b"));

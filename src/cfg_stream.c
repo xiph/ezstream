@@ -20,6 +20,7 @@
 
 #include <sys/queue.h>
 
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -251,8 +252,18 @@ cfg_stream_set_mountpoint(struct cfg_stream *s,
     struct cfg_stream_list *not_used, const char *mountpoint,
     const char **errstrp)
 {
+	char	*bare;
+	size_t	 size;
+
 	(void)not_used;
 	SET_XSTRDUP(s->mountpoint, mountpoint, errstrp);
+	if ('/' != s->mountpoint[0]) {
+		bare = s->mountpoint;
+		size = strlen(bare) + sizeof("/");
+		s->mountpoint = xmalloc(size);
+		(void)snprintf(s->mountpoint, size, "/%s", bare);
+		xfree(bare);
+	}
 	return (0);
 }
 

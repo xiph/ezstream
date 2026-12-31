@@ -2469,6 +2469,10 @@ scenarios:
           exit: 1
           log_contains: ["stream: two: mountpoint: /s is already used by stream default on the same server"]
           server: "no connection"
+      - id: same-mountpoint-without-slash
+        config: "as same-mountpoint, but with <mountpoint>s</mountpoint> in
+          stream two"
+        expect: {notes: "as in same-mountpoint"}
       - id: unknown-intake
         config: "stream two has <intake>None</intake>"
         expect:
