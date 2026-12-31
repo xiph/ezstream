@@ -2360,15 +2360,18 @@ scenarios:
     variants:
       - id: programs
         config: "both intakes have the same playlist program, the format is MP3,
-          there is a metadata program, and a third stream uses the first intake"
+          there is a metadata program, a third stream uses the first intake, and
+          stream two has <mountpoint>/s</mountpoint>, like the first stream on
+          the other server"
         files:
           prog.sh: "counts its runs for each $EZSTREAM_INTAKE, and prints
             {media:noise3.mp3} once for the first intake and twice for Other"
-          meta.sh: "counts its runs in the same way, and prints
-            $EZSTREAM_INTAKE and their number"
+          meta.sh: "counts its runs for each $EZSTREAM_INTAKE and argument, and
+            prints all three"
         expect:
           exit: 0
-          server: "each stream receives its own intake's tracks and titles"
+          server: "each stream receives exactly its own intake's tracks and
+            titles, in their order"
           notes: "for each intake, the playlist program runs once more than there
             are tracks, and the metadata program four times a track, however many
             streams there are"
@@ -2377,12 +2380,12 @@ scenarios:
           {media:A.ogg}, and never ends when it runs again"
         files: {other.m3u: "C, D, E, tone4, A and B"}
         run: "TERM once the second server has all tracks; next to it, a control
-          run in which the first intake plays {media:tone60.ogg}"
+          run with nothing but the second intake"
         expect:
           exit: 0
           server: "the first receives {media:A.ogg}; the second one the same as
-            in the control run. By how much its data arrives earlier or later
-            than there changes by less than 0.5 s"
+            the control run's server, and as long after ezstream's start, within
+            0.5 s"
           processes_left: none
       - id: decoder-hangs
         config: "as playlist-program-hangs, but the first intake plays
@@ -2445,13 +2448,21 @@ scenarios:
             and then exactly their own next one"
       - id: signals-intake-stopped
         config: "as in signals"
-        run: "the first intake's process gets STOP; then HUP and USR1 to the PID
-          in the pidfile. Once the second server has its next track, CONT"
+        run: "the first intake's process gets STOP; then HUP and USR2 to the PID
+          in the pidfile, and CONT 1 s after the second intake has acted on them.
+          The same with USR1"
         expect:
           exit: 0
           log_count: {"HUP signal received": 2, "USR1 signal received": 2}
-          server: "as in signals. The second intake skips within 2 s, the first
+          server: "as in signals. The second intake acts within 2 s, the first
             one only after CONT"
+      - id: signals-worker-stopped
+        config: "as in signals"
+        run: "as in signals-intake-stopped, but the worker gets STOP"
+        expect:
+          exit: 0
+          log_count: {"HUP signal received": 2, "USR1 signal received": 2}
+          server: "as in signals. Both intakes act only after CONT"
       - id: ends-by-signal
         config: "both intakes play {media:tone60.ogg} with a decoder that never
           ends"
