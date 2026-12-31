@@ -20,11 +20,12 @@
 #include <stddef.h>
 
 struct programme {
-	const char	*const *streams;
+	const char	**streams;
 	size_t		 num_streams;
 };
 
-const char **
-	programme_find_streams(size_t *);
+struct programme *
+	programme_create_all(size_t *);
+void	programme_destroy_all(struct programme *, size_t);
 
 #endif /* EZ_PROGRAMME_H */

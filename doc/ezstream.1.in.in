@@ -114,12 +114,13 @@ By sending a signal to the main
 process, e.g. with the
 .Xr kill 1
 utility, a certain action will be triggered.
+With several intakes in use, it affects all of them.
 .Pp
 While streaming,
 .Xr ps 1
 shows at least four more processes:
-.Dq ezstream: intake
-chooses the tracks,
+.Dq ezstream: intake ,
+one for each intake in use, chooses the tracks,
 .Dq ezstream: stream ,
 one for each stream, sends them to the server,
 .Dq ezstream: worker
@@ -325,15 +326,15 @@ Its parent is the
 element.
 .Pp
 A configuration file may contain multiple named stream configurations.
+All of them are started, each for its own server or mountpoint.
+Streams with the same intake stream the same tracks at the same time.
+.Pp
+Only one stream can use standard input.
+Any other one with the same intake is ignored with a warning.
+.Pp
 The main stream is the one with the name
 .Ar default ,
 or the first one if none has that name.
-.Pp
-All streams with the same intake as the main one are started together with it,
-and stream the same tracks at the same time, each to its own server or
-mountpoint.
-Only one stream can use standard input.
-All other stream configurations are ignored with a warning.
 .El
 .Ss Stream block
 .Bl -tag -width -Ds
@@ -357,7 +358,7 @@ Default:
 .It Sy \&<mountpoint\ /\&>
 .Pq Mandatory.
 Stream mountpoint on the server.
-Streams that are started together need different ones on the same server.
+Streams on the same server need different ones.
 .It Sy \&<public\ /\&>
 Boolean setting of whether the broadcast may be listed in a public YP
 directory, or not.

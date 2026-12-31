@@ -153,7 +153,7 @@ static int	socketpair_some_(int, int, int, int [2]);
 static int	open_some_(const char *, int, ...);
 static long	sysconf_(int);
 static void	expect_files_(int, const char *);
-static int	start_worker_(const char *, const char *const *);
+static int	start_worker_(const char *, const char **);
 static void	stream_does_(const char *);
 static cfg_intake_t
 		configure_two_(const char *, const char *);
@@ -162,10 +162,10 @@ static void	configure_queries_(const char *);
 
 static const int	signals[] = { SIGHUP, SIGUSR1, SIGUSR2 };
 static struct sigaction	saved_actions[3], saved_sigpipe;
-static const char *const	stream_names[] = {
+static const char	*stream_names[] = {
 	CFG_DEFAULT, "second", "third"
 };
-static const char *const	many_names[] = {
+static const char	*many_names[] = {
 	"1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 static size_t		num_streams;
@@ -1099,7 +1099,7 @@ open_fds_(void)
 }
 
 static int
-start_worker_(const char *path, const char *const *names)
+start_worker_(const char *path, const char **names)
 {
 	struct programme	programmes[2];
 

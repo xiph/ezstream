@@ -88,10 +88,10 @@ run_control_(char *argv[])
 static int
 run_worker_(const char *path, int cfg_fd)
 {
-	struct programme	  programme;
-	const char		**streams;
-	const char		 *errstr;
-	int			  ret;
+	struct programme	*programmes;
+	size_t			 num;
+	const char		*errstr;
+	int			 ret;
 
 	if (0 > confine_worker(path, cfg_get_program_config_file()) ||
 	    0 > parser_load(path, cfg_fd))
@@ -104,12 +104,11 @@ run_worker_(const char *path, int cfg_fd)
 		return (ez_shutdown_(2));
 	}
 
-	streams = programme_find_streams(&programme.num_streams);
-	if (NULL == streams)
+	programmes = programme_create_all(&num);
+	if (NULL == programmes)
 		return (ez_shutdown_(1));
-	programme.streams = streams;
-	ret = streamer_run(path, &programme, 1);
-	xfree(streams);
+	ret = streamer_run(path, programmes, num);
+	programme_destroy_all(programmes, num);
 
 	return (ez_shutdown_(ret));
 }

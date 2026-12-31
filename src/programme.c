@@ -38,12 +38,13 @@ static const char *
 static cfg_server_t
 		programme_server_(cfg_stream_t);
 static int	programme_reads_stdin_(cfg_stream_t);
-static void	programme_find_first_(cfg_stream_t, void *);
+static size_t	programme_first_(const struct programme_search *, size_t);
+static void	programme_find_main_(cfg_stream_t, void *);
 static void	programme_add_(cfg_stream_t, void *);
 static int	programme_is_same_target_(cfg_stream_t, cfg_stream_t);
-static int	programme_check_targets_(const struct programme_search *);
-static const char **
-		programme_names_(const struct programme_search *);
+static int	programme_check_(const struct programme_search *);
+static void	programme_fill_(struct programme *,
+		    const struct programme_search *, size_t);
 
 static const char *
 programme_intake_(cfg_stream_t s)
@@ -71,32 +72,42 @@ programme_reads_stdin_(cfg_stream_t s)
 	return (NULL != intake && cfg_intake_reads_stdin(intake));
 }
 
-static void
-programme_find_first_(cfg_stream_t s, void *arg)
+static size_t
+programme_first_(const struct programme_search *p, size_t number)
 {
-	cfg_stream_t	*first = arg;
+	size_t	i;
 
-	if (NULL == *first)
-		*first = s;
+	for (i = 0; i < number; i++) {
+		if (0 == strcasecmp(programme_intake_(p->streams[i]),
+		    programme_intake_(p->streams[number])))
+			break;
+	}
+
+	return (i);
+}
+
+static void
+programme_find_main_(cfg_stream_t s, void *arg)
+{
+	cfg_stream_t	*main_stream = arg;
+
+	if (NULL == *main_stream)
+		*main_stream = s;
 }
 
 static void
 programme_add_(cfg_stream_t s, void *arg)
 {
 	struct programme_search	*p = arg;
-	const cfg_stream_t	 first = p->streams[0];
 
-	if (s == first)
+	if (s == p->streams[0])
 		return;
-	if (0 != strcasecmp(programme_intake_(s), programme_intake_(first)))
-		log_warning("stream: %s: not started: stream %s has another "
-		    "intake", cfg_stream_get_name(s),
-		    cfg_stream_get_name(first));
-	else if (programme_reads_stdin_(first))
+	p->streams[p->num] = s;
+	if (programme_reads_stdin_(s) && programme_first_(p, p->num) < p->num)
 		log_warning("stream: %s: not started: only one stream can use "
 		    "standard input", cfg_stream_get_name(s));
 	else
-		p->streams[p->num++] = s;
+		p->num++;
 }
 
 static int
@@ -118,60 +129,87 @@ programme_is_same_target_(cfg_stream_t a, cfg_stream_t b)
 }
 
 static int
-programme_check_targets_(const struct programme_search *p)
+programme_check_(const struct programme_search *p)
 {
-	size_t	i, j;
+	cfg_stream_t	a, b;
+	size_t		i, j;
 
 	for (i = 1; i < p->num; i++) {
+		a = p->streams[i];
 		for (j = 0; j < i; j++) {
-			if (!programme_is_same_target_(p->streams[i],
-			    p->streams[j]))
-				continue;
-			log_error("stream: %s: mountpoint: %s is already "
-			    "used by stream %s on the same server",
-			    cfg_stream_get_name(p->streams[i]),
-			    cfg_stream_get_mountpoint(p->streams[i]),
-			    cfg_stream_get_name(p->streams[j]));
-			return (-1);
+			b = p->streams[j];
+			if (programme_is_same_target_(a, b)) {
+				log_error("stream: %s: mountpoint: %s is "
+				    "already used by stream %s on the same "
+				    "server", cfg_stream_get_name(a),
+				    cfg_stream_get_mountpoint(a),
+				    cfg_stream_get_name(b));
+				return (-1);
+			}
+			if (programme_reads_stdin_(a) &&
+			    programme_reads_stdin_(b)) {
+				log_error("stream: %s: intake: standard input "
+				    "is already used by stream %s",
+				    cfg_stream_get_name(a),
+				    cfg_stream_get_name(b));
+				return (-1);
+			}
 		}
 	}
 
 	return (0);
 }
 
-static const char **
-programme_names_(const struct programme_search *p)
+static void
+programme_fill_(struct programme *programme, const struct programme_search *p,
+    size_t first)
 {
-	const char	**names = xcalloc(p->num, sizeof(*names));
-	size_t		  i;
+	size_t	i;
 
-	for (i = 0; i < p->num; i++)
-		names[i] = NULL != p->streams[i] ?
-		    cfg_stream_get_name(p->streams[i]) : CFG_DEFAULT;
-
-	return (names);
+	programme->streams = xcalloc(p->num, sizeof(*programme->streams));
+	for (i = first; i < p->num; i++) {
+		if (first == programme_first_(p, i))
+			programme->streams[programme->num_streams++] =
+			    NULL != p->streams[i] ?
+			    cfg_stream_get_name(p->streams[i]) : CFG_DEFAULT;
+	}
 }
 
-const char **
-programme_find_streams(size_t *num)
+struct programme *
+programme_create_all(size_t *num)
 {
-	const cfg_stream_list_t	  list = cfg_get_streams();
-	const char		**names = NULL;
-	struct programme_search	  p;
+	const cfg_stream_list_t	 list = cfg_get_streams();
+	struct programme	*programmes = NULL;
+	struct programme_search	 p;
+	size_t			 i;
 
 	p.streams = xcalloc(cfg_stream_list_nentries(list) + 1UL,
 	    sizeof(*p.streams));
 	p.streams[0] = cfg_stream_list_find(list, CFG_DEFAULT);
 	p.num = 1;
 	if (NULL == p.streams[0])
-		cfg_stream_list_foreach(list, programme_find_first_,
+		cfg_stream_list_foreach(list, programme_find_main_,
 		    &p.streams[0]);
 	cfg_stream_list_foreach(list, programme_add_, &p);
-	if (0 == programme_check_targets_(&p)) {
-		names = programme_names_(&p);
-		*num = p.num;
+	if (0 == programme_check_(&p)) {
+		programmes = xcalloc(p.num, sizeof(*programmes));
+		*num = 0;
+		for (i = 0; i < p.num; i++) {
+			if (i == programme_first_(&p, i))
+				programme_fill_(&programmes[(*num)++], &p, i);
+		}
 	}
 	xfree(p.streams);
 
-	return (names);
+	return (programmes);
+}
+
+void
+programme_destroy_all(struct programme *programmes, size_t num)
+{
+	size_t	i;
+
+	for (i = 0; i < num; i++)
+		xfree(programmes[i].streams);
+	xfree(programmes);
 }

@@ -2262,16 +2262,6 @@ scenarios:
             "stream: two: late; going on without it": 1}
           server: "the first receives exactly the second track on its second
             connection, 8 to 11.5 s after the second one has stopped reading"
-      - id: other-intake
-        config:
-          intake: "as above, with <name>default</name>"
-          more_streams: "one with another intake"
-        expect:
-          exit: 0
-          log_contains:
-            - "stream: elsewhere: not started: stream default has another intake"
-          server: "the first receives all three tracks, the second one no
-            connection"
       - id: same-mountpoint
         config: {more_streams: "as above, but with the first server and
           <mountpoint>/s</mountpoint>"}
@@ -2347,6 +2337,135 @@ scenarios:
           log_contains: ["reconnect failed: giving up"]
           processes_left: none
           notes: "multi-output story 16 lets the others continue"
+
+  - id: several-intakes
+    title: Streams with different intakes are independent of each other
+    refs: ["multi-output story 13"]
+    status: expected
+    config: "as in several-streams, with <intake>Other</intake> in stream two,
+      <name>default</name> in the first intake, and a second one:
+      <intake><name>Other</name><filename>{dir}/other.m3u</filename>
+      <stream_once>Yes</stream_once></intake>"
+    files:
+      list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"
+      other.m3u: "{media:C.ogg}\n{media:D.ogg}\n{media:E.ogg}\n"
+    expect:
+      exit: 0
+      log_count: {"streaming: ": 5, "not started": 0}
+      server: "the first receives exactly {media:A.ogg} and {media:B.ogg}, the
+        second one exactly {media:C.ogg}, {media:D.ogg} and {media:E.ogg}"
+      processes_left: none
+    variants:
+      - id: programs
+        config: "both intakes have the same playlist program, the format is MP3,
+          there is a metadata program, and a third stream uses the first intake"
+        files:
+          prog.sh: "counts its runs for each $EZSTREAM_INTAKE, and prints
+            {media:noise3.mp3} once for the first intake and twice for Other"
+          meta.sh: "counts its runs in the same way, and prints
+            $EZSTREAM_INTAKE and their number"
+        expect:
+          exit: 0
+          server: "each stream receives its own intake's tracks and titles"
+          notes: "for each intake, the playlist program runs once more than there
+            are tracks, and the metadata program four times a track, however many
+            streams there are"
+      - id: playlist-program-hangs
+        config: "the first intake has a playlist program that prints
+          {media:A.ogg}, and never ends when it runs again"
+        files: {other.m3u: "C, D, E, tone4, A and B"}
+        run: "TERM once the second server has all tracks; next to it, a control
+          run in which the first intake plays {media:tone60.ogg}"
+        expect:
+          exit: 0
+          server: "the first receives {media:A.ogg}; the second one the same as
+            in the control run. By how much its data arrives earlier or later
+            than there changes by less than 0.5 s"
+          processes_left: none
+      - id: decoder-hangs
+        config: "as playlist-program-hangs, but the first intake plays
+          {media:A.ogg} and {media:tone8.ogg}, and the decoder of the second one
+          neither writes anything nor ends"
+        expect: {notes: "as in playlist-program-hangs"}
+      - id: intake-stopped
+        config: "as playlist-program-hangs, but the first intake plays
+          {media:tone60.ogg}, and its process gets STOP once both servers have
+          data"
+        expect: {notes: "as in playlist-program-hangs, but the first server
+          still receives what the encoder has got"}
+      - id: ends
+        config: "as playlist-program-hangs, but the first intake plays only
+          {media:A.ogg}, once"
+        run: "without TERM"
+        expect: {notes: "as in playlist-program-hangs"}
+      - id: decoder-reads-stdin
+        config: "stream two has no encoder, and Other is
+          <type>stdin</type>; the first intake's decoder counts what it reads
+          from standard input before it writes the track"
+        run: {stdin: "{media:tone8.ogg}, through a pipe"}
+        expect:
+          exit: 0
+          server: "the second receives exactly {media:tone8.ogg}"
+          notes: "the decoder reads 0 bytes in all three tracks"
+      - id: signals
+        config: "both intakes play {media:tone60.ogg}, and there is a metadata
+          program"
+        run: "once both servers have data, rewrite both playlists, so that
+          {media:A.ogg} or {media:B.ogg} comes next, and change the title. Send
+          HUP, USR2 and USR1 to the PID in the pidfile, each one once the one
+          before it has been acted on"
+        expect:
+          exit: 0
+          log_count: {"HUP signal received": 2, "USR1 signal received": 2}
+          server: "both receive the new title, the beginning of the first track,
+            and then exactly their own next one"
+      - id: signals-intake-stopped
+        config: "as in signals"
+        run: "the first intake's process gets STOP; then HUP and USR1 to the PID
+          in the pidfile. Once the second server has its next track, CONT"
+        expect:
+          exit: 0
+          log_count: {"HUP signal received": 2, "USR1 signal received": 2}
+          server: "as in signals. The second intake skips within 2 s, the first
+            one only after CONT"
+      - id: ends-by-signal
+        config: "both intakes play {media:tone60.ogg} with a decoder that never
+          ends"
+        run: "TERM once both servers have data"
+        expect:
+          exit: 0
+          duration: "at most 1 s after TERM"
+          processes_left: none
+      - id: one-gives-up
+        status: will-change
+        config: "both intakes play {media:tone60.ogg}; the second server has
+          <reconnect_attempts>1</reconnect_attempts>"
+        run: "the second server goes away once both have data"
+        expect:
+          exit: 1
+          log_count: {"reconnect failed: giving up": 1}
+          processes_left: none
+          notes: "multi-output story 16 lets the others continue"
+      - id: both-read-stdin
+        config: "one intake has <type>stdin</type>, the other one
+          <filename>stdin</filename>"
+        expect:
+          exit: 1
+          log_contains: ["stream: two: intake: standard input is already used by stream default"]
+          server: "no connection"
+      - id: same-mountpoint
+        config: "stream two uses the first server and
+          <mountpoint>/s</mountpoint>"
+        expect:
+          exit: 1
+          log_contains: ["stream: two: mountpoint: /s is already used by stream default on the same server"]
+          server: "no connection"
+      - id: unknown-intake
+        config: "stream two has <intake>None</intake>"
+        expect:
+          exit: 1
+          log_contains: ["stream: two: referencing unconfigured intake \\(None\\)"]
+          server: "the second gets no connection"
 
   - id: passwords
     title: Only a stream's own process keeps its server's password
@@ -2720,6 +2839,13 @@ scenarios:
         is named, the server's connection, the track or a pipe of the worker's
         own."
     variants:
+      - id: two-intakes
+        config: "as in several-intakes, without encoders, and with a metadata
+          program"
+        expect:
+          notes: "Only the first intake's process and its programs have standard
+            input, the others have /dev/null. Each intake's process has the
+            channels to its own streams."
       - id: stdin
         config: {intake: "<type>stdin</type><stream_once>Yes</stream_once>"}
         run: {stdin: "{media:tone60.ogg}, through a pipe"}
@@ -3378,6 +3504,13 @@ scenarios:
         expect:
           exit: 0
           stdout: "lines like '  [   1/2   ]  [ 0h00m02s/0h00m04s]  [   55.28 kbps]  ' ending in \\r"
+      - id: several-intakes
+        config: "as in several-intakes"
+        files:
+          list.m3u: "{media:tone4.ogg}\n"
+          other.m3u: "{media:A.ogg}\n{media:B.ogg}\n{media:tone4.ogg}\n"
+        run: {args: "-r"}
+        expect: {exit: 0, stdout: "only the first stream's position, '1/1'"}
       - id: playlist-program
         config: {intake: "<type>program</type><filename>{dir}/prog.sh</filename>"}
         files:

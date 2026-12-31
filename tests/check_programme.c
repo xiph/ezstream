@@ -35,15 +35,15 @@
 
 #include "hooks.h"
 
-#define OTHER_INTAKE(name, first)					\
-	"4: stream: " name ": not started: stream " first		\
-	" has another intake\n"
 #define ONLY_ONE(name)							\
 	"4: stream: " name ": not started: only one stream can use "	\
 	"standard input\n"
 #define TAKEN(name, mountpoint, by)					\
 	"3: stream: " name ": mountpoint: " mountpoint " is already "	\
 	"used by stream " by " on the same server\n"
+#define STDIN_TAKEN(name, by)						\
+	"3: stream: " name ": intake: standard input is already used "	\
+	"by stream " by "\n"
 
 Suite * programme_suite(void);
 void	setup_checked(void);
@@ -58,6 +58,7 @@ static cfg_stream_t
 		stream_at_(const char *, const char *, const char *);
 static void	set_intake_(cfg_stream_t, const char *);
 static void	set_encoder_(cfg_stream_t, const char *);
+static void	set_type_(const char *, const char *);
 static void	expect_(const char *, const char *);
 
 static char	logged[1024];
@@ -122,26 +123,40 @@ set_encoder_(cfg_stream_t s, const char *encoder)
 }
 
 static void
+set_type_(const char *intake, const char *type)
+{
+	cfg_intake_list_t	intakes = cfg_get_intakes();
+
+	ck_assert_int_eq(cfg_intake_set_type(cfg_intake_list_get(intakes,
+	    intake), intakes, type, NULL), 0);
+}
+
+static void
 expect_(const char *expected, const char *messages)
 {
-	const char	**names;
-	char		  found[128] = "";
-	size_t		  i, num = 99;
+	struct programme	*programmes;
+	char			 found[128] = "";
+	size_t			 i, j, num = 99;
 
 	memset(logged, 0, sizeof(logged));
-	names = programme_find_streams(&num);
+	programmes = programme_create_all(&num);
 	ck_assert_str_eq(logged, messages);
 	if (NULL == expected) {
-		ck_assert_ptr_eq(names, NULL);
+		ck_assert_ptr_eq(programmes, NULL);
 		return;
 	}
-	ck_assert_ptr_ne(names, NULL);
+	ck_assert_ptr_ne(programmes, NULL);
 	for (i = 0; i < num; i++) {
-		(void)strlcat(found, names[i], sizeof(found));
-		(void)strlcat(found, " ", sizeof(found));
+		if (0 < i)
+			(void)strlcat(found, "| ", sizeof(found));
+		for (j = 0; j < programmes[i].num_streams; j++) {
+			(void)strlcat(found, programmes[i].streams[j],
+			    sizeof(found));
+			(void)strlcat(found, " ", sizeof(found));
+		}
 	}
 	ck_assert_str_eq(found, expected);
-	xfree(names);
+	programme_destroy_all(programmes, num);
 }
 
 START_TEST(test_programme_no_stream)
@@ -171,9 +186,14 @@ START_TEST(test_programme_intakes)
 	set_intake_(b, "DEFAULT");
 	expect_("a b c ", "");
 	set_intake_(b, "I");
-	expect_("a c ", OTHER_INTAKE("b", "a"));
+	expect_("a c | b ", "");
 	set_intake_(a, "i");
-	expect_("a b ", OTHER_INTAKE("c", "a"));
+	expect_("a b | c ", "");
+	set_intake_(stream_("d"), "J");
+	set_intake_(stream_("e"), "default");
+	expect_("a b | c e | d ", "");
+	set_intake_(stream_("Default"), "j");
+	expect_("Default d | a b | c e ", "");
 }
 END_TEST
 
@@ -197,19 +217,23 @@ END_TEST
 
 START_TEST(test_programme_stdin)
 {
-	cfg_intake_list_t	intakes = cfg_get_intakes();
-	cfg_intake_t		i = cfg_intake_list_get(intakes, CFG_DEFAULT);
-
 	(void)stream_("a");
 	(void)stream_("b");
 
-	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "playlist", NULL),
-	    0);
+	set_type_(CFG_DEFAULT, "playlist");
 	expect_("a b ", "");
-	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "stdin", NULL), 0);
+	set_type_(CFG_DEFAULT, "stdin");
 	expect_("a ", ONLY_ONE("b"));
 	set_intake_(stream_("c"), "I");
-	expect_("a ", ONLY_ONE("b") OTHER_INTAKE("c", "a"));
+	set_intake_(stream_("d"), "I");
+	expect_("a | c d ", ONLY_ONE("b"));
+	set_type_("I", "playlist");
+	set_type_("unused", "stdin");
+	expect_("a | c d ", ONLY_ONE("b"));
+	set_type_("I", "stdin");
+	expect_(NULL, ONLY_ONE("b") ONLY_ONE("d") STDIN_TAKEN("c", "a"));
+	set_type_(CFG_DEFAULT, "playlist");
+	expect_("a b | c ", ONLY_ONE("d"));
 }
 END_TEST
 
@@ -231,7 +255,9 @@ START_TEST(test_programme_mountpoints)
 	expect_(NULL, TAKEN("e", "/b", "b"));
 
 	set_intake_(stream_("e"), "I");
-	expect_("a b c d ", OTHER_INTAKE("e", "a"));
+	expect_(NULL, TAKEN("e", "/b", "b"));
+	(void)stream_at_("e", "again", "/e");
+	expect_("a b c d | e ", "");
 }
 END_TEST
 
