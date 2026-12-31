@@ -17,14 +17,8 @@
 #ifndef EZ_SECCOMP_H
 #define EZ_SECCOMP_H
 
-/* 1 if the system has seccomp, 0 if it doesn't, or -1 with errno. */
+/* Both return 1, 0 without seccomp, or -1 with errno. */
 int	seccomp_find(void);
-
-/*
- * Refuses a list of system calls. New sockets, except for the log, and signals
- * to other processes are on it unless they are allowed. Returns 1, 0 if the
- * system has no seccomp, or -1 with errno.
- */
 int	seccomp_confine(int, int);
 
 #endif /* EZ_SECCOMP_H */

@@ -81,7 +81,7 @@ static const unsigned int	seccomp_refused[] = {
 # ifdef SYS_pidfd_send_signal
 	SYS_pidfd_send_signal,
 # endif
-	/* Their arguments are in memory, where the list can't see them. */
+	/* A filter can't read the arguments of these, which are in memory. */
 # ifdef SYS_io_uring_setup
 	SYS_io_uring_setup,
 # endif
@@ -90,7 +90,6 @@ static const unsigned int	seccomp_refused[] = {
 # endif
 };
 
-/* Their first argument says who gets the signal. */
 static const unsigned int	seccomp_signals[] = {
 	SYS_kill,
 	SYS_tkill,
@@ -141,7 +140,7 @@ seccomp_refuse_(struct sock_fprog *list)
 	seccomp_add_(list, BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM, 0, 0);
 }
 
-/* The lower half of an argument comes first on all supported processors. */
+/* All supported processors are little-endian. */
 static void
 seccomp_refuse_unless_(struct sock_fprog *list, unsigned int call,
     unsigned int argument, unsigned int mask, unsigned int value)
@@ -155,7 +154,7 @@ seccomp_refuse_unless_(struct sock_fprog *list, unsigned int call,
 	seccomp_refuse_(list);
 }
 
-/* syslog(3) opens a new socket if its daemon has restarted. */
+/* syslog(3) opens a new socket after syslogd has restarted. */
 static unsigned int
 seccomp_log_type_(void)
 {
@@ -173,7 +172,7 @@ seccomp_log_type_(void)
 	return (is_stream ? SOCK_STREAM : SOCK_DGRAM);
 }
 
-/* As in PR_SET_SECCOMP(2): a kernel without it never looks at the list. */
+/* PR_SET_SECCOMP(2): EINVAL without seccomp, EFAULT with it */
 int
 seccomp_find(void)
 {

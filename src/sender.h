@@ -25,23 +25,20 @@
 struct imsgbuf;
 
 /*
- * Every track that comes with a descriptor gets one answer: it has ended, the
- * server has refused its metadata, or the connection was lost. A track
- * without one goes on with the same data. The answer says when the next track
- * is due, and a track when it starts: in ms by CLOCK_MONOTONIC, or 0 if that
- * isn't known, as after a file without a playing time, or if it was cut off
- * within a WebM or Matroska file.
+ * SENDER_TRACK with a descriptor is answered once, with SENDER_ENDED,
+ * SENDER_REFUSED or SENDER_LOST. Without a descriptor, the stream goes on
+ * reading standard input. The track says when it starts, and the answer when
+ * the next one is due: in ms by CLOCK_MONOTONIC, or 0 if unknown.
  *
- * The ID of a track is 0 if the stream process has to keep its connection. It
- * says otherwise for how many ms that may have had nothing to send until the
- * track starts: after that, the server may have dropped it, which libshout
- * doesn't tell. So the stream process connects anew then, and also if it was
- * cut off within a WebM or Matroska file, because libshout takes the next one's
- * beginning for the rest of a frame.
+ * The ID of SENDER_TRACK limits how many ms a stream may have been silent when
+ * the track starts. After more, it connects anew, because libshout doesn't
+ * notice that the server has dropped the connection. It also does so if the
+ * last WebM or Matroska file was cut off, because libshout would read the next
+ * file as the rest of a frame. With an ID of 0, it keeps its connection.
  *
- * Asked during a track, a stream process says once that it is on time, as soon
- * as no audio is waiting that is due, or that it is short, if none is waiting.
- * The ID says then in how many ms the next piece is due.
+ * SENDER_ASK is answered once: with SENDER_ON_TIME as soon as no audio is
+ * overdue, or with SENDER_SHORT if there is none to send. The ID of
+ * SENDER_SHORT tells in how many ms the next piece is due.
  */
 enum sender_msg {
 	SENDER_TRACK,

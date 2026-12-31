@@ -21,20 +21,20 @@
 #include <stddef.h>
 
 /*
- * A healthy server far away may block its stream for 3 s, and nobody reads from
- * its encoder then. This lasts for 7 s in stereo with 192 kHz and 24 bit.
+ * A healthy but distant server can block its stream for 3 s. This is enough for
+ * 7 s of stereo with 192 kHz and 24 bit.
  */
 #define RELAY_AHEAD_MAX	(8UL * 1024UL * 1024UL)
 
-/* Many decoders begin with a header, and few encoders do without it. */
+/* Many decoders write a header that encoders need. */
 #define RELAY_HEAD_SIZE	4096
 
-/* Whole samples, for up to 8 channels and 32 bit. */
+/* A multiple of every frame size with up to 8 channels and 32 bit */
 #define RELAY_STEP	10080
 
 struct relay_encoder {
 	int	input;
-	size_t	left;		/* with what is left of the head */
+	size_t	left;
 	size_t	head;
 	int	has_all;
 };
@@ -47,7 +47,7 @@ struct relay {
 	size_t			 end;
 	char			*data;
 	char			 head[RELAY_HEAD_SIZE];
-	unsigned long long	 total;		/* since the start */
+	unsigned long long	 total;
 	unsigned long long	 limit;
 };
 

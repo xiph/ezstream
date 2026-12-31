@@ -249,7 +249,6 @@ mdata_read_tags(const char *filename)
 	return (tags);
 }
 
-/* Without any, NULL, the title is the file's name. */
 void
 mdata_set_tags(struct mdata *md, struct mdata *tags)
 {

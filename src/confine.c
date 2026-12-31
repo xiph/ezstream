@@ -41,7 +41,7 @@
 #include "xalloc.h"
 
 struct confine_paths {
-	char	**names;		/* up to a NULL */
+	char	**names;
 	size_t	  num;
 };
 
@@ -64,7 +64,6 @@ confine_add_(struct confine_paths *paths, const char *name)
 	paths->names[paths->num] = NULL;
 }
 
-/* The file may be replaced, or a link to it. */
 static void
 confine_add_around_(struct confine_paths *paths, const char *file)
 {
@@ -77,7 +76,7 @@ confine_add_around_(struct confine_paths *paths, const char *file)
 	confine_add_(paths, dirname(real));
 }
 
-/* A directory of certificates may have links to files elsewhere. */
+/* Links in a certificate directory can point to files elsewhere. */
 static void
 confine_add_path_(struct confine_paths *paths, const char *path)
 {
@@ -116,12 +115,11 @@ confine_add_variable_(struct confine_paths *paths, const char *variable,
 	xfree(list);
 }
 
-/* What a stream reads: these directories, and what leads it to others */
 static void
 confine_find_paths_(struct confine_paths *paths, const char *const system[],
     cfg_server_t server)
 {
-	/* By the manuals of the C library and OpenSSL */
+	/* From the manuals of the C library and OpenSSL */
 	static const char *const	lists[] = {
 		"LOCPATH", "GCONV_PATH", "SSL_CERT_DIR", NULL
 	};
@@ -170,7 +168,7 @@ static int	confine_unveil_(const char *, const char *, const char *);
 static int	confine_pledge_(const char *, const char *);
 static int	confine_hide_(const char *);
 
-/* unveil(2) remembers a file by its name, so it may be replaced. */
+/* unveil(2) goes by name, so a replaced file stays readable. */
 static void
 confine_add_file_(struct confine_paths *paths, const char *file)
 {
@@ -206,7 +204,6 @@ confine_pledge_(const char *stream, const char *promises)
 	    confine_fail_(stream, "pledge") : 0);
 }
 
-/* Any file can be read, except this one, also if a link leads to it. */
 static int
 confine_hide_(const char *config)
 {
@@ -257,8 +254,7 @@ confine_parser(void)
 
 /*
  * TagLib tries to open the file for writing first. Without wpath, pledge(2)
- * ends the process for that; with it, unveil(2) refuses it. If the file's
- * directory has gone meanwhile, there is nothing to read.
+ * would kill the process for that. With wpath, unveil(2) refuses the call.
  */
 int
 confine_tags(const char *filename)
@@ -303,13 +299,13 @@ confine_describe(char *text, size_t size)
 }
 #else
 # define CONFINE_NUM_PARTS	2
-/* The C library also loads conversions of encodings from there. */
+/* The C library also loads its character set converters from here. */
 # define CONFINE_LIBRARIES	\
 	"/usr", "/lib", "/lib64", "/nix/store", "/gnu/store"
 
 struct confine_part {
 	const char	*name;
-	int		 state;		/* 1, 0 if it is missing, or less */
+	int		 state;
 	int		 error;
 };
 
@@ -321,7 +317,7 @@ static void	confine_log_(const char *, const char *,
 static void	confine_log_alone_(const char *, const char *,
 		    const struct confine_part *);
 
-/* For Landlock, a file that replaces another one is a different one. */
+/* Landlock goes by the file itself, so the rule has to cover its directory. */
 static void
 confine_add_file_(struct confine_paths *paths, const char *file)
 {
@@ -332,7 +328,7 @@ static void
 confine_(struct confine_part *parts, const char *const readable[],
     const unsigned short ports[], int may_signal)
 {
-	/* The log needs the time zone, whose file may be out of reach later. */
+	/* syslog(3) can't read the time zone file any more after this. */
 	tzset();
 
 	parts[0].name = "Landlock";
@@ -343,7 +339,7 @@ confine_(struct confine_part *parts, const char *const readable[],
 	parts[1].error = errno;
 }
 
-/* Whatever else the system refuses, it refuses for every process. */
+/* Only a lack of memory or descriptors can affect a single process. */
 static int
 confine_is_alone_(const struct confine_part *part)
 {
@@ -379,7 +375,6 @@ confine_log_(const char *kind, const char *name,
 		    0 < num_working ? "degraded" : "failed", text);
 }
 
-/* The parser warns about what fails for all of them, once for each start. */
 static void
 confine_log_alone_(const char *kind, const char *name,
     const struct confine_part *parts)
@@ -454,7 +449,7 @@ confine_programme(const char *config)
 	struct confine_part	parts[CONFINE_NUM_PARTS];
 
 	(void)config;
-	/* A playlist may name any file. */
+	/* Playlists can name any file. */
 	confine_(parts, NULL, NULL, 0);
 	confine_log_alone_("", "", parts);
 
@@ -464,7 +459,7 @@ confine_programme(const char *config)
 int
 confine_stream(const char *name, cfg_server_t server)
 {
-	/* OpenSSL looks in the last one whether the system wants FIPS mode. */
+	/* OpenSSL reads the system's FIPS setting from /proc/sys/crypto. */
 	static const char *const	system[] = {
 		CONFINE_LIBRARIES, "/etc", "/proc/sys/crypto", NULL
 	};
@@ -475,7 +470,7 @@ confine_stream(const char *name, cfg_server_t server)
 	confine_find_paths_(&paths, system, server);
 	confine_add_around_(&paths, "/etc/resolv.conf");
 	ports[0] = (unsigned short)cfg_server_get_port(server);
-	/* libshout sends the stream to the next one. */
+	/* For ICY, libshout connects to the port after the server's. */
 	if (CFG_PROTO_ICY == cfg_server_get_protocol(server) &&
 	    USHRT_MAX > ports[0])
 		ports[1] = (unsigned short)(ports[0] + 1);

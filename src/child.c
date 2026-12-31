@@ -188,8 +188,8 @@ child_is_gone_(int error)
 }
 
 /*
- * A system refuses to send a descriptor while too many are on their way, which
- * Linux counts for all processes of a user.
+ * sendmsg(2) fails while too many descriptors are in flight. Linux counts those
+ * of all processes of a user.
  */
 int
 child_flush(struct imsgbuf *channel)

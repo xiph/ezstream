@@ -26,8 +26,8 @@
 #define SENDER_MSG_MAX	(1024 * 1024)
 
 /*
- * An encoder stops while nobody takes its output, and holds up those that share
- * its raw audio. This lasts for 8 s at 4 Mbit/s.
+ * An encoder stops while its output isn't read, and blocks the others that
+ * share its decoder. This is enough for 8 s at 4 Mbit/s.
  */
 #define SENDER_AHEAD_MAX	(4UL * 1024UL * 1024UL)
 

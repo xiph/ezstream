@@ -40,14 +40,12 @@ enum streamer_kind {
 /* Far more than any command that a system runs. */
 #define STREAMER_MSG_MAX	(1024 * 1024)
 
-/* How long a stream may go without being on time. */
 #define STREAMER_LAG_S		8
 
 /*
- * A descriptor that comes with a request is the program's standard input. The
- * process that reads a file's tags counts as a query, but unlike a program, it
- * is ended once the intake process lets it go. Once the programme is over, the
- * intake process says how ezstream has to end.
+ * The descriptor of a request becomes the program's standard input.
+ * STREAMER_LET_GO kills a process that reads tags, but no program. The ID of
+ * STREAMER_FINISHED is the exit status.
  */
 enum streamer_msg {
 	STREAMER_PEER,

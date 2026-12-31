@@ -93,7 +93,6 @@ relay_has_encoder_(const struct relay *r)
 	return (0);
 }
 
-/* Without any encoder, what the decoder writes is for one that joins. */
 static int
 relay_needs_more_(const struct relay *r)
 {
@@ -274,7 +273,6 @@ relay_drop(struct relay *r, size_t i)
 	r->encoders[i].left = 0;
 }
 
-/* Once no encoder joins any more. */
 void
 relay_stop_unused(struct relay *r)
 {
@@ -307,10 +305,7 @@ relay_can_join(const struct relay *r, unsigned long long position)
 	return (0 <= r->from || (r->has_ended && position < r->total));
 }
 
-/*
- * Takes over the descriptor. The encoder gets the head, and then goes on as if
- * the raw audio had begun at the position. Returns the one that was possible.
- */
+/* Takes over the descriptor. */
 unsigned long long
 relay_join(struct relay *r, size_t i, int input, unsigned long long position)
 {

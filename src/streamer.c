@@ -593,10 +593,9 @@ streamer_give_up_(const struct pollfd fds[])
 }
 
 /*
- * A process that loses another one ends with 0, so the first status that
- * isn't says what happened. Without control, nobody could end ezstream any
- * more, so everything ends. This process may have been stopped, so it reads
- * once more before it gives up.
+ * A process exits with 0 if it loses its peer, so the first other status is the
+ * cause. After SIGSTOP and SIGCONT, there may be unread messages although the
+ * time is up.
  */
 static int
 streamer_wait_(struct child c[], struct pollfd fds[])

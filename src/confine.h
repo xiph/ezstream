@@ -22,15 +22,11 @@
 #include "cfg_server.h"
 
 /*
- * Takes from the calling process what it doesn't need, as far as the system
- * can. Returns -1 if it failed and the process must end, which has been
- * logged. On Linux, it never must, and confine_parser() logs what failed for
- * all processes, confine_stream() what failed only for this stream.
+ * These functions return -1 if the process must exit. That can't happen on
+ * Linux, where a failure is only logged.
  *
- * Control and the worker need the path of ezstream itself, control also its
- * pidfile or NULL. They keep everything on Linux, where programs would inherit
- * what is refused. The worker and the programme can't read the configuration
- * on OpenBSD.
+ * Control and the worker aren't confined on Linux, because the programs that
+ * they start would inherit the restrictions.
  */
 int	confine_control(const char *, const char *);
 int	confine_worker(const char *, const char *);
@@ -40,7 +36,6 @@ int	confine_tags(const char *);
 int	confine_programme(const char *);
 int	confine_stream(const char *, cfg_server_t);
 
-/* What the system has for that, for users. Takes nothing away. */
 void	confine_describe(char *, size_t);
 
 #endif /* EZ_CONFINE_H */

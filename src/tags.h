@@ -24,17 +24,14 @@
 #include "mdata.h"
 
 /*
- * The type of the answer, a track's tags as from mdata_pack(). If ezstream is
- * upgraded while it runs, the new version answers the old one.
+ * After an upgrade, a running ezstream gets its answers from the new version.
+ * So this number must never get another meaning.
  */
 #define TAGS_ANSWER	1
 
-/* The exit status of a process that couldn't be confined, and has said so */
 #define TAGS_NOT_CONFINED	2
 
 int	tags_start(const char *, const char *, pid_t *);
-
-/* 0 if there is more of the answer to come. NULL stands for no tags. */
 int	tags_receive(struct imsgbuf *, mdata_t *);
 
 int	tags_is_requested(int, char *[]);

@@ -48,7 +48,7 @@
 #define SENDER_STEP_MS		100
 #define SENDER_REPEAT_MS	1000
 
-/* Two clocks are read one after the other. */
+/* The two clocks aren't read at the same instant. */
 #define SENDER_BLUR_MS		10
 
 #ifndef EZ_TEST_HOOKS
@@ -66,12 +66,12 @@ struct sender {
 	struct imsgbuf	*worker;
 	char		*server;
 	int		 is_encoded;
-	int		 has_frame_sizes;	/* WebM and Matroska */
+	int		 is_matroska;
 
 	/* The track, unless input is -1. */
 	int		 input;
 	char		*filename;
-	char		*ahead; 	/* a ring; no piece wraps around */
+	char		*ring;
 	size_t		 size;
 	size_t		 first;
 	size_t		 len;
@@ -88,8 +88,8 @@ struct sender {
 	int		 connected;
 	unsigned int	 attempts;
 	struct timespec  next_attempt;
-	long long	 active_at;	/* in ms: connected, or sent a piece */
-	int		 is_within_file;	/* that has frame sizes */
+	long long	 active_at;
+	int		 is_within_matroska;
 
 	/* In ms: what libshout said last, when, and how far its time is off. */
 	int		 delay;
@@ -99,7 +99,7 @@ struct sender {
 	/* When the audio's time was 0, and when the next piece is due. */
 	long long	 begun;
 	long long	 due;
-	long long	 from;		/* as due, for the first piece */
+	long long	 first_due;
 	int		 is_next;
 };
 
@@ -163,7 +163,6 @@ sender_report_(struct sender *s, int pause, const char *kind,
 		progress_report(s->worker, pause, kind, name);
 }
 
-/* A new title may come while the input is waited for. */
 static void
 sender_report_server_(struct sender *s)
 {
@@ -246,14 +245,14 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 	long long	due = s->begun != s->due ? s->due : 0;
 
 	if (s->at_end && 0 == s->len) {
-		s->is_within_file = 0;
-		if (SENDER_BLUR_MS > s->due - s->from) {
+		s->is_within_matroska = 0;
+		if (SENDER_BLUR_MS > s->due - s->first_due) {
 			due = 0;
 			if (NULL != s->filename)
 				log_warning("%s: no playing time found",
 				    s->filename);
 		}
-	} else if (s->is_within_file)
+	} else if (s->is_within_matroska)
 		due = 0;
 	(void)close(s->input);
 	s->input = -1;
@@ -277,7 +276,6 @@ sender_move_(struct sender *s, long long start)
 	s->due = start;
 }
 
-/* By the time that a track is due, how long there will be nothing to send. */
 static long long
 sender_silence_(const struct sender *s, long long start)
 {
@@ -291,7 +289,7 @@ sender_silence_(const struct sender *s, long long start)
 static void
 sender_connect_anew_(struct sender *s, long long start)
 {
-	if (s->is_within_file)
+	if (s->is_within_matroska)
 		log_notice("the last file was cut in the middle; connecting anew: %s",
 		    s->server);
 	else
@@ -315,7 +313,7 @@ sender_start_track_(struct sender *s, const char *position, mdata_t md)
 	status_start(&s->status, position,
 	    NULL != md ? mdata_get_length(md) : 0, &now);
 	s->is_next = 0 != s->begun;
-	s->from = s->due;
+	s->first_due = s->due;
 	if (NULL == md)
 		return;
 	if (NULL != mdata_get_filename(md))
@@ -361,7 +359,7 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 	if (0 <= fd) {
 		s->input = fd;
 		most = imsg_get_id(msg);
-		if (0 < most && (s->is_within_file ||
+		if (0 < most && (s->is_within_matroska ||
 		    most <= sender_silence_(s, start)))
 			sender_connect_anew_(s, start);
 		else
@@ -447,7 +445,7 @@ sender_read_(struct sender *s)
 	const size_t	end = (s->first + s->len) % s->size;
 	const size_t	room = s->size - s->len;
 	const size_t	until_wrap = s->size - end;
-	const ssize_t	n = sender_libc.read(s->input, &s->ahead[end],
+	const ssize_t	n = sender_libc.read(s->input, &s->ring[end],
 			    room < until_wrap ? room : until_wrap);
 
 	if (0 > n && (EINTR == errno || EAGAIN == errno))
@@ -550,7 +548,7 @@ sender_begin_(struct sender *s)
 
 	if (0 == s->due)
 		s->due = now;
-	s->begun = s->from = s->due;
+	s->begun = s->first_due = s->due;
 	s->offset = s->due - now;
 }
 
@@ -564,7 +562,7 @@ sender_send_piece_(struct sender *s)
 	sender_even_out_(s);
 	if (0 == s->begun)
 		sender_begin_(s);
-	if (0 > stream_send(s->stream, &s->ahead[s->first], len)) {
+	if (0 > stream_send(s->stream, &s->ring[s->first], len)) {
 		s->connected = 0;
 		s->begun = 0;
 		s->due = 0;
@@ -576,7 +574,7 @@ sender_send_piece_(struct sender *s)
 	}
 
 	s->active_at = sender_now_();
-	s->is_within_file = s->has_frame_sizes;
+	s->is_within_matroska = s->is_matroska;
 	sender_ask_(s);
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
@@ -625,7 +623,7 @@ sender_reconnect_(struct sender *s)
 		log_notice("reconnect: %s: success", host);
 		s->connected = 1;
 		s->active_at = sender_now_();
-		s->is_within_file = 0;
+		s->is_within_matroska = 0;
 		child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
 		return (1);
 	}
@@ -685,7 +683,6 @@ sender_timeout_(struct sender *s)
 	return (0 < left ? (int)left : 0);
 }
 
-/* Without a piece to send, there may be one to read. */
 static int
 sender_is_on_time_(struct pollfd *fds, int timeout)
 {
@@ -720,10 +717,6 @@ sender_act_(struct sender *s)
 	return (1);
 }
 
-/*
- * As poll(), but interrupted every now and then while the worker hasn't taken
- * the last report, so that it doesn't believe an old one for good.
- */
 static int
 sender_wait_(struct sender *s, struct pollfd *fds, int timeout)
 {
@@ -820,11 +813,11 @@ sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 	s->server = sender_name_server_(stream);
 	s->is_encoded = NULL !=
 	    cfg_stream_get_encoder(stream_get_cfg_stream(stream));
-	s->has_frame_sizes = CFG_STREAM_WEBM == format ||
+	s->is_matroska = CFG_STREAM_WEBM == format ||
 	    CFG_STREAM_MATROSKA == format;
 	s->input = -1;
 	s->size = s->is_encoded ? SENDER_AHEAD_MAX : SENDER_PIECE_SIZE;
-	s->ahead = xmalloc(s->size);
+	s->ring = xmalloc(s->size);
 	if (0 == sender_connect_(s)) {
 		ret = sender_loop_(s);
 		sender_report_(s, 0, "server ", s->server);
@@ -834,7 +827,7 @@ sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 	if (0 <= s->input)
 		(void)close(s->input);
 	sender_forget_(s);
-	xfree(s->ahead);
+	xfree(s->ring);
 	status_clear(&s->status);
 	xfree(s->server);
 	xfree(s);

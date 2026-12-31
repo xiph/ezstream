@@ -17,10 +17,6 @@
 #ifndef EZ_RATE_H
 #define EZ_RATE_H
 
-/*
- * How many bytes a decoder writes for a second of its output, as the longest
- * track so far has told. All tracks have to have the same rate.
- */
 struct rate {
 	unsigned long long	bytes;
 	long long		ms;

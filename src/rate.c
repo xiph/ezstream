@@ -22,10 +22,7 @@
 
 #include "rate.h"
 
-/*
- * MP3 encoders add up to 0.2 s to a track. So a short one tells its rate only
- * roughly, and further into another track, that adds up.
- */
+/* MP3 encoders add up to 0.2 s, so the rate of a short track is inexact. */
 #define RATE_REACH		2
 #define RATE_COMPARED_MS	10000
 #define RATE_TOLERANCE_PERCENT	5
@@ -71,7 +68,6 @@ rate_note_track(struct rate *r, unsigned long long bytes, long long ms)
 	return (before == rate_per_second(r) ? RATE_SAME : RATE_CHANGED);
 }
 
-/* ULLONG_MAX if it isn't known. */
 unsigned long long
 rate_bytes_at(const struct rate *r, long long ms)
 {
@@ -85,7 +81,6 @@ rate_bytes_at(const struct rate *r, long long ms)
 	return (r->bytes / all * at + r->bytes % all * at / all);
 }
 
-/* -1 if it isn't known. */
 long long
 rate_ms_at(const struct rate *r, unsigned long long bytes)
 {

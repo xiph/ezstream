@@ -28,17 +28,12 @@ struct progress_wait {
 	struct timespec  since;
 	int		 is_late;
 
-	/* The wait before, which goes on after this one. */
-	char		*held;		/* or NULL */
+	char		*held;
 	long long	 held_ms;
 	int		 is_held_late;
 };
 
-/*
- * What the processes wait for, as far as they have told the worker. If none
- * of them says anything, they wait for each other, which is the last one. What
- * the intake waits for itself meanwhile only interrupts that.
- */
+/* The last entry is the wait for the next track, while no process waits. */
 struct progress {
 	struct progress_wait	*waits;
 	size_t			 num;

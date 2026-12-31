@@ -39,10 +39,7 @@
 # include <syslog.h>
 # include <unistd.h>
 
-/*
- * From linux/landlock.h, whose copy on the system may be older than the kernel
- * and then lacks what that can refuse.
- */
+/* From linux/landlock.h, because the system's copy can be too old. */
 # define CREATE_RULESET_VERSION	(1U << 0)
 # define RULE_PATH_BENEATH	1
 # define RULE_NET_PORT		2
@@ -78,7 +75,6 @@ struct landlock_net_port {
 
 # define DNS_PORT	53
 
-/* The sockets of nscd, Avahi, systemd-resolved and SSSD */
 static const char *const	landlock_lookups[] = {
 	"/run/nscd", "/run/avahi-daemon", "/run/systemd/resolve",
 	"/var/lib/sss/pipes", NULL
@@ -118,7 +114,7 @@ static int	landlock_allow_network_(int, const struct landlock_ruleset *,
 static int	landlock_apply_(int, const struct landlock_ruleset *,
 		    const char *const [], const unsigned short []);
 
-/* The kernel refuses a ruleset with rights that it doesn't know. */
+/* The kernel rejects a ruleset with rights that it doesn't know. */
 static void
 landlock_handle_(struct landlock_ruleset *handled, int abi, int may_read,
     int may_signal)
@@ -137,7 +133,6 @@ landlock_handle_(struct landlock_ruleset *handled, int abi, int may_read,
 		handled->scoped &= ~SCOPE_SIGNAL;
 }
 
-/* What nobody can reach under its name needs no rule. */
 static int
 landlock_allow_(int ruleset, const char *path, uint64_t rights)
 {
@@ -164,7 +159,7 @@ landlock_allow_(int ruleset, const char *path, uint64_t rights)
 	return (0 > ret ? -1 : 0);
 }
 
-/* Its daemon makes a new socket there when it restarts. */
+/* syslogd creates a new socket in this directory when it restarts. */
 static int
 landlock_allow_log_(int ruleset)
 {
@@ -176,7 +171,7 @@ landlock_allow_log_(int ruleset)
 	return (landlock_allow_(ruleset, dirname(path), FS_RESOLVE_UNIX));
 }
 
-/* A rule without any rights is an error. */
+/* The kernel rejects a rule without rights. */
 static int
 landlock_allow_port_(int ruleset, uint64_t port, uint64_t rights)
 {
@@ -190,8 +185,8 @@ landlock_allow_port_(int ruleset, uint64_t port, uint64_t rights)
 }
 
 /*
- * The C library also connects UDP sockets to a server's port, without sending
- * anything, to put its addresses in order. They need a port of their own.
+ * getaddrinfo(3) connects UDP sockets to the server's port to sort its
+ * addresses. Each of these sockets has to bind to a local port.
  */
 static int
 landlock_allow_network_(int ruleset, const struct landlock_ruleset *handled,

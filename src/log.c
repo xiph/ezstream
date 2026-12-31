@@ -39,7 +39,7 @@ struct log_libc	 log_libc = {
 
 static unsigned int	log_verbosity_;
 
-static size_t	log_control_(const char *);
+static size_t	log_control_len_(const char *);
 static char *	log_escape_(const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 1, 0);
 static void	log_send_(int, const char *, ...)
@@ -51,12 +51,9 @@ static int	vlog_(enum log_levels, const char *, va_list)
     ATTRIBUTE_NONNULL(2)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
-/*
- * How many bytes a control character has that begins there, or 0. The locale
- * can't tell, because terminals use UTF-8 in the C locale, too.
- */
+/* Not iswcntrl(3), because terminals use UTF-8 in the C locale, too. */
 static size_t
-log_control_(const char *text)
+log_control_len_(const char *text)
 {
 	const unsigned char	c = (unsigned char)text[0];
 
@@ -68,7 +65,6 @@ log_control_(const char *text)
 	return (0);
 }
 
-/* NULL if there is nothing to escape. */
 static char *
 log_escape_(const char *fmt, va_list ap)
 {
@@ -85,17 +81,17 @@ log_escape_(const char *fmt, va_list ap)
 	size = (size_t)len + 1;
 	text = log_libc.calloc(size, 5);
 	if (NULL == text) {
-		/* xcalloc() would log this, and end up here again. */
+		/* xcalloc() would log the error and recurse. */
 		log_send_(LOG_ALERT, "out of memory");
 		exit(1);
 	}
 
-	/* A byte becomes four at most, so what is written never gets there. */
+	/* Escaping turns a byte into four at most, so out can't pass in. */
 	in = &text[4 * size];
 	(void)vsnprintf(in, size, fmt, ap);
 	for (out = text; '\0' != *in; in++) {
 		if (0 == left)
-			left = log_control_(in);
+			left = log_control_len_(in);
 		if (0 == left)
 			*out++ = *in;
 		else {

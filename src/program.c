@@ -92,7 +92,6 @@ program_open_channel_(struct program *p)
 	(void)imsgbuf_set_maxsize(p->channel, STREAMER_MSG_MAX);
 }
 
-/* There is only one answer, so nobody can make this process read on. */
 static void
 program_read_tags_(struct program *p)
 {
@@ -190,11 +189,10 @@ program_let_query_go(struct programs *p)
 {
 	child_compose(p->worker, STREAMER_LET_GO, 0, -1, NULL, 0);
 	if (PROGRAM_ASKED == p->kinds[STREAMER_QUERY].state)
-		p->num_unanswered++;
+		p->num_abandoned++;
 	program_forget(&p->kinds[STREAMER_QUERY]);
 }
 
-/* The worker's next answer is about the last program that was asked for. */
 int
 program_is_asking(const struct programs *p)
 {
@@ -210,10 +208,7 @@ program_log_command_(const struct programs *p, const char *command)
 		log_info("running command: %s", command);
 }
 
-/*
- * The worker always sends a descriptor. It gets lost only if this process may
- * not have another one.
- */
+/* recvmsg(2) drops a descriptor only if the process has reached its limit. */
 static int
 program_note_start_(struct programs *p, struct imsg *msg)
 {
@@ -225,7 +220,7 @@ program_note_start_(struct programs *p, struct imsg *msg)
 		log_error(p->asked->is_tags ? "%s: failed to read tags: %s" :
 		    "execution error: %s: %s", (char *)ibuf_data(&name),
 		    strerror(EMFILE));
-		return (-2);
+		return (PROGRAM_FATAL);
 	}
 	if (p->asked->is_tags)
 		program_open_channel_(p->asked);
@@ -245,7 +240,7 @@ program_note_failure_(struct programs *p, struct imsg *msg)
 	struct ibuf	command;
 
 	if (p->asked->is_tags)
-		p->asked->error = (int)imsg_get_id(msg);
+		p->asked->start_error = (int)imsg_get_id(msg);
 	else if (0 == imsg_get_ibuf(msg, &command)) {
 		program_log_command_(p, ibuf_data(&command));
 		log_error("execution error: %s: %s",
@@ -270,8 +265,8 @@ program_note_(struct programs *p, struct imsg *msg)
 {
 	if (STREAMER_ENDED == imsg_get_type(msg))
 		program_note_end_(&p->kinds[imsg_get_id(msg)], msg);
-	else if (0 < p->num_unanswered)
-		p->num_unanswered--;
+	else if (0 < p->num_abandoned)
+		p->num_abandoned--;
 	else if (STREAMER_STARTED == imsg_get_type(msg))
 		return (program_note_start_(p, msg));
 	else
@@ -345,11 +340,11 @@ int
 program_check_tags(const struct program *p, char *cause, size_t size)
 {
 	if (PROGRAM_NONE == p->state)
-		(void)snprintf(cause, size, "%s", strerror(p->error));
+		(void)snprintf(cause, size, "%s", strerror(p->start_error));
 	else if (WIFSIGNALED(p->status))
 		(void)snprintf(cause, size, "signal %d", WTERMSIG(p->status));
 	else if (TAGS_NOT_CONFINED == WEXITSTATUS(p->status))
-		return (-2);
+		return (PROGRAM_FATAL);
 	else if (0 != p->status || !p->has_answer)
 		(void)snprintf(cause, size, "invalid");
 	else

@@ -63,13 +63,10 @@
 #define INTAKE_NEED_MS		1000
 #define INTAKE_PAUSE_MS		8000
 
-/*
- * Icecast drops a source that is silent for 10 s, unless it is configured
- * otherwise, and a healthy stream may wait for STREAMER_LAG_S.
- */
+/* By default, Icecast drops a source that is silent for 10 s. */
 #define INTAKE_SILENCE_MS	9000
 
-/* A second of 8 channels with 192 kHz and 32 bit, the most that is sound. */
+/* 8 channels, 32 bit, 192 kHz: anything above must be video. */
 #define INTAKE_RATE_MAX		(8 * 4 * 192000)
 
 #define INTAKE_NUM_FDS(num)	((num) + 4 + (num))
@@ -90,47 +87,44 @@ enum intake_result {
 	INTAKE_PEER_GONE
 };
 
-/* Streams that have played the track until they were through with it. */
 enum intake_who {
-	INTAKE_WHOLE,
-	INTAKE_FED,		/* the whole track, by the decoder */
-	INTAKE_JOINED
+	INTAKE_PLAYED_ALL,
+	INTAKE_DECODED_ALL,
+	INTAKE_JOINED_LATE
 };
+
+#define INTAKE_END_UNKNOWN	0
+#define INTAKE_END_PENDING	(-1)
 
 struct intake_stream {
 	const char	*name;
 	struct imsgbuf	*channel;
 	cfg_encoder_t	 encoder;
 
-	/* As far as its process has told. */
 	int		 is_connected;
 	int		 has_track;
 	int		 has_gone;
 
-	/*
-	 * When it is through with the track, 0 if it doesn't know, or -1 as
-	 * long as it hasn't told.
-	 */
-	long long	 due;
-	int		 is_through;	/* and has had all of it */
+	long long	 ends_at;
+	int		 has_played_all;
 
-	int		 input;		/* for the next encoder, or -1 */
-	int		 join;		/* the relay's end meanwhile, or -1 */
-	int		 fd;		/* of the track to send, or -1 */
+	int		 encoder_input;
+	int		 relay_end;
+	int		 track_fd;
 	int		 needs_raw_audio;
-	int		 has_failed;	/* its encoder, which reads the file */
-	int		 was_lost;	/* within the track */
+	int		 encoder_failed;
+	int		 was_lost;
 	int		 is_waited_for;
 	int		 needs_title;
-	long long	 asked_at;	/* in ms, or 0 if it has answered */
+	long long	 asked_at;
 	int		 is_skipped;
 
-	long long	 away_since;	/* in ms, or 0 */
-	long long	 may_join_at;	/* in ms */
-	int		 is_joining;	/* its encoder is being started */
-	int		 has_joined;	/* within the track */
+	long long	 away_since;
+	long long	 may_join_at;
+	int		 is_joining;
+	int		 has_joined;
 	int		 has_no_encoder;
-	int		 has_been_told;	/* why it can't join */
+	int		 has_logged_why;
 };
 
 struct intake_track {
@@ -170,12 +164,12 @@ struct intake {
 	int		 stdin_ended;
 
 	struct intake_track	 track;
-	long long	 next;	/* when the next one starts, or 0 */
-	long long	 asked_at;	/* all of them, in ms */
+	long long	 next_start;
+	long long	 last_question_at;
 	struct rate	 rate;
 
 	int		 reread;
-	mdata_t 	 title; 	/* the last refresh brought */
+	mdata_t 	 newest_title;
 	int		 query;
 	struct timespec  query_started;
 	struct timespec  query_ended;
@@ -186,7 +180,7 @@ static long long
 static int	intake_ms_until_(const struct timespec *);
 static int	intake_ms_until_query_(const struct intake *);
 static int	intake_gets_raw_audio_(const struct intake_stream *);
-static int	intake_is_early_(const struct intake_stream *);
+static int	intake_encoder_ended_early_(const struct intake_stream *);
 static int	intake_is_left_out_(const struct intake_stream *);
 static int	intake_can_play_(const struct intake_stream *);
 static void	intake_skip_(struct intake_stream *);
@@ -379,14 +373,12 @@ intake_gets_raw_audio_(const struct intake_stream *stream)
 	    !cfg_encoder_reads_files(stream->encoder));
 }
 
-/* Its encoder has ended before it had everything. */
 static int
-intake_is_early_(const struct intake_stream *stream)
+intake_encoder_ended_early_(const struct intake_stream *stream)
 {
-	return (stream->needs_raw_audio || stream->has_failed);
+	return (stream->needs_raw_audio || stream->encoder_failed);
 }
 
-/* It gets no other track until it has answered. */
 static int
 intake_is_left_out_(const struct intake_stream *stream)
 {
@@ -409,7 +401,6 @@ intake_skip_(struct intake_stream *stream)
 	child_compose(stream->channel, SENDER_SKIP, 0, -1, NULL, 0);
 }
 
-/* One stream alone goes on with the next track. */
 static void
 intake_note_absence_(struct intake *s, struct intake_stream *stream)
 {
@@ -477,15 +468,12 @@ intake_raw_limit_(const struct intake *s, long long now)
 	    s->track.lead_ms + intake_ms_played_(s, now)));
 }
 
-/*
- * It has nothing to send, although its encoder has got all that was allowed by
- * the question before.
- */
 static void
 intake_extend_lead_(struct intake *s, size_t i)
 {
 	if (relay_is_waiting(&s->relay, i) &&
-	    s->relay.total >= intake_raw_limit_(s, s->asked_at - INTAKE_ASK_MS))
+	    s->relay.total >= intake_raw_limit_(s,
+	    s->last_question_at - INTAKE_ASK_MS))
 		s->track.lead_ms *= 2;
 }
 
@@ -537,7 +525,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		return (0);
 	case SENDER_ENDED:
 		s->stdin_ended = s->is_stdin;
-		stream->is_through = !stream->is_skipped;
+		stream->has_played_all = !stream->is_skipped;
 		break;
 	case SENDER_REFUSED:
 		s->track.has_failed = 1;
@@ -556,7 +544,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	stream->has_track = 0;
 	if (!stream->is_waited_for)
 		return (0);
-	stream->due = due;
+	stream->ends_at = due;
 	intake_stop_waiting_for_(s, i);
 
 	return (0);
@@ -595,7 +583,7 @@ intake_receive_programs_(struct intake *s)
 		return (INTAKE_OK);
 	if (0 == ret)
 		return (INTAKE_PEER_GONE);
-	if (-2 != ret)
+	if (PROGRAM_FATAL != ret)
 		log_error("the worker process sent an invalid message");
 
 	return (INTAKE_INVALID);
@@ -647,7 +635,7 @@ intake_poll_(struct intake *s, int timeout)
 		intake_watch_(&s->fds[i], s->streams[i].channel);
 		if (s->streams[i].has_gone)
 			s->fds[i].fd = -1;
-		/* If it is shut down, it can always be written to, in vain. */
+		/* poll() reports a socket that is shut down as writable. */
 		if (s->is_ending)
 			s->fds[i].events = POLLIN;
 	}
@@ -679,10 +667,6 @@ intake_poll_(struct intake *s, int timeout)
 	return (ret);
 }
 
-/*
- * Since when a stream that is through could go on, or LLONG_MAX. If it is
- * early, it is only through after a skip.
- */
 static long long
 intake_waits_since_(const struct intake *s)
 {
@@ -693,17 +677,17 @@ intake_waits_since_(const struct intake *s)
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
 		if (!stream->is_connected || stream->has_track ||
-		    since <= stream->due)
+		    since <= stream->ends_at)
 			continue;
 		if (s->track.is_skipped ||
-		    (0 < stream->due && !intake_is_early_(stream)))
-			since = stream->due;
+		    (0 < stream->ends_at &&
+		    !intake_encoder_ended_early_(stream)))
+			since = stream->ends_at;
 	}
 
 	return (since);
 }
 
-/* With nobody else, a stream may take as long as it needs. */
 static int
 intake_ms_until_question_(const struct intake *s)
 {
@@ -711,7 +695,7 @@ intake_ms_until_question_(const struct intake *s)
 
 	if (1 == s->num_streams || !s->track.is_playing)
 		return (-1);
-	left = s->asked_at + INTAKE_ASK_MS - intake_now_();
+	left = s->last_question_at + INTAKE_ASK_MS - intake_now_();
 
 	return (0 < left ? (int)left : 0);
 }
@@ -722,7 +706,7 @@ intake_go_on_without_(struct intake *s, size_t i)
 	log_warning("stream: %s: late; going on without it",
 	    s->streams[i].name);
 	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
-	s->streams[i].due = 0;
+	s->streams[i].ends_at = INTAKE_END_UNKNOWN;
 	intake_note_absence_(s, &s->streams[i]);
 	intake_stop_waiting_for_(s, i);
 }
@@ -733,7 +717,6 @@ intake_is_program_(const struct intake *s)
 	return (CFG_INTAKE_PROGRAM == cfg_intake_get_type(s->cfg));
 }
 
-/* Whether another track is known to come after this one. */
 static int
 intake_is_followed_(const struct intake *s)
 {
@@ -745,7 +728,6 @@ intake_is_followed_(const struct intake *s)
 	    playlist_get_num_items(s->playlist));
 }
 
-/* Nobody has asked the program yet, or read the playlist since HUP. */
 static int
 intake_can_look_(const struct intake *s)
 {
@@ -753,7 +735,6 @@ intake_can_look_(const struct intake *s)
 	    !s->track.has_looked_ahead && (s->reread || intake_is_program_(s)));
 }
 
-/* A stream waits for the next track, and all that play this one are late. */
 static int
 intake_is_held_up_(const struct intake *s)
 {
@@ -772,17 +753,17 @@ intake_is_held_up_(const struct intake *s)
 	return (0 < num_late && 0 < num_waiting);
 }
 
-/* A stream may only tell that it is through long after its audio has ended. */
 static int
 intake_has_waited_(struct intake *s, long long since)
 {
-	if (since > s->asked_at && !intake_is_held_up_(s))
+	if (since > s->last_question_at && !intake_is_held_up_(s))
 		s->track.stream_waits_since = 0;
 	else if (0 == s->track.stream_waits_since)
-		s->track.stream_waits_since = s->asked_at;
+		s->track.stream_waits_since = s->last_question_at;
 
 	return (0 != s->track.stream_waits_since &&
-	    STREAMER_LAG_S * 1000 <= s->asked_at - s->track.stream_waits_since);
+	    STREAMER_LAG_S * 1000 <=
+	    s->last_question_at - s->track.stream_waits_since);
 }
 
 static void
@@ -796,7 +777,6 @@ intake_cut_(struct intake *s, size_t i)
 	s->track.is_cut = 1;
 }
 
-/* A stream that is late doesn't answer. */
 static void
 intake_question_(struct intake *s)
 {
@@ -806,7 +786,7 @@ intake_question_(struct intake *s)
 	size_t			 i;
 	int			 must_cut;
 
-	s->asked_at = intake_now_();
+	s->last_question_at = intake_now_();
 	must_cut = intake_has_waited_(s, since);
 	s->track.must_look_ahead = must_cut && intake_can_look_(s);
 	must_cut = must_cut && intake_is_followed_(s);
@@ -815,7 +795,7 @@ intake_question_(struct intake *s)
 		if (!stream->is_waited_for)
 			continue;
 		late = 0 == stream->asked_at ? 0 :
-		    s->asked_at - stream->asked_at;
+		    s->last_question_at - stream->asked_at;
 		if (STREAMER_LAG_S * 1000 <= late &&
 		    (must_cut || intake_gets_raw_audio_(stream))) {
 			intake_go_on_without_(s, i);
@@ -823,18 +803,16 @@ intake_question_(struct intake *s)
 		} else if (must_cut && !stream->is_skipped) {
 			intake_cut_(s, i);
 		} else if (0 == stream->asked_at) {
-			stream->asked_at = s->asked_at;
+			stream->asked_at = s->last_question_at;
 			child_compose(stream->channel, SENDER_ASK, 0, -1,
 			    NULL, 0);
-		} else if (since <= s->asked_at && INTAKE_SYNC_MS <= late)
+		} else if (since <= s->last_question_at &&
+		    INTAKE_SYNC_MS <= late)
 			intake_go_on_without_(s, i);
 	}
 }
 
-/*
- * What a stream process doesn't read waits in this one's memory, for as long as
- * a server blocks it. So a title that has to wait is replaced by the next one.
- */
+/* Messages pile up while a server blocks, so only the newest title waits. */
 static void
 intake_send_titles_(struct intake *s)
 {
@@ -847,7 +825,7 @@ intake_send_titles_(struct intake *s)
 		    0 < imsgbuf_queuelen(stream->channel))
 			continue;
 		stream->needs_title = 0;
-		sender_compose_metadata(stream->channel, s->title);
+		sender_compose_metadata(stream->channel, s->newest_title);
 	}
 }
 
@@ -871,7 +849,6 @@ intake_why_not_(const struct intake *s, const struct intake_stream *stream,
 	return (NULL);
 }
 
-/* A decoder that nobody else needs has to go on for it. */
 static int
 intake_awaits_return_(const struct intake *s)
 {
@@ -886,17 +863,15 @@ intake_awaits_return_(const struct intake *s)
 	return (0);
 }
 
-/* It plays the track from its beginning. */
 static int
 intake_can_start_late_(const struct intake *s,
     const struct intake_stream *stream, long long now)
 {
 	return (!intake_gets_raw_audio_(stream) && !stream->has_no_encoder &&
-	    !stream->is_through &&
+	    !stream->has_played_all &&
 	    STREAMER_LAG_S * 1000 >= intake_ms_played_(s, now));
 }
 
-/* An encoder for less than a second would only hold up the next track. */
 static int
 intake_can_join_(const struct intake *s, struct intake_stream *stream,
     long long now)
@@ -914,10 +889,10 @@ intake_can_join_(const struct intake *s, struct intake_stream *stream,
 	if (NULL == why_not)
 		return (relay_can_join(&s->relay, rate_bytes_at(&s->rate,
 		    now - s->track.start) + rate_per_second(&s->rate)));
-	if (!stream->has_been_told)
+	if (!stream->has_logged_why)
 		log_warning("stream: %s: waiting for the next track: %s",
 		    stream->name, why_not);
-	stream->has_been_told = 1;
+	stream->has_logged_why = 1;
 
 	return (0);
 }
@@ -929,7 +904,6 @@ intake_start_late_(struct intake *s, struct intake_stream *stream)
 	(void)intake_start_(s, stream, s->track.start);
 }
 
-/* What was true when the encoder was asked for may have changed. */
 static void
 intake_join_(struct intake *s, size_t i, long long now)
 {
@@ -939,8 +913,8 @@ intake_join_(struct intake *s, size_t i, long long now)
 	stream->is_joining = 0;
 	intake_take_output_(s, i);
 	if (!intake_can_join_(s, stream, now)) {
-		intake_close_(&stream->fd);
-		intake_close_(&stream->join);
+		intake_close_(&stream->track_fd);
+		intake_close_(&stream->relay_end);
 		program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
 		return;
 	}
@@ -948,12 +922,12 @@ intake_join_(struct intake *s, size_t i, long long now)
 		intake_start_late_(s, stream);
 		return;
 	}
-	position = relay_join(&s->relay, i, stream->join,
+	position = relay_join(&s->relay, i, stream->relay_end,
 	    rate_bytes_at(&s->rate, now - s->track.start));
-	stream->join = -1;
+	stream->relay_end = -1;
 	stream->has_joined = 1;
 	stream->needs_raw_audio = 1;
-	/* The metadata was short enough for the others. */
+	/* The other streams got the same metadata, so starting can't fail. */
 	(void)intake_start_(s, stream,
 	    s->track.start + rate_ms_at(&s->rate, position));
 }
@@ -979,13 +953,13 @@ intake_move_join_on_(struct intake *s, size_t i)
 	stream->may_join_at = now + INTAKE_PAUSE_MS;
 	if (NULL == stream->encoder) {
 		intake_open_copy_(s, stream, mdata_get_filename(s->track.md));
-		if (0 <= stream->fd)
+		if (0 <= stream->track_fd)
 			intake_start_late_(s, stream);
 		return;
 	}
 	if (intake_gets_raw_audio_(stream)) {
-		stream->join = intake_open_input_(stream);
-		if (0 > stream->join)
+		stream->relay_end = intake_open_input_(stream);
+		if (0 > stream->relay_end)
 			return;
 	}
 	stream->is_joining = 1;
@@ -1155,7 +1129,6 @@ intake_let_go_(struct intake *s, size_t first, size_t last)
 	return (ret);
 }
 
-/* What an encoder has read is known only if it gets raw audio. */
 static void
 intake_check_encoder_(struct intake *s, size_t i, const char *filename)
 {
@@ -1171,7 +1144,7 @@ intake_check_encoder_(struct intake *s, size_t i, const char *filename)
 		if (!cfg_encoder_reads_files(stream->encoder) ||
 		    stream->was_lost || 0 == encoder->status)
 			return;
-		stream->has_failed = 1;
+		stream->encoder_failed = 1;
 		when = ": ";
 	}
 	if (WIFSIGNALED(encoder->status))
@@ -1269,7 +1242,7 @@ intake_ask_(struct intake *s, const char *filename, mdata_t *md)
 	return (ret);
 }
 
-/* Its name may lead to standard input, which the reader of tags doesn't have. */
+/* The process that reads tags can't open names such as /dev/stdin. */
 static void
 intake_ask_for_tags_(struct intake *s, const char *filename)
 {
@@ -1289,7 +1262,7 @@ intake_take_tags_(struct intake *s, const char *filename, mdata_t md)
 
 	if (program_is_done(query))
 		ret = program_check_tags(query, cause, sizeof(cause));
-	if (-2 == ret)
+	if (PROGRAM_FATAL == ret)
 		return (INTAKE_FAILED);
 	if (0 > ret)
 		log_warning("%s: failed to read tags: %s", filename, cause);
@@ -1358,8 +1331,8 @@ intake_query_(struct intake *s, const char *filename)
 		log_warning("metadata update failed; keeping the current metadata");
 	if (NULL == md)
 		return (ret);
-	mdata_destroy(&s->title);
-	s->title = md;
+	mdata_destroy(&s->newest_title);
+	s->newest_title = md;
 	s->track.has_new_title = 1;
 	for (i = 0; i < s->num_streams; i++)
 		s->streams[i].needs_title = s->streams[i].is_waited_for;
@@ -1378,7 +1351,7 @@ intake_open_input_(struct intake_stream *stream)
 		stream->has_no_encoder = 1;
 		return (-1);
 	}
-	stream->input = fds[0];
+	stream->encoder_input = fds[0];
 	stream->needs_raw_audio = 1;
 
 	return (fds[1]);
@@ -1413,9 +1386,9 @@ intake_decode_(struct intake *s)
 static int
 intake_ask_for_encoder_(struct intake *s, size_t i)
 {
-	const int	input = s->streams[i].input;
+	const int	input = s->streams[i].encoder_input;
 
-	s->streams[i].input = -1;
+	s->streams[i].encoder_input = -1;
 
 	return (program_ask_encoder(&s->programs, i, intake_newest_(s),
 	    input));
@@ -1427,9 +1400,9 @@ intake_take_output_(struct intake *s, size_t i)
 	struct program	*const encoder =
 			    &s->programs.kinds[STREAMER_ENCODER + i];
 
-	s->streams[i].fd = encoder->output;
+	s->streams[i].track_fd = encoder->output;
 	encoder->output = -1;
-	if (0 > s->streams[i].fd)
+	if (0 > s->streams[i].track_fd)
 		s->streams[i].has_no_encoder = 1;
 }
 
@@ -1454,12 +1427,12 @@ intake_reencode_(struct intake *s)
 	size_t			i;
 
 	for (i = 0; i < s->num_streams; i++) {
-		if (0 > s->streams[i].input)
+		if (0 > s->streams[i].encoder_input)
 			continue;
 		if (INTAKE_OK == ret && !intake_is_over_(s))
 			ret = intake_encode_(s, i);
 		else
-			intake_close_(&s->streams[i].input);
+			intake_close_(&s->streams[i].encoder_input);
 	}
 
 	return (ret);
@@ -1470,8 +1443,8 @@ intake_open_copy_(struct intake *s, struct intake_stream *stream,
     const char *filename)
 {
 	intake_report_(s, "file ", filename);
-	stream->fd = open(filename, O_RDONLY);
-	if (0 > stream->fd)
+	stream->track_fd = open(filename, O_RDONLY);
+	if (0 > stream->track_fd)
 		log_error("%s: %s", filename, strerror(errno));
 	intake_report_(s, "", "");
 }
@@ -1511,7 +1484,7 @@ intake_open_(struct intake *s, const char *filename)
 	}
 	s->track.has_failed = !intake_is_over_(s);
 	for (i = 0; i < s->num_streams; i++) {
-		if (0 <= s->streams[i].fd)
+		if (0 <= s->streams[i].track_fd)
 			s->track.has_failed = 0;
 	}
 
@@ -1586,8 +1559,8 @@ intake_log_track_(struct intake *s, const char *filename)
 static long long
 intake_start_time_(const struct intake *s)
 {
-	if (0 != s->next || 1 == s->num_streams)
-		return (s->next);
+	if (0 != s->next_start || 1 == s->num_streams)
+		return (s->next_start);
 
 	return (intake_now_());
 }
@@ -1595,7 +1568,7 @@ intake_start_time_(const struct intake *s)
 static mdata_t
 intake_newest_(const struct intake *s)
 {
-	return (s->track.has_new_title ? s->title : s->track.md);
+	return (s->track.has_new_title ? s->newest_title : s->track.md);
 }
 
 static void
@@ -1612,9 +1585,9 @@ static int
 intake_start_(struct intake *s, struct intake_stream *stream, long long start)
 {
 	char	position[PATH_MAX];
-	int	fd = stream->fd;
+	int	fd = stream->track_fd;
 
-	stream->fd = -1;
+	stream->track_fd = -1;
 	/* The stream process may still have standard input. */
 	if (s->is_stdin && !stream->has_track) {
 		fd = dup(STDIN_FILENO);
@@ -1655,10 +1628,6 @@ intake_ask_for_next_(struct intake *s)
 	return (ret);
 }
 
-/*
- * If nothing follows, the playlist is reread after the track, too, because it
- * may change until then.
- */
 static enum intake_result
 intake_look_ahead_(struct intake *s)
 {
@@ -1723,7 +1692,7 @@ intake_stream_(struct intake *s, const char *filename)
 	start = s->track.start = intake_start_time_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		if (0 > stream->fd && !s->is_stdin)
+		if (0 > stream->track_fd && !s->is_stdin)
 			continue;
 		if (0 > intake_start_(s, stream, start)) {
 			s->track.has_failed = 1;
@@ -1736,7 +1705,6 @@ intake_stream_(struct intake *s, const char *filename)
 	return (intake_follow_(s, filename));
 }
 
-/* Only one of several streams has to find its place in a track again. */
 static void
 intake_note_rate_(struct intake *s, const char *filename, long long end)
 {
@@ -1761,17 +1729,13 @@ intake_note_rate_(struct intake *s, const char *filename, long long end)
 static int
 intake_counts_(const struct intake_stream *stream, enum intake_who who)
 {
-	if (intake_is_early_(stream) ||
-	    stream->has_joined != (INTAKE_JOINED == who))
+	if (intake_encoder_ended_early_(stream) ||
+	    stream->has_joined != (INTAKE_JOINED_LATE == who))
 		return (0);
 
-	return (INTAKE_FED != who || intake_gets_raw_audio_(stream));
+	return (INTAKE_DECODED_ALL != who || intake_gets_raw_audio_(stream));
 }
 
-/*
- * When the first of them is through with the track, unless another one has had
- * more to play.
- */
 static long long
 intake_first_due_(const struct intake *s, enum intake_who who)
 {
@@ -1781,21 +1745,20 @@ intake_first_due_(const struct intake *s, enum intake_who who)
 
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		if (intake_counts_(stream, who) && last < stream->due)
-			last = stream->due;
+		if (intake_counts_(stream, who) && last < stream->ends_at)
+			last = stream->ends_at;
 	}
 	first = last;
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		if (intake_counts_(stream, who) && first > stream->due &&
-		    last - INTAKE_SYNC_MS <= stream->due)
-			first = stream->due;
+		if (intake_counts_(stream, who) && first > stream->ends_at &&
+		    last - INTAKE_SYNC_MS <= stream->ends_at)
+			first = stream->ends_at;
 	}
 
 	return (first);
 }
 
-/* The place of a stream that has joined is only nearly right. */
 static void
 intake_note_next_(struct intake *s, const char *filename)
 {
@@ -1803,21 +1766,21 @@ intake_note_next_(struct intake *s, const char *filename)
 	size_t		i;
 
 	for (i = 0; i < s->num_streams; i++) {
-		if (last < s->streams[i].due)
-			last = s->streams[i].due;
+		if (last < s->streams[i].ends_at)
+			last = s->streams[i].ends_at;
 	}
 	if (!s->track.is_skipped && !s->track.is_cut) {
-		first = intake_first_due_(s, INTAKE_FED);
+		first = intake_first_due_(s, INTAKE_DECODED_ALL);
 		if (0 < first)
 			intake_note_rate_(s, filename, first);
-		first = intake_first_due_(s, INTAKE_WHOLE);
+		first = intake_first_due_(s, INTAKE_PLAYED_ALL);
 		if (0 >= first)
-			first = intake_first_due_(s, INTAKE_JOINED);
+			first = intake_first_due_(s, INTAKE_JOINED_LATE);
 	}
 	if (0 <= last)
-		s->next = 0 < first ? first : last;
-	if (s->track.is_cut && s->next < intake_now_())
-		s->next = 0;
+		s->next_start = 0 < first ? first : last;
+	if (s->track.is_cut && s->next_start < intake_now_())
+		s->next_start = 0;
 }
 
 static void
@@ -1854,17 +1817,17 @@ intake_play_(struct intake *s, const char *filename, const char *entry)
 	intake_forget_track_(s);
 	s->track.is_playing = 1;
 	s->track.entry = entry;
-	s->track.start = s->next;
+	s->track.start = s->next_start;
 	s->track.lead_ms = INTAKE_LEAD_MS;
 	for (i = 0; i < s->num_streams; i++) {
 		s->streams[i].needs_raw_audio = 0;
-		s->streams[i].has_failed = 0;
+		s->streams[i].encoder_failed = 0;
 		s->streams[i].was_lost = 0;
-		s->streams[i].due = -1;
-		s->streams[i].is_through = 0;
+		s->streams[i].ends_at = INTAKE_END_PENDING;
+		s->streams[i].has_played_all = 0;
 		s->streams[i].has_joined = 0;
 		s->streams[i].has_no_encoder = 0;
-		s->streams[i].has_been_told = 0;
+		s->streams[i].has_logged_why = 0;
 	}
 	ret = intake_prepare_(s, filename);
 	if (INTAKE_OK == ret)
@@ -1875,8 +1838,8 @@ intake_play_(struct intake *s, const char *filename, const char *entry)
 		ret = intake_wait_for_worker_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		s->streams[i].is_joining = 0;
-		intake_close_(&s->streams[i].join);
-		intake_close_(&s->streams[i].fd);
+		intake_close_(&s->streams[i].relay_end);
+		intake_close_(&s->streams[i].track_fd);
 	}
 	intake_note_next_(s, filename);
 	if (INTAKE_OK == ret)
@@ -2013,7 +1976,6 @@ intake_has_rest_(const struct intake_stream *stream)
 	    !stream->has_gone);
 }
 
-/* The rest of the last track holds up nobody. */
 static enum intake_result
 intake_wait_for_late_(struct intake *s)
 {
@@ -2069,7 +2031,7 @@ intake_init_stream_(struct intake *s, struct intake_stream *stream,
 	if (!s->is_stdin && NULL != encoder)
 		stream->encoder = cfg_encoder_list_find(cfg_get_encoders(),
 		    encoder);
-	stream->input = stream->join = stream->fd = -1;
+	stream->encoder_input = stream->relay_end = stream->track_fd = -1;
 }
 
 /* All streams have the same intake. */
@@ -2108,7 +2070,7 @@ intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 		if (cfg_intake_get_stream_once(s->cfg))
 			break;
 	}
-	/* The worker limits how long the rest takes. */
+	/* After this message, the worker waits for STREAMER_LAG_S at most. */
 	if (INTAKE_OK == ret || INTAKE_FAILED == ret)
 		child_send(worker, STREAMER_FINISHED, INTAKE_FAILED == ret, -1,
 		    NULL, 0);
@@ -2119,7 +2081,7 @@ intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 		intake_wait_for_end_(s);
 	playlist_free(&s->playlist);
 	intake_forget_track_(s);
-	mdata_destroy(&s->title);
+	mdata_destroy(&s->newest_title);
 	program_exit(&s->programs);
 	relay_destroy(&s->relay);
 	xfree(s->relay_inputs);

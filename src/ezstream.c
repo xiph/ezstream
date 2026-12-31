@@ -74,7 +74,7 @@ run_control_(char *argv[])
 		log_syserr(ERROR, errno, cfg_get_program_pid_file());
 		return (ez_shutdown_(1));
 	}
-	/* If there is none, control_run() says so. */
+	/* control_run() reports a missing path. */
 	self = process_path(argv[0]);
 	ret = NULL == self ? 0 :
 	    confine_control(self, cfg_get_program_pid_file());

@@ -17,17 +17,14 @@
 #ifndef EZ_LANDLOCK_H
 #define EZ_LANDLOCK_H
 
-/* The version of the kernel's Landlock, 0 if it has none, or -1 with errno. */
+/* The kernel's Landlock ABI, 0 without Landlock, or -1 with errno */
 int	landlock_find(void);
 
 /*
- * Refuses what the kernel's Landlock can, except reading these files and
- * directories, the log, and signals if they are allowed. NULL allows reading
- * everything: no rule for a directory, not even for "/", covers a file that
- * comes from outside a container. If there are ports, up to a 0, servers there
- * can be looked up and connected to. Returns 1, 0 if the system has no
- * Landlock, or -1 with errno, or -2 if one of these files or ports was the
- * reason.
+ * Allows reading only these paths, or everything with NULL, because a rule for
+ * "/" doesn't cover files from outside a container. The list of ports ends with
+ * 0. Returns 1, 0 without Landlock, -1 with errno, or -2 if one of these paths
+ * or ports caused the error.
  */
 int	landlock_confine(const char *const [], const unsigned short [], int);
 

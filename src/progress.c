@@ -79,7 +79,6 @@ progress_report(struct imsgbuf *worker, int pause, const char *kind,
 	progress_compose_(worker, STREAMER_WAITS, pause, kind, name);
 }
 
-/* The wait before isn't over: it goes on once it is reported again. */
 void
 progress_report_meanwhile(struct imsgbuf *worker, const char *kind,
     const char *name)
