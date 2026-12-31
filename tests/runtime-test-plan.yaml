@@ -2936,7 +2936,7 @@ scenarios:
         file:'.*clip4.mp4'"]
       log_count: {"running command: ": 4}
       server: "one connection for /high.mkv and one for /low.mkv, with H.264 of
-        720 and 360 lines and AAC, 8 s each. Both begin each track within 0.5 s"
+        720 and 360 lines and AAC, 8 s each. Both end each track within 0.5 s"
     variants:
       - id: encoder-fails
         config:
