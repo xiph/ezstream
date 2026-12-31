@@ -183,7 +183,6 @@ START_TEST(test_progress_late)
 }
 END_TEST
 
-/* Each wait has its own clock, which stands still during the other one. */
 START_TEST(test_progress_meanwhile)
 {
 	tell_(STREAMER_STREAM, 0, "data from y");
@@ -214,7 +213,6 @@ START_TEST(test_progress_meanwhile)
 	expect_logged_("4 waited 13 seconds for data from y\n");
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
 
-	/* It is a new wait after that. */
 	tell_(STREAMER_STREAM, 0, "data from y");
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
 	expect_logged_("");
@@ -254,7 +252,6 @@ START_TEST(test_progress_meanwhile_late)
 }
 END_TEST
 
-/* A report may be missing, because the worker was stopped. */
 START_TEST(test_progress_meanwhile_incomplete)
 {
 	tell_(STREAMER_STREAM, 0, "data from y");
@@ -351,7 +348,6 @@ START_TEST(test_progress_nobody)
 }
 END_TEST
 
-/* What the intake waits for itself doesn't bring the next track. */
 START_TEST(test_progress_nobody_but_the_intake)
 {
 	tell_(STREAMER_STREAM, 0, "");
@@ -382,7 +378,6 @@ START_TEST(test_progress_nobody_but_the_intake)
 	tell_(STREAMER_STREAM, 0, "data from y");
 	expect_logged_("4 waited 13 seconds for the next track\n");
 
-	/* A stream has got on, so it is a new wait. */
 	tell_(STREAMER_STREAM, 0, "");
 	tell_(STREAMER_INTAKE, 0, "");
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
@@ -392,7 +387,6 @@ START_TEST(test_progress_nobody_but_the_intake)
 	ck_assert_int_eq(progress_timeout(&progress), 10000);
 	expect_logged_("");
 
-	/* Once the intake has ended, no track comes any more. */
 	now_ms += 4000;
 	tell_(STREAMER_INTAKE, 0, "program p");
 	progress_note_end(&progress, STREAMER_INTAKE);

@@ -415,7 +415,7 @@ closes_input_(void)
 	mdata_destroy(&md);
 	if (1 != read(encoder->output, &c, 1))
 		return (9);
-	/* The worker says that the encoder runs, then it closes its copy. */
+	/* The worker closes its copy only after it has reported the start. */
 	do
 		num = write(input[1], buf, sizeof(buf));
 	while (0 < num);
@@ -493,7 +493,6 @@ let_query_go_(void)
 	(void)imsgbuf_flush(&worker);
 }
 
-/* Until somebody has collected it, too */
 static void
 wait_for_end_(pid_t pid)
 {
@@ -711,7 +710,6 @@ request_(const char *what)
 	(void)imsgbuf_flush(&channel);
 }
 
-/* It ends itself, or tells again and again that it waits. */
 static int
 finishes_(const char *what)
 {
@@ -1216,7 +1214,6 @@ poll_quick_(struct pollfd *fds, nfds_t num, int timeout)
 	return (poll(fds, num, 0 < timeout ? 1 + timeout / 100 : timeout));
 }
 
-/* Whoever isn't through 8 s after the programme's end is stuck. */
 START_TEST(test_streamer_finished)
 {
 	streamer_libc.clock_gettime = clock_quick_;
@@ -1236,7 +1233,6 @@ START_TEST(test_streamer_finished)
 	ck_assert_int_eq(setenv(SECOND_ENV, "exit 5", 1), 0);
 	expect_end_("finish 0 ends", 5, "");
 
-	/* The next run knows nothing of it, and only the intake may say so. */
 	num_streams = 1;
 	stream_does_("exit 0");
 	expect_end_("wait", 0, "");
@@ -1954,11 +1950,11 @@ static struct {
 	int		 is_alive[NUM_PROCESSES];
 	int		 is_waiting[NUM_PROCESSES];
 	int		 is_late;
-	int		 is_over;	/* what still runs has to end */
-	long		 finished_s;	/* or -1 */
+	int		 is_over;
+	long		 finished_s;
 	long		 now_s;
 	int		 seconds_away;	/* before both events are seen */
-	int		 seconds_before;	/* the second event */
+	int		 seconds_between;
 	char		 warnings[256];
 	int		 has_control;
 	int		 all_killed;
@@ -1972,8 +1968,8 @@ static struct {
 	int		 num_kinds;
 	int		 num_asked[NUM_PROGRAMS];
 	int		 has_ended[NUM_PROGRAMS][NUM_FIFOS];
-	int		 is_tags[NUM_FIFOS];	/* among the queries */
-	int		 is_let_go;		/* the last query */
+	int		 query_reads_tags[NUM_FIFOS];
+	int		 last_query_let_go;
 } model;
 
 static pid_t
@@ -2006,7 +2002,7 @@ model_is_tags_(pid_t pid)
 		if (STREAMER_QUERY != model.kinds[i])
 			continue;
 		if (pid == model.pids[model.num_processes + i])
-			return (model.is_tags[number]);
+			return (model.query_reads_tags[number]);
 		number++;
 	}
 
@@ -2091,7 +2087,7 @@ model_let_query_go_(void)
 {
 	const int	last = model.num_asked[STREAMER_QUERY] - 1;
 
-	if (0 <= last && model.is_tags[last])
+	if (0 <= last && model.query_reads_tags[last])
 		model.has_ended[STREAMER_QUERY][last] = 1;
 }
 
@@ -2104,8 +2100,8 @@ model_ask_(int kind, int is_tags)
 
 	if (STREAMER_QUERY == kind) {
 		model_let_query_go_();
-		model.is_tags[model.num_asked[kind]] = is_tags;
-		model.is_let_go = 0;
+		model.query_reads_tags[model.num_asked[kind]] = is_tags;
+		model.last_query_let_go = 0;
 	}
 
 	for (i = 0; i < NUM_PROGRAMS; i++)
@@ -2178,7 +2174,7 @@ model_do_(enum event event)
 		model_order_(STREAMER_INTAKE, "let go");
 		model_wait_for_reply_();
 		model_let_query_go_();
-		model.is_let_go = 1;
+		model.last_query_let_go = 1;
 		break;
 	case EVENT_QUERY_ENDS:
 	case EVENT_DECODER_ENDS:
@@ -2226,7 +2222,7 @@ model_state_(int kind)
 {
 	const int	last = model.num_asked[kind] - 1;
 
-	if (0 > last || (STREAMER_QUERY == kind && model.is_let_go))
+	if (0 > last || (STREAMER_QUERY == kind && model.last_query_let_go))
 		return ('-');
 
 	return (model.has_ended[kind][last] ? 'e' : 'r');
@@ -2302,7 +2298,7 @@ model_be_over_(void)
 
 	model.is_over = 1;
 	model.now_s = model.finished_s + STREAMER_LAG_S;
-	if (0 < model.seconds_before)
+	if (0 < model.seconds_between)
 		model_expect_warning_("still waiting", waits[STREAMER_STREAM]);
 	for (i = STREAMER_STREAM; i < model.num_processes; i++) {
 		len = strlen(model.warnings);
@@ -2337,7 +2333,7 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 			return (0);
 		}
 		if (is_finishing)
-			report_s -= model.seconds_before;
+			report_s -= model.seconds_between;
 		ck_assert_int_eq(timeout, model.is_late ? -1 : 1000 *
 		    (is_finishing && STREAMER_LAG_S < report_s ?
 		    STREAMER_LAG_S : report_s));
@@ -2356,7 +2352,7 @@ model_poll_(struct pollfd *fds, nfds_t num, int timeout)
 			continue;
 		}
 		if (model.num_done == model.num_events - 1)
-			model.now_s += model.seconds_before;
+			model.now_s += model.seconds_between;
 		model_do_(model.events[model.num_done++]);
 		if (0 < model.at_once && model.at_once == model.num_done) {
 			model_do_(model.events[model.num_done++]);
@@ -2381,7 +2377,6 @@ model_restore_control_(void)
 	control[1] = fds[1];
 }
 
-/* If the worker ends first, it doesn't end the process that reads tags. */
 static void
 model_end_programs_(void)
 {
@@ -2440,7 +2435,7 @@ try_events_(const enum event *before, int num_before, int first, int second,
 	model.warnings[0] = '\0';
 	memset(model.num_asked, 0, sizeof(model.num_asked));
 	memset(model.has_ended, 0, sizeof(model.has_ended));
-	model.is_let_go = 0;
+	model.last_query_let_go = 0;
 	for (i = 0; i < num_before; i++)
 		model.events[i] = before[i];
 	model.events[num_before] = (enum event)first;
@@ -2618,7 +2613,6 @@ END_TEST
 static int	timeouts[3];
 static int	num_timeouts;
 
-/* From 100.9 s on, 7.5 s later for two looks, and then 1 s more. */
 static int
 clock_exact_(clockid_t id, struct timespec *ts)
 {
@@ -2636,7 +2630,6 @@ clock_exact_(clockid_t id, struct timespec *ts)
 	return (0);
 }
 
-/* Nobody waits for real once the programme is over. */
 static int
 poll_exact_(struct pollfd *fds, nfds_t num, int timeout)
 {
@@ -2660,7 +2653,6 @@ START_TEST(test_streamer_finished_exactly)
 }
 END_TEST
 
-/* A minute passes after the first look, and all processes end meanwhile. */
 static int
 clock_away_(clockid_t id, struct timespec *ts)
 {
@@ -2693,11 +2685,11 @@ START_TEST(test_streamer_was_away)
 	try_events_(NULL, 0, EVENT_INTAKE_WAITS, EVENT_STREAM_WAITS, 1);
 	model.seconds_away = 0;
 	streamer_libc.clock_gettime = model_clock_gettime_;
-	model.seconds_before = 3;
+	model.seconds_between = 3;
 	try_events_(NULL, 0, EVENT_STREAM_WAITS, EVENT_FINISHED, 0);
-	model.seconds_before = 10;
+	model.seconds_between = 10;
 	try_events_(NULL, 0, EVENT_STREAM_WAITS, EVENT_FINISHED, 0);
-	model.seconds_before = 0;
+	model.seconds_between = 0;
 	model_close_();
 
 	streamer_libc.poll = poll;

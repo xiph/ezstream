@@ -85,7 +85,7 @@ static struct {
 	struct port_rule ports[MAX_RULES];
 }	kernel;
 
-/* What answers lookups may not be on this system. */
+/* This system may lack the services for lookups. */
 static int
 open_(const char *path, int flags, ...)
 {
@@ -111,7 +111,6 @@ rule_result_(void)
 	return (-1);
 }
 
-/* A kernel with the ABI that the test wants, which records what it is told. */
 static long
 system_(long number, ...)
 {
@@ -249,7 +248,7 @@ expect_port_(int num, uint64_t port, uint64_t allowed)
 	ck_assert_uint_eq(kernel.ports[num].allowed, allowed);
 }
 
-/* What each ABI knows, by the kernel's documentation. */
+/* From the kernel's documentation */
 static const struct {
 	long		abi;
 	uint64_t	fs, net, scoped;
@@ -323,7 +322,6 @@ START_TEST(test_landlock_readable)
 }
 END_TEST
 
-/* What nobody can reach under its name needs no rule. */
 START_TEST(test_landlock_out_of_reach)
 {
 	static const int	errors[] = { ENOENT, ENOTDIR, EACCES, ELOOP };
@@ -336,7 +334,6 @@ START_TEST(test_landlock_out_of_reach)
 }
 END_TEST
 
-/* Then a rule would be missing for a file that is there. */
 START_TEST(test_landlock_open_failed)
 {
 	static const int	errors[] = { EMFILE, ENFILE, ENOMEM, EIO };
@@ -352,7 +349,6 @@ START_TEST(test_landlock_open_failed)
 }
 END_TEST
 
-/* A server's ports, and what it takes to look up its name. */
 START_TEST(test_landlock_ports)
 {
 	const char *const		none[] = { NULL };
@@ -391,8 +387,8 @@ START_TEST(test_landlock_ports)
 END_TEST
 
 /*
- * A file, the log, four places for lookups and three ports: the caller can
- * tell the log's rule, which every process has, from the others.
+ * Nine rules: a file, the log, four for lookups and three ports. Every process
+ * has the one for the log.
  */
 START_TEST(test_landlock_rule_failed)
 {
@@ -412,7 +408,6 @@ START_TEST(test_landlock_rule_failed)
 }
 END_TEST
 
-/* A daemon that restarts makes a new socket in the same directory. */
 START_TEST(test_landlock_log)
 {
 	const char *const	none[] = { NULL };

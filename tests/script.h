@@ -57,8 +57,8 @@ void	script_vsyslog(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
 /*
- * Like ck_assert_int_eq() and ck_assert_str_eq(), which write a message each
- * time they pass: too slow for what happens at every turn of a loop.
+ * ck_assert_int_eq() and ck_assert_str_eq() write a message each time they
+ * pass, which is too slow in a loop.
  */
 #define script_int_eq(X, Y) \
 	do { \

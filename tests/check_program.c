@@ -420,7 +420,7 @@ START_TEST(test_program_let_go)
 }
 END_TEST
 
-/* The channel holds less than a long answer, so somebody else sends it. */
+/* A long answer doesn't fit into the channel at once, so a child sends it. */
 static pid_t
 send_long_(int fd, const char *data, size_t len)
 {
@@ -439,7 +439,6 @@ send_long_(int fd, const char *data, size_t len)
 	_exit(0);
 }
 
-/* Like start_(), but the answer comes through a channel. */
 static int
 start_tags_(void)
 {
@@ -506,7 +505,6 @@ START_TEST(test_program_tags)
 	ck_assert_ptr_eq(query->tags, NULL);
 	ck_assert_int_eq(close(fd), 0);
 
-	/* Whatever comes after the answer doesn't count. */
 	fd = start_tags_();
 	send_tags_(fd, TAGS_ANSWER, data, len);
 	send_tags_(fd, TAGS_ANSWER + 1, NULL, 0);
@@ -549,7 +547,6 @@ START_TEST(test_program_tags_long)
 }
 END_TEST
 
-/* The process has already said why, so there is no cause. */
 START_TEST(test_program_tags_not_confined)
 {
 	const int	fd = start_tags_();
@@ -568,7 +565,6 @@ START_TEST(test_program_tags_fail)
 {
 	int	fd = start_tags_();
 
-	/* A crash counts, whatever it has said before. */
 	send_tags_(fd, TAGS_ANSWER, NULL, 0);
 	program_read(query);
 	expect_tags_(SIGSEGV, "signal 11");
@@ -605,7 +601,6 @@ START_TEST(test_program_tags_fail)
 	expect_tags_(0, strerror(EAGAIN));
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 
-	/* An older failure isn't the next program's. */
 	program_ask_metadata(&programs, MDATA_ARTIST);
 	answer_(STREAMER_FAILED, EAGAIN, -1, "meta", 5);
 	ck_assert_int_eq(program_receive(&programs), 1);
@@ -630,7 +625,6 @@ START_TEST(test_program_let_query_go)
 }
 END_TEST
 
-/* The worker answers in the order of the requests, whoever still cares. */
 START_TEST(test_program_let_query_go_unanswered)
 {
 	const char	no_tags = 0;

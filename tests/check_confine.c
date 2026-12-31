@@ -56,7 +56,7 @@
 
 #define TRACK	BUILDDIR "/check_confine-track.ogg"
 #define FOLDER	BUILDDIR "/check_confine-folder"
-/* For unveil(2), a replaced file is the same one, for Landlock it isn't. */
+/* unveil(2) goes by name, Landlock by the file itself. */
 #ifdef HAVE_PROMISES
 # define FILES_BY_NAME		1
 # define CERT_IN(directory)	FOLDER directory "/cert.pem"
@@ -84,11 +84,10 @@ static int	(*const processes[])(void) = {
 	worker_
 };
 #define NUM_PROCESSES	(int)(sizeof(processes) / sizeof(processes[0]))
-/* On Linux, the last two keep everything. */
+/* On Linux, the last two processes aren't confined. */
 #define NUM_CONFINED	5
 static cfg_server_t	server;
 
-/* Directories, a file, and links with their targets */
 static const struct {
 	const char	*path, *target;
 }	folder[] = {
@@ -108,7 +107,7 @@ static const struct {
 };
 #define NUM_ENTRIES	(int)(sizeof(folder) / sizeof(folder[0]))
 
-/* By locale(7), iconv(1), hostname(7) and openssl-env(7) */
+/* From locale(7), iconv(1), hostname(7) and openssl-env(7) */
 static const struct {
 	const char	*name;
 	int		 is_list;
@@ -187,10 +186,10 @@ static void	again_(void);
 
 static struct {
 	int		 pledge_error;
-	int		 failing_unveil;	/* which call, or -1 */
+	int		 failing_unveil;
 	int		 unveil_error;
 	const char	*promises;
-	char		 unveiled[4096];	/* a line for each path */
+	char		 unveiled[4096];
 	int		 num_unveiled, num_readable;
 	ino_t		 readable[MAX_PATHS];
 }	kernel;
@@ -212,7 +211,6 @@ unveil_(const char *path, const char *permissions)
 	const size_t	len = strlen(kernel.unveiled);
 	struct stat	st;
 
-	/* It would change nothing any more. */
 	ck_assert_ptr_eq(kernel.promises, NULL);
 	(void)snprintf(kernel.unveiled + len, sizeof(kernel.unveiled) - len,
 	    "%s %s\n", permissions, path);
@@ -278,7 +276,7 @@ START_TEST(test_confine_promises)
 }
 END_TEST
 
-/* unveil(2) doesn't say whether it follows a link. */
+/* unveil(2) doesn't say whether it follows links. */
 START_TEST(test_confine_hides_target)
 {
 	char	real[PATH_MAX], text[PATH_MAX + 32];
@@ -290,7 +288,6 @@ START_TEST(test_confine_hides_target)
 }
 END_TEST
 
-/* Then nothing can be read, and that is no failure of ezstream. */
 START_TEST(test_confine_track_gone)
 {
 	kernel.failing_unveil = 0;
@@ -373,16 +370,16 @@ static int	may_read_(const char *);
 static void	again_(void);
 
 static struct {
-	int		landlock, file_error, ports_error, seccomp; /* or 0 */
+	int		landlock, file_error, ports_error, seccomp;
 	int		num_rules, num_rulesets, num_lists, num_ports;
 	uint64_t	ports[MAX_PORTS];
 	uint64_t	fs, scoped;
 	ino_t		readable[MAX_RULES];
 	unsigned short	len;
-	char		asked[4096];		/* a line for each path */
+	char		asked[4096];
 }	kernel;
 
-/* Not every path is on every system. */
+/* Not every system has every path. */
 static int
 open_(const char *path, int flags, ...)
 {
@@ -392,7 +389,6 @@ open_(const char *path, int flags, ...)
 	return (open(path, flags));
 }
 
-/* The ruleset has got the last descriptor. */
 static int
 open_last_(const char *path, int flags, ...)
 {
@@ -514,7 +510,6 @@ START_TEST(test_confine_watcher)
 	ck_assert_int_eq(kernel.num_lists, 1);
 	len = kernel.len;
 
-	/* The others' list has the signals, too. */
 	ck_assert_int_eq(confine_tags(TRACK), 0);
 	ck_assert_uint_lt(len, kernel.len);
 }
@@ -541,7 +536,6 @@ START_TEST(test_confine_tags)
 }
 END_TEST
 
-/* A playlist may name any file. */
 START_TEST(test_confine_programme)
 {
 	ck_assert_int_eq(programme_(), 0);
@@ -576,7 +570,6 @@ START_TEST(test_confine_stream)
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 	len = kernel.len;
 
-	/* Its list has no sockets. */
 	ck_assert_int_eq(programme_(), 0);
 	ck_assert_uint_lt(len, kernel.len);
 }
@@ -613,7 +606,6 @@ START_TEST(test_confine_stream_ports)
 }
 END_TEST
 
-/* Every program would inherit what is refused. */
 START_TEST(test_confine_keeps_all)
 {
 	ck_assert_int_eq(processes[_i](), 0);
@@ -622,7 +614,6 @@ START_TEST(test_confine_keeps_all)
 }
 END_TEST
 
-/* What fails for all has been logged by the parser. */
 START_TEST(test_confine_stream_failed)
 {
 	static const struct {
@@ -685,7 +676,6 @@ START_TEST(test_confine_failed)
 	(void)snprintf(text + strlen(text), sizeof(text) - strlen(text),
 	    "%s%s", failures[_i].second, b ? strerror(b) : "");
 
-	/* The others fail the same way. */
 	ck_assert_int_eq(confine_watcher(), 0);
 	ck_assert_int_eq(confine_tags(TRACK), 0);
 	ck_assert_int_eq(programme_(), 0);
@@ -696,10 +686,6 @@ START_TEST(test_confine_failed)
 }
 END_TEST
 
-/*
- * A rule that other processes don't have, and a lack of memory or descriptors,
- * may concern one process alone.
- */
 START_TEST(test_confine_failed_alone)
 {
 	static const struct {
@@ -831,7 +817,6 @@ END_TEST
 #endif /* HAVE_BOTH */
 
 #if defined(HAVE_PROMISES) || defined(HAVE_BOTH)
-/* As if another process did it */
 static void
 again_(void)
 {
@@ -842,11 +827,6 @@ again_(void)
 # endif
 }
 
-/*
- * A certificate may be replaced, or a link to it. FOLDER/link leads to
- * FOLDER/real, and in FOLDER/hashed one leads there, one to a directory, and
- * one nowhere.
- */
 START_TEST(test_confine_stream_certificates)
 {
 	static const struct {
@@ -936,7 +916,6 @@ END_TEST
 #endif
 
 #ifdef HAVE_BOTH
-/* The log reads the time zone, which may be out of reach later. */
 START_TEST(test_confine_time_zone)
 {
 	ck_assert_int_eq(setenv("TZ", "ABC-1", 1), 0);

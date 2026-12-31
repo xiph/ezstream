@@ -86,7 +86,7 @@ static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
 static struct imsgbuf		 peer;
 static struct imsgbuf		 listener;
-static int			 reporter;	/* the other end */
+static int			 reporter;
 static int			 is_heard;
 static int			 num_reports;
 static char			 report[128];
@@ -152,7 +152,7 @@ hear_reports_(void)
 	}
 }
 
-/* How much the channel holds depends on the system, so nothing more fits. */
+/* How much the channel holds depends on the system, so fill it up. */
 static void
 stop_hearing_(void)
 {
@@ -166,7 +166,6 @@ stop_hearing_(void)
 	}
 }
 
-/* The worker reads on, and believes what it was told last. */
 static void
 hear_all_(void)
 {
@@ -807,10 +806,6 @@ START_TEST(test_sender_stuck)
 }
 END_TEST
 
-/*
- * It is on time if no audio waits that is due, and short if none waits, however
- * much time is left until the next piece is due.
- */
 START_TEST(test_sender_on_time)
 {
 	const struct script_step	early[] = {
@@ -1122,7 +1117,6 @@ START_TEST(test_sender_time_starts_over)
 }
 END_TEST
 
-/* Nobody knows then when it is through with the file. */
 START_TEST(test_sender_no_time)
 {
 	const struct script_step	files[] = {
@@ -1490,10 +1484,6 @@ START_TEST(test_sender_silent)
 }
 END_TEST
 
-/*
- * A track may arrive long before it is due, and it's the last piece that makes
- * a stream with a low bitrate silent.
- */
 START_TEST(test_sender_silent_until_due)
 {
 	const struct script_step	just_not[] = {
@@ -1531,7 +1521,6 @@ START_TEST(test_sender_silent_until_due)
 }
 END_TEST
 
-/* Without a connection, there is no track. */
 START_TEST(test_sender_silent_in_vain)
 {
 	const struct script_step	script[] = {
@@ -1571,7 +1560,6 @@ START_TEST(test_sender_silent_in_vain)
 }
 END_TEST
 
-/* A connection has no metadata at first. */
 START_TEST(test_sender_silent_metadata)
 {
 	const struct script_step	script[] = {
@@ -1603,10 +1591,7 @@ static const struct {
 
 #define NUM_CONTAINERS	((int)(sizeof(containers) / sizeof(containers[0])))
 
-/*
- * libshout takes the beginning of the next file for the rest of the frame that
- * was cut.
- */
+/* libshout reads the next file as the rest of the frame that was cut. */
 START_TEST(test_sender_cut_file)
 {
 	const struct script_step	cut[] = {
@@ -1889,7 +1874,6 @@ START_TEST(test_sender_worker_stopped)
 }
 END_TEST
 
-/* A report that the worker had no room for doesn't get lost. */
 START_TEST(test_sender_worker_goes_on)
 {
 	struct script_step	steps[NUM_TRACKS + 5];
@@ -1926,13 +1910,11 @@ START_TEST(test_sender_worker_goes_on)
 }
 END_TEST
 
-/* The worker counts the time of a wait from its report. */
 #define TITLE(ms, t)	#ms " log 6: stream metadata: artist=\"Artist\"" \
 			    " title=\"" t "\"\n" \
 			    #ms " meanwhile waits for [" SERVER "]\n" \
 			    #ms " metadata\n" #ms " log 6: new metadata: Info\n"
 
-/* The input is still missing after that. Without a track, nobody needs it. */
 START_TEST(test_sender_title_while_waiting)
 {
 	const struct script_step	script[] = {
@@ -2131,10 +2113,10 @@ END_TEST
  */
 static struct {
 	int		 is_connected;
-	int		 num_opened;	/* that it hasn't told so far */
+	int		 num_unreported_opens;
 	int		 must_open;
-	int		 is_cut;	/* a WebM file, until the next open */
-	int		 may_be_cut;	/* if its end hasn't been read */
+	int		 is_webm_cut;
+	int		 may_be_cut;
 	long		 active_at;
 	int		 has_input;
 	int		 has_ended;	/* the input */
@@ -2143,7 +2125,7 @@ static struct {
 	int		 must_skip;
 	int		 must_describe;
 	int		 must_answer;
-	int		 num_asked;	/* without an answer so far */
+	int		 num_unanswered;
 	int		 is_old_news;
 	int		 is_refused;
 	int		 num_updates;
@@ -2242,7 +2224,6 @@ model_log_(int priority, const char *fmt, va_list ap)
 	    strlen(script_trace()) - strlen(title), title), "old metadata");
 }
 
-/* By the time that a track is due, how long there will be nothing to send. */
 static long
 model_silence_(void)
 {
@@ -2261,7 +2242,7 @@ model_play_(void)
 	start = due;
 	most_silent = setups[pair_setup].has_file ? SILENCE_MS : 0;
 	model.must_open = setups[pair_setup].has_file &&
-	    (model.is_cut || SILENCE_MS <= model_silence_());
+	    (model.is_webm_cut || SILENCE_MS <= model_silence_());
 	play_(is_live ? 0 : TRACK_SIZE, is_live);
 	script_int_eq(imsgbuf_flush(&peer), 0);
 	model.has_input = 1;
@@ -2297,13 +2278,14 @@ static void
 model_answer_(uint32_t answer)
 {
 	if (SENDER_CONNECTED == answer) {
-		model_expect_(0 < model.num_opened--, "connected twice");
+		model_expect_(0 < model.num_unreported_opens--,
+		    "connected twice");
 		model.is_connected = 1;
 		return;
 	}
 	model_expect_(model.has_input, "an answer about no track");
 	if (SENDER_ON_TIME <= answer) {
-		model_expect_(0 < model.num_asked--, "nobody has asked");
+		model_expect_(0 < model.num_unanswered--, "nobody has asked");
 		model_expect_(model.is_old_news || !model_is_late_(),
 		    "it isn't on time");
 		model_expect_(model.is_old_news ||
@@ -2313,12 +2295,12 @@ model_answer_(uint32_t answer)
 		return;
 	}
 	model.must_answer = 0;
-	model.num_asked = 0;
+	model.num_unanswered = 0;
 	if (SENDER_ENDED == answer && !model.must_skip)
 		model_expect_(model.has_ended && model.given == model.taken,
 		    "a track ended early");
 	if (SENDER_ENDED == answer && 0 < model.taken) {
-		model.is_cut = starts_over && model.given > model.taken;
+		model.is_webm_cut = starts_over && model.given > model.taken;
 		model.may_be_cut = starts_over && model.must_skip;
 	}
 	if (SENDER_REFUSED == answer)
@@ -2415,7 +2397,7 @@ model_tell_(const char *what)
 	} else if (0 == strcmp(what, "ask")) {
 		(void)imsg_compose(&peer, SENDER_ASK, 0, 0, -1, NULL, 0);
 		model.must_answer = model.has_input;
-		model.num_asked += model.has_input;
+		model.num_unanswered += model.has_input;
 	} else if (0 == strcmp(what, "update"))
 		model_update_();
 	else if (0 == strcmp(what, "again")) {
@@ -2495,10 +2477,10 @@ model_open_(shout_t *shout)
 	model_call_();
 	first_failure = script_now() < model.down_until ? 0 : INT_MAX;
 	ret = open_fake_(shout);
-	model.must_open = model.is_cut = model.may_be_cut = 0;
+	model.must_open = model.is_webm_cut = model.may_be_cut = 0;
 	model.sent = 0;
 	model.active_at = script_now();
-	model.num_opened += SHOUTERR_SUCCESS == ret;
+	model.num_unreported_opens += SHOUTERR_SUCCESS == ret;
 	model.next_open = SHOUTERR_SUCCESS == ret ? -1 :
 	    script_now() + RETRY_MS;
 

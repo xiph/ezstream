@@ -49,7 +49,7 @@
 #define NOISE		BUILDDIR "/check_tags-noise.ogg"
 #define ROLE_ENV	"CHECK_TAGS_ROLE"
 #define LENGTH_SIZE	sizeof(int)
-/* The longest title that fits, with the length and the marks of six strings */
+/* The message also holds the length, six string markers and a '\0'. */
 #define TITLE_MAX	(STREAMER_MSG_MAX - LENGTH_SIZE - 6 - 1)
 
 Suite * tags_suite(void);
@@ -206,7 +206,6 @@ write_id3_title_(size_t len)
 	ck_assert_int_eq(fclose(file), 0);
 }
 
-/* What the reader makes of one message, and then of the end */
 static int
 receive_(const void *data, size_t len, uint32_t type, mdata_t *tags)
 {
@@ -247,8 +246,8 @@ START_TEST(test_tags_requested)
 END_TEST
 
 /*
- * Whoever changes these bytes has to change TAGS_ANSWER, too: they may come
- * from another version of ezstream.
+ * Another version of ezstream may send these bytes. If they change, TAGS_ANSWER
+ * has to change, too.
  */
 START_TEST(test_tags_answer)
 {
@@ -328,7 +327,6 @@ START_TEST(test_tags_receive)
 }
 END_TEST
 
-/* The first bytes of an answer, then the rest of it, its end or noise */
 START_TEST(test_tags_receive_in_pieces)
 {
 	char		noise[IMSG_HEADER_SIZE], whole[IMSG_HEADER_SIZE + 1];

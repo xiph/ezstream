@@ -42,7 +42,7 @@ static const struct script_step	*script_steps;
 static char			 script_text[262144];
 static size_t			 script_len;
 static long			 script_ms;
-static long			 script_acted;	/* the last time */
+static long			 script_acted;
 static const char		*script_last = "";
 static struct {
 	long		 at;

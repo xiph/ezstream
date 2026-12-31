@@ -68,7 +68,7 @@ receive_one_(uint32_t type, uint32_t id, const void *data, size_t len)
 	return (ret);
 }
 
-/* What was composed has to fit into the socket. */
+/* The settings have to fit into the socket's buffer. */
 static int
 receive_all_(void)
 {

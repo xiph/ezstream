@@ -571,7 +571,6 @@ END_TEST
 #ifdef HAVE_ICONV
 static int	num_conversions;
 
-/* It says what is wrong with the next character even if nothing has room. */
 static size_t
 copy_iconv_(iconv_t cd, ICONV_CONST char **in, size_t *in_left, char **out,
     size_t *out_left)
@@ -610,13 +609,12 @@ START_TEST(test_util_charset_conversion_invalid_when_full)
 	str = util_char2utf8(in);
 	ck_assert_uint_eq(strlen(str), strlen(expected));
 	ck_assert(0 == strcmp(str, expected));
-	/* The first one was full, so the second one replaces the character. */
 	ck_assert_int_eq(num_conversions, 4);
 	xfree(str);
 }
 END_TEST
 
-/* A stateful conversion keeps a character until it knows the next one. */
+/* A stateful conversion holds a character back until it knows the next one. */
 static size_t
 hold_back_iconv_(iconv_t cd, ICONV_CONST char **in, size_t *in_left,
     char **out, size_t *out_left)

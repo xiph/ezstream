@@ -66,7 +66,6 @@ static struct {
 	struct sock_filter	filter[MAX_FILTER];
 }	kernel;
 
-/* Records the list instead of applying it. */
 static int
 prctl_(int option, ...)
 {
@@ -121,13 +120,12 @@ connect_(int fd, const struct sockaddr *address, socklen_t len)
 	ck_assert_int_eq(getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &type_len),
 	    0);
 	ck_assert_int_eq(type, SOCK_DGRAM);
-	/* What errno says after a success means nothing. */
+	/* errno is undefined after a success. */
 	errno = 0 == kernel.log_error ? EPROTOTYPE : kernel.log_error;
 
 	return (0 == kernel.log_error ? 0 : -1);
 }
 
-/* What the kernel would do with a call, by the list that it got. */
 static uint32_t
 ask_(uint32_t arch, long call, uint64_t arg0, uint64_t arg1, uint64_t arg2)
 {
@@ -240,7 +238,6 @@ START_TEST(test_seccomp_allowed)
 }
 END_TEST
 
-/* The same calls by the numbers of another processor. */
 START_TEST(test_seccomp_other_numbers)
 {
 	ck_assert_int_eq(seccomp_confine(0, 0), 1);
@@ -321,7 +318,6 @@ START_TEST(test_seccomp_connects)
 }
 END_TEST
 
-/* Without a descriptor, nobody can ask which kind of socket the log has. */
 START_TEST(test_seccomp_no_socket)
 {
 	struct rlimit	limit, none;

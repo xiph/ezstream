@@ -280,7 +280,6 @@ read_at_(int i, size_t offset)
 	return ((size_t)n);
 }
 
-/* Encoders 0 and 2 get it at once. */
 static void
 feed_(size_t len, size_t piece)
 {
@@ -310,7 +309,6 @@ join_(unsigned long long position)
 	return (relay_join(&relay, 1, to[1], position));
 }
 
-/* The head of the track, and then what comes that much later. */
 static void
 expect_joined_gets_(size_t skip, size_t offset, size_t end)
 {
@@ -551,7 +549,6 @@ START_TEST(test_relay_ahead)
 }
 END_TEST
 
-/* One that has got everything gets nothing more once another is full. */
 START_TEST(test_relay_is_held_up)
 {
 	const char	raw[4096] = { 0 };
@@ -1063,7 +1060,6 @@ START_TEST(test_relay_can_join)
 }
 END_TEST
 
-/* For one that comes back. */
 START_TEST(test_relay_goes_on_without_encoders)
 {
 	const size_t	fed = STEP + HEAD_SIZE, more = 2 * PIECE_SIZE;

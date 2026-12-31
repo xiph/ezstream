@@ -15,9 +15,8 @@
  */
 
 /*
- * Unlike the other tests, this one asks the system to refuse something, and
- * starts ezstream itself. If a part of the confinement is missing, it tests
- * the other one and counts as skipped.
+ * Unlike the other suites, this one tests the real system and starts ezstream.
+ * It skips what the system doesn't have.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -69,16 +68,15 @@
 #define TEST_TIMEOUT_S	20
 #define EXIT_SKIPPED	77
 
-/* What Landlock refuses since its first version, and the list of calls */
+/* Landlock from ABI 1 on, and seccomp */
 #define FILES		(1 << 0)
 #define CALLS		(1 << 1)
 #define ALL_PARTS	(FILES | CALLS)
-/* and what it refuses only since version 4 */
+/* Landlock from ABI 4 on */
 #define PORTS		(1 << 2)
-/* What only unveil(2) can do: refuse one file among those below "/" */
+/* unveil(2) only */
 #define HIDING		(1 << 3)
 
-/* What some of the processes need */
 #define OTHER_FILES	(1 << 0)
 #define DIRECTORIES	(1 << 1)
 #define SIGNALS 	(1 << 2)
@@ -133,7 +131,7 @@ static const struct {
 	    OTHER_FILES | DIRECTORIES | PROGRAMS | SIGNALS },
 #endif
 	{ "programme", confine_programme_, OTHER_FILES | DIRECTORIES },
-	/* It may read the other file if the tree is in /usr. */
+	/* The other file is readable if the tree is in /usr. */
 	{ "stream", confine_radio_, OTHER_FILES | SOCKETS },
 	{ "watcher", confine_watcher, SIGNALS },
 	{ "parser", confine_parser, OTHER_FILES },
@@ -141,10 +139,6 @@ static const struct {
 };
 #define NUM_PROCESSES	(int)(sizeof(processes) / sizeof(processes[0]))
 
-/*
- * An access is refused if one of these parts is there, but not for a process
- * that needs it.
- */
 static const struct {
 	const char	*name;
 	int		(*attempt)(void);
@@ -272,7 +266,7 @@ open_socket_(void)
 	return (socket(AF_INET, SOCK_STREAM, 0));
 }
 
-/* Nobody has to answer: a connection that is refused fails before that. */
+/* Nothing has to listen: a refused connection fails earlier. */
 static int
 connect_(int port)
 {
@@ -308,7 +302,7 @@ send_signal_(void)
 	return (kill(getppid(), 0));
 }
 
-/* By the system's documentation, without ezstream's own code. */
+/* From the system's documentation, not from ezstream's code */
 static int
 find_parts_(void)
 {
@@ -342,7 +336,7 @@ find_parts_(void)
 #endif
 }
 
-/* pledge(2) doesn't refuse, it ends the process. */
+/* pledge(2) kills the process instead of refusing a call. */
 static int
 outcome_(int (*confine)(void), int (*attempt)(void))
 {
@@ -450,7 +444,6 @@ START_TEST(test_confined_parser)
 }
 END_TEST
 
-/* The program holds the pipe until the watcher ends it. */
 START_TEST(test_confined_watcher)
 {
 	char		 sh[] = "sh", option[] = "-c";

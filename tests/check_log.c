@@ -105,7 +105,6 @@ START_TEST(test_log_messages)
 }
 END_TEST
 
-/* What it shows can't control the terminal, and everything else stays. */
 START_TEST(test_log_control_characters)
 {
 	const struct {
@@ -162,7 +161,7 @@ count_log_(int priority, const char *fmt, va_list ap)
 	num_logged++;
 }
 
-/* libc can't format it, and may say so. */
+/* libc can't convert this character, and may complain. */
 START_TEST(test_log_invalid_text)
 {
 	const wchar_t	invalid[] = { 0x7ffffff0, 0 };
