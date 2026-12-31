@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -123,6 +123,7 @@ program_ask_for_line_(struct programs *p, enum streamer_msg type,
 	p->asked->size = size;
 }
 
+/* Takes over the descriptor of the program's input. */
 static int
 program_ask_codec_(struct programs *p, size_t number, enum streamer_msg type,
     uint32_t id, mdata_t md, int fd)
@@ -135,6 +136,8 @@ program_ask_codec_(struct programs *p, size_t number, enum streamer_msg type,
 		log_error("cannot reencode: %s: metadata longer than %d bytes",
 		    mdata_get_filename(md), STREAMER_MSG_MAX);
 		xfree(data);
+		if (0 <= fd)
+			(void)close(fd);
 		return (-1);
 	}
 	program_ask_(p, number, type, id, fd, data, len);
@@ -144,23 +147,17 @@ program_ask_codec_(struct programs *p, size_t number, enum streamer_msg type,
 }
 
 int
-program_ask_decoder(struct programs *p, mdata_t md)
+program_ask_decoder(struct programs *p, mdata_t md, int input)
 {
 	return (program_ask_codec_(p, STREAMER_DECODER, STREAMER_DECODE, 0,
-	    md, -1));
+	    md, input));
 }
 
-/* Takes over the descriptor of the encoder's input. */
 int
 program_ask_encoder(struct programs *p, size_t stream, mdata_t md, int input)
 {
-	const int	ret = program_ask_codec_(p, STREAMER_ENCODER + stream,
-			    STREAMER_ENCODE, (uint32_t)stream, md, input);
-
-	if (0 > ret && 0 <= input)
-		(void)close(input);
-
-	return (ret);
+	return (program_ask_codec_(p, STREAMER_ENCODER + stream,
+	    STREAMER_ENCODE, (uint32_t)stream, md, input));
 }
 
 /* Which program runs is up to the worker's configuration. */

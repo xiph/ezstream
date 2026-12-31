@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -44,6 +44,7 @@ static void	relay_close_(int *);
 static int	relay_has_encoder_(const struct relay *);
 static int	relay_needs_more_(const struct relay *);
 static size_t	relay_room_(const struct relay *);
+static void	relay_begin_(struct relay *, int, int);
 static void	relay_finish_encoder_(struct relay *, size_t);
 static void	relay_end_(struct relay *);
 static void	relay_keep_head_(struct relay *, size_t);
@@ -123,22 +124,35 @@ relay_room_(const struct relay *r)
 	return (allowed < room ? (size_t)allowed : room);
 }
 
+static void
+relay_begin_(struct relay *r, int from, int is_live)
+{
+	r->from = from;
+	r->has_ended = 0;
+	r->is_live = is_live;
+	r->total = 0;
+	r->limit = ULLONG_MAX;
+}
+
 /* Takes over all descriptors. An encoder without one is left out. */
 void
 relay_start(struct relay *r, int from, const int *inputs)
 {
 	size_t	i;
 
-	r->from = from;
-	r->has_ended = 0;
-	r->total = 0;
-	r->limit = ULLONG_MAX;
+	relay_begin_(r, from, 0);
 	for (i = 0; i < r->num; i++) {
 		r->encoders[i].input = inputs[i];
 		r->encoders[i].head = 0;
 		r->encoders[i].has_all = 0;
 		(void)fcntl(inputs[i], F_SETFL, O_NONBLOCK);
 	}
+}
+
+void
+relay_start_live(struct relay *r, int from)
+{
+	relay_begin_(r, from, 1);
 }
 
 void
@@ -153,7 +167,8 @@ relay_watch(const struct relay *r, struct pollfd *fds)
 {
 	size_t	i;
 
-	fds[0].fd = relay_needs_more_(r) && 0 < relay_room_(r) ? r->from : -1;
+	fds[0].fd = (r->is_live || relay_needs_more_(r)) &&
+	    0 < relay_room_(r) ? r->from : -1;
 	fds[0].events = POLLIN;
 	for (i = 0; i < r->num; i++) {
 		fds[i + 1].fd = 0 < r->encoders[i].left ?
@@ -278,6 +293,18 @@ relay_stop_unused(struct relay *r)
 {
 	if (!relay_has_encoder_(r))
 		relay_close_(&r->from);
+}
+
+int
+relay_is_reading(const struct relay *r)
+{
+	return (0 <= r->from);
+}
+
+int
+relay_is_full(const struct relay *r, size_t i)
+{
+	return (RELAY_AHEAD_MAX == r->encoders[i].left);
 }
 
 int

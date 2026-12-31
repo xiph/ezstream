@@ -354,7 +354,7 @@ static int
 start_track_(const char *filename, size_t title_len)
 {
 	mdata_t 	md = metadata_(filename, title_len);
-	const int	is_asked = program_ask_decoder(&programs, md);
+	const int	is_asked = program_ask_decoder(&programs, md, -1);
 	int		ret = -1;
 
 	while (0 == is_asked && PROGRAM_ASKED == decoder->state)
@@ -461,11 +461,33 @@ encoders_(void)
 }
 
 static int
+live_(int has_input)
+{
+	mdata_t md = metadata_(NULL, 0);
+	int	input[2] = { -1, -1 };
+
+	if (has_input && (0 != pipe(input) ||
+	    7 != write(input[1], "content", 7) || 0 != close(input[1])))
+		abort();
+	(void)program_ask_decoder(&programs, md, input[0]);
+	while (PROGRAM_ASKED == decoder->state)
+		turn_();
+	if (0 <= decoder->output) {
+		(void)start_encoder_(md, decoder->output);
+		decoder->output = -1;
+		report_track_();
+	}
+	mdata_destroy(&md);
+
+	return (has_input == (NULL != decoder->command) ? 0 : 12);
+}
+
+static int
 decodes_(void)
 {
 	mdata_t md = metadata_(TRACK, 0);
 
-	(void)program_ask_decoder(&programs, md);
+	(void)program_ask_decoder(&programs, md, -1);
 	mdata_destroy(&md);
 	while (PROGRAM_ENDED != decoder->state)
 		turn_();
@@ -921,7 +943,7 @@ obey_(enum streamer_role requested)
 			(void)snprintf(path, sizeof(path), DECODER_FIFO,
 			    num[0]++);
 			md = metadata_(path, 0);
-			(void)program_ask_decoder(&programs, md);
+			(void)program_ask_decoder(&programs, md, -1);
 			mdata_destroy(&md);
 		} else if (0 == strcmp(order, "encoder")) {
 			(void)snprintf(path, sizeof(path), ENCODER_FIFO,
@@ -1049,6 +1071,10 @@ stand_in_(int argc, char *argv[])
 		return (encoder_alone_());
 	if (0 == strcmp(what, "encoder without input"))
 		return (encoder_without_input_());
+	if (0 == strcmp(what, "live"))
+		return (live_(1));
+	if (0 == strcmp(what, "live without input"))
+		return (live_(0));
 	if (0 == strcmp(what, "encoders"))
 		return (encoders_());
 	if (0 == strcmp(what, "decodes"))
@@ -2063,6 +2089,35 @@ START_TEST(test_streamer_encoder_without_input)
 	expect_end_("encoder without input", 0, expected);
 	ck_assert_int_eq(access(MARKER, F_OK), -1);
 	ck_assert_int_eq(errno, ENOENT);
+}
+END_TEST
+
+START_TEST(test_streamer_live)
+{
+	cfg_intake_t	i = cfg_intake_list_get(cfg_get_intakes(),
+			    CFG_DEFAULT);
+	cfg_decoder_t	d;
+	char		expected[256];
+
+	configure_("cat");
+	d = cfg_decoder_list_get(cfg_get_decoders(), "live");
+	ck_assert_int_eq(cfg_decoder_set_program(d, cfg_get_decoders(),
+	    "echo >" MARKER "; cat", NULL), 0);
+	expect_end_("live", 1, INVALID);
+
+	ck_assert_int_eq(cfg_intake_set_type(i, cfg_get_intakes(), "stdin",
+	    NULL), 0);
+	expect_end_("live", 0, "intake: 6: running command: echo >" MARKER
+	    "; cat\nintake: 6: running command: cat\n"
+	    "intake: 3: content, ended\n");
+	(void)snprintf(expected, sizeof(expected), "intake: 6: running command:"
+	    " echo >" MARKER "; cat\nintake: 3: execution error: echo >" MARKER
+	    "; cat: %s\n", strerror(EMFILE));
+	expect_end_("live without input", 0, expected);
+	ck_assert_int_eq(access(MARKER, F_OK), -1);
+	ck_assert_int_eq(errno, ENOENT);
+	expect_end_("request valid", 1, INVALID);
+	expect_end_("request encode valid", 1, INVALID);
 }
 END_TEST
 
@@ -3462,6 +3517,7 @@ add_others_(TCase *tc_streamer)
 	tcase_add_test(tc_streamer, test_streamer_reencode);
 	tcase_add_test(tc_streamer, test_streamer_encoder_reads_files);
 	tcase_add_test(tc_streamer, test_streamer_encoder_without_input);
+	tcase_add_test(tc_streamer, test_streamer_live);
 	tcase_add_test(tc_streamer, test_streamer_encoders);
 	tcase_add_test(tc_streamer, test_streamer_encoder_closes_input);
 	tcase_add_test(tc_streamer, test_streamer_sleeps);

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -218,6 +218,13 @@ cfg_get_streams(void)
 		cfg.streams = cfg_stream_list_create();
 
 	return (cfg.streams);
+}
+
+int
+cfg_is_live(cfg_intake_t i)
+{
+	return (cfg_intake_reads_stdin(i) &&
+	    NULL != cfg_decoder_list_findstdin(cfg_get_decoders()));
 }
 
 int

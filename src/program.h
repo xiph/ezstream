@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -61,7 +61,7 @@ struct programs {
 void	program_init(struct programs *, struct imsgbuf *, size_t);
 void	program_exit(struct programs *);
 
-int	program_ask_decoder(struct programs *, mdata_t);
+int	program_ask_decoder(struct programs *, mdata_t, int);
 int	program_ask_encoder(struct programs *, size_t, mdata_t, int);
 void	program_ask_metadata(struct programs *, enum mdata_request);
 void	program_ask_playlist(struct programs *);

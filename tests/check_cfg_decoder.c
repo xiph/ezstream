@@ -95,6 +95,23 @@ START_TEST(test_decoder_add_match)
 }
 END_TEST
 
+START_TEST(test_decoder_find_stdin)
+{
+	cfg_decoder_t	files, live;
+
+	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
+	files = cfg_decoder_list_get(decoders, "files");
+	ck_assert_int_eq(cfg_decoder_add_match(files, decoders, ".test", NULL),
+	    0);
+	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
+	live = cfg_decoder_list_get(decoders, "live");
+	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), live);
+	ck_assert_int_eq(cfg_decoder_add_match(live, decoders, ".live", NULL),
+	    0);
+	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
+}
+END_TEST
+
 START_TEST(test_decoder_validate)
 {
 	cfg_decoder_t	 dec = cfg_decoder_list_get(decoders, "test_decoder_validate");
@@ -169,6 +186,7 @@ cfg_suite(void)
 	tcase_add_test(tc_decoder, test_decoder_set_name);
 	tcase_add_test(tc_decoder, test_decoder_set_program);
 	tcase_add_test(tc_decoder, test_decoder_add_match);
+	tcase_add_test(tc_decoder, test_decoder_find_stdin);
 	tcase_add_test(tc_decoder, test_decoder_validate);
 	suite_add_tcase(s, tc_decoder);
 

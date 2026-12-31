@@ -193,6 +193,41 @@ START_TEST(test_reencode_separately_reads_files)
 }
 END_TEST
 
+START_TEST(test_reencode_live)
+{
+	cfg_encoder_t	 e = encoder_("E", "enc @M@");
+	cfg_decoder_t	 live;
+	char		*program, *cmd;
+
+	decoder_("dec @T@ @t@", ".ogg");
+	live = cfg_decoder_list_get(cfg_get_decoders(), "live");
+	ck_assert_int_eq(cfg_decoder_set_program(live, cfg_get_decoders(),
+	    "live @a@ @M@", NULL), 0);
+	cmd = reencode_build_decoder(NULL, NULL, &e, 1, md);
+	ck_assert_str_eq(cmd, "live 'test artist' " SONGINFO);
+	xfree(cmd);
+	cmd = reencode_build_encoder(NULL, NULL, e, md);
+	ck_assert_str_eq(cmd, "enc " SONGINFO);
+	xfree(cmd);
+
+	ck_assert_int_eq(cfg_decoder_set_program(live, cfg_get_decoders(),
+	    "live @t@", NULL), 0);
+	cmd = reencode_build_encoder(NULL, NULL, e, md);
+	ck_assert_str_eq(cmd, "enc ''");
+	xfree(cmd);
+
+	program = repeat_('l', SIZE_MAX_CMD);
+	ck_assert_int_eq(cfg_decoder_set_program(live, cfg_get_decoders(),
+	    program, NULL), 0);
+	expect_too_long_(reencode_build_decoder(NULL, NULL, &e, 1, md),
+	    "standard input");
+	e = encoder_("E", program);
+	expect_too_long_(reencode_build_encoder(NULL, NULL, e, md),
+	    "standard input");
+	xfree(program);
+}
+END_TEST
+
 START_TEST(test_reencode_separately_size_max)
 {
 	const size_t	 len = SIZE_MAX_CMD - strlen("d ''") - 1;
@@ -232,6 +267,7 @@ reencode_suite(void)
 	tcase_add_test(tc_reencode, test_reencode_separately_title);
 	tcase_add_loop_test(tc_reencode, test_reencode_several, 0, 3);
 	tcase_add_test(tc_reencode, test_reencode_separately_reads_files);
+	tcase_add_test(tc_reencode, test_reencode_live);
 	tcase_add_test(tc_reencode, test_reencode_separately_size_max);
 	suite_add_tcase(s, tc_reencode);
 

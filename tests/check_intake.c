@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -107,6 +107,8 @@ void	teardown_checked(void);
 
 static void	log_fake_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
+static void	live_log_(int, const char *, va_list)
+    ATTRIBUTE_FORMAT(printf, 2, 0);
 static void	model_look_(void);
 static void	model_note_next_(void);
 static int	model_plays_(void);
@@ -158,9 +160,13 @@ static int			 num_tags;
 
 static long			 codec_ms[NUM_PROGRAMS];
 static int			 encoder_status;
+static int			 decoder_status;
 static long			 done_at[NUM_PROGRAMS];
 static int			 is_silent;
 static int			 is_lasting;
+static int			 is_live;
+static int			 live_writer;
+static int			 loses_stdin;
 static long			 raw_ms;
 static long			 raw_at;
 static int			 raw_output;
@@ -190,6 +196,7 @@ static int			 num_messages;
 static uint32_t 		 most_waiting;
 static int			 poll_error;
 static int			 num_poll_errors;
+static int			 num_stdin_errors;
 static char			 report[128];
 static char			 reports[1024];
 static struct pollfd		*polled;
@@ -557,6 +564,21 @@ start_encoder_(struct imsg *msg)
 }
 
 static void
+check_live_input_(int fd)
+{
+	struct stat	passed, own;
+
+	if (!is_live) {
+		script_int_eq(fd, -1);
+		return;
+	}
+	ck_assert_int_eq(fstat(fd, &passed), 0);
+	ck_assert_int_eq(fstat(STDIN_FILENO, &own), 0);
+	ck_assert(passed.st_dev == own.st_dev && passed.st_ino == own.st_ino);
+	ck_assert_int_eq(close(fd), 0);
+}
+
+static void
 start_codec_(struct imsg *msg)
 {
 	const int	is_decoder = STREAMER_DECODE == imsg_get_type(msg);
@@ -574,8 +596,10 @@ start_codec_(struct imsg *msg)
 	md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
 	ck_assert_ptr_ne(md, NULL);
 	script_note("%s%s %s", marks[i], is_decoder ? "decode" : "encode",
-	    mdata_get_name(md));
+	    NULL == mdata_get_name(md) ? "-" : mdata_get_name(md));
 	mdata_destroy(&md);
+	if (is_decoder)
+		check_live_input_(imsg_get_fd(msg));
 	if (number == refuses) {
 		if (!is_silent)
 			tell_(STREAMER_REFUSED, 0, -1, NULL, 0);
@@ -698,6 +722,7 @@ static int
 act_as_worker_(const char *what)
 {
 	const char	no_size[IMSG_HEADER_SIZE] = { 0 };
+	int		num;
 
 	if (0 == strcmp(what, "answer"))
 		answer_query_();
@@ -708,13 +733,25 @@ act_as_worker_(const char *what)
 			tell_end_(STREAMER_DECODER, 0);
 	} else if (0 == strcmp(what, "goes on"))
 		go_on_();
-	else if (0 == strcmp(what, "decoder writes"))
-		write_raw_();
+	else if (0 == strncmp(what, "decoder writes", 14)) {
+		num = 1 < atoi(&what[14]) ? atoi(&what[14]) : 1;
+		for (; 0 < num; num--)
+			write_raw_();
+	}
 	else if (0 == strncmp(what, "burst ", 6))
 		raw_burst = atoi(&what[6]);
 	else if (0 == strcmp(what, "decoder closes")) {
 		ck_assert_int_eq(close(raw_output), 0);
 		raw_output = -1;
+	} else if (0 == strcmp(what, "decoder ends")) {
+		ck_assert_int_eq(close(raw_output), 0);
+		raw_output = -1;
+		tell_end_(STREAMER_DECODER, decoder_status);
+	} else if (0 == strcmp(what, "input"))
+		script_int_eq(write(live_writer, "x", 1), 1);
+	else if (0 == strcmp(what, "input ends")) {
+		ck_assert_int_eq(close(live_writer), 0);
+		live_writer = -1;
 	} else if (0 == strcmp(what, "encoders recover"))
 		encoder_status = 0;
 	else if (0 == strcmp(what, "stopped"))
@@ -867,7 +904,9 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strcmp(what, "encoder closes")) {
 		ck_assert_int_eq(close(streams[i].raw_input), 0);
 		streams[i].raw_input = -1;
-	} else if (0 == strcmp(what, "encoder stops"))
+	} else if (0 == strcmp(what, "encoder ends"))
+		tell_end_(number, encoder_status);
+	else if (0 == strcmp(what, "encoder stops"))
 		streams[i].encoder_stops = 1;
 	else if (0 == strcmp(what, "encoder reads"))
 		streams[i].encoder_stops = 0;
@@ -989,6 +1028,29 @@ note_track_(size_t i, struct imsg *msg)
 }
 
 static void
+note_live_(size_t i, struct imsg *msg)
+{
+	const size_t	no_title = sizeof(long long) + 1;
+	struct ibuf	data;
+	char		content;
+	mdata_t 	md = NULL;
+	int		fd = imsg_get_fd(msg);
+
+	script_int_eq((int)imsg_get_id(msg), 9000);
+	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
+	if (no_title < ibuf_size(&data)) {
+		md = mdata_unpack((char *)ibuf_data(&data) + no_title,
+		    ibuf_size(&data) - no_title);
+		ck_assert_ptr_ne(md, NULL);
+	}
+	script_int_eq(read(fd, &content, 1), 1);
+	ck_assert_int_eq(close(fd), 0);
+	script_note("%s< live %s %c", marks[i], NULL == md ? "-" :
+	    mdata_get_title(md), content);
+	mdata_destroy(&md);
+}
+
+static void
 note_message_(size_t i, struct imsg *msg)
 {
 	const char	*const tracks[] = { "track", "track 2", "track 3" };
@@ -1005,6 +1067,10 @@ note_message_(size_t i, struct imsg *msg)
 		note_track_(i, msg);
 		script_event(tracks[i]);
 		break;
+	case SENDER_LIVE:
+		note_live_(i, msg);
+		script_event(tracks[i]);
+		break;
 	case SENDER_METADATA:
 		ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 		md = mdata_unpack(ibuf_data(&data), ibuf_size(&data));
@@ -1018,7 +1084,7 @@ note_message_(size_t i, struct imsg *msg)
 		script_event(skips[i]);
 		break;
 	case SENDER_ASK:
-		if (1 < num_streams && !streams[i].is_stuck) {
+		if ((is_live || 1 < num_streams) && !streams[i].is_stuck) {
 			answer_(i, SENDER_ON_TIME, 0);
 			break;
 		}
@@ -1119,8 +1185,9 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 	polled = fds;
 	num_polled = num;
 	polled_ms = timeout;
-	if (0 < num_poll_errors) {
-		num_poll_errors--;
+	if (0 < num_poll_errors || (1 == num && 0 < num_stdin_errors)) {
+		num_poll_errors -= 0 < num_poll_errors;
+		num_stdin_errors -= 1 == num;
 		errno = poll_error;
 		return (-1);
 	}
@@ -1189,6 +1256,17 @@ close_stream_(size_t i, struct streamer_peer *peer)
 		ck_assert_int_eq(close(streams[i].raw_input), 0);
 }
 
+static void
+open_live_input_(void)
+{
+	int	fds[2];
+
+	ck_assert_int_eq(pipe(fds), 0);
+	ck_assert_int_eq(dup2(fds[0], STDIN_FILENO), STDIN_FILENO);
+	ck_assert_int_eq(close(fds[0]), 0);
+	live_writer = fds[1];
+}
+
 static int
 run_with_(const struct script *other, const struct script_step *steps)
 {
@@ -1210,6 +1288,8 @@ run_with_(const struct script *other, const struct script_step *steps)
 	most_waiting = 0;
 	report[0] = reports[0] = '\0';
 	polled = NULL;
+	if (is_live)
+		open_live_input_();
 	for (i = 0; i < num_streams; i++)
 		open_stream_(i, &peers[i]);
 	ck_assert_int_eq(socketpair(AF_UNIX, SOCK_STREAM, 0, workers), 0);
@@ -1224,6 +1304,8 @@ run_with_(const struct script *other, const struct script_step *steps)
 	(void)snprintf(number, sizeof(number), "%d", signals[0]);
 	ck_assert_int_eq(worker_take_signals(number), 0);
 
+	if (loses_stdin)
+		ck_assert_int_eq(close(STDIN_FILENO), 0);
 	ret = intake_run(peers, (int)num_streams, &programs);
 	if (0 > fcntl(STDIN_FILENO, F_GETFD))
 		ck_assert_int_eq(open("/dev/null", O_RDONLY), STDIN_FILENO);
@@ -1243,6 +1325,9 @@ run_with_(const struct script *other, const struct script_step *steps)
 		ck_assert_int_eq(close(raw_output), 0);
 	if (is_reading)
 		end_tags_();
+	if (0 <= live_writer)
+		ck_assert_int_eq(close(live_writer), 0);
+	live_writer = -1;
 	ck_assert_int_eq(close(signals[0]), 0);
 	if (0 <= signals[1])
 		ck_assert_int_eq(close(signals[1]), 0);
@@ -7069,6 +7154,381 @@ START_TEST(test_intake_streams_join_at_start)
 }
 END_TEST
 
+static void
+use_live_(const char *kinds)
+{
+	size_t	i;
+
+	(void)cfg_decoder_list_get(cfg_get_decoders(), "live");
+	use_("stdin", "ignored", "no");
+	use_kinds_(kinds);
+	is_live = is_lasting = 1;
+	for (i = 0; i < NUM_PROGRAMS; i++)
+		codec_ms[i] = -1;
+}
+
+#define LISTENS 	DECODE(0, "-") "0 log 5: streaming: standard input\n"
+#define ENCODE_LIVE(ms, mark, title) \
+			#ms " " mark "encode " title "\n" #ms " log 6: running" \
+			    " command: " mark "encoder\n"
+#define TOO_EARLY	" before the end of standard input: decoder\n"
+
+START_TEST(test_intake_live)
+{
+	const struct script_step	one[] = {
+		{ "500", "connected" },
+		{ "1000", "decoder writes" },
+		{ "2000", "input ends" },
+		{ "2000", "decoder ends" },
+		{ "2050", "encoder ends" },
+		{ "2100", "ended empty" },
+		{ NULL, NULL }
+	};
+	const struct script_step	two[] = {
+		{ "0", "connected" },
+		{ "9000", "2 connected" },
+		{ "10000", "input ends" },
+		{ "10000", "decoder ends" },
+		{ "10000", "encoder ends" },
+		{ "10000", "2 encoder ends" },
+		{ "10100", "2 ended empty" },
+		{ "12000", "ended empty" },
+		{ NULL, NULL }
+	};
+	const struct script_step	never_connected[] = {
+		{ "1000", "decoder writes" },
+		{ "20000", "decoder writes" },
+		{ "30000", "input ends" },
+		{ "30000", "decoder ends" },
+		{ NULL, NULL }
+	};
+
+	use_live_("f");
+	expect_(one, 0, LISTENS "500 > connected\n"
+	    ENCODE_LIVE(500, "", "-") "500 encoder gets a\n"
+	    "500 < live - e\n1000 > decoder writes\n1000 encoder gets a\n"
+	    "2000 > input ends\n2000 > decoder ends\n"
+	    "2000 encoder input ends\n2050 > encoder ends\n"
+	    "2100 > ended empty\n");
+	ck_assert_int_eq(finished_status, 0);
+
+	expect_(never_connected, 0, LISTENS "1000 > decoder writes\n"
+	    "20000 > decoder writes\n30000 > input ends\n"
+	    "30000 > decoder ends\n");
+	ck_assert_int_eq(finished_status, 0);
+
+	use_live_("ff");
+	hides_raw_audio = 1;
+	expect_(two, 0, START LISTENS ENCODE_LIVE(0, "", "-") "0 < live - e\n9000 > 2 connected\n"
+	    ENCODE_LIVE(9000, "2 ", "-") "9000 2 < live - e\n"
+	    "10000 > input ends\n10000 > decoder ends\n"
+	    "10000 > encoder ends\n10000 > 2 encoder ends\n"
+	    "10000 encoder input ends\n10000 2 encoder input ends\n"
+	    "10100 > 2 ended empty\n12000 > ended empty\n");
+	ck_assert_int_eq(finished_status, 0);
+}
+END_TEST
+
+START_TEST(test_intake_live_returns)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "3000", "2 lost" },
+		{ "5200", "2 connected" },
+		{ "6000", "2 lost" },
+		{ "6500", "2 connected" },
+		{ "41000", "lost" },
+		{ "41000", "2 lost" },
+		{ "42000", "decoder writes" },
+		{ "50000", "connected" },
+		{ "50500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_live_("ff");
+	hides_raw_audio = 1;
+	relay_libc.read = read_step_;
+	relay_libc.write = write_much_;
+	run_steps_(60, steps);
+	expect_part_("\n5200 > 2 connected\n" ENCODE_LIVE(5200, "2 ", "-")
+	    "5200" BACK("2.2") "5200 2 < live - e\n");
+	expect_part_("\n13200" BACK("7.2"));
+	expect_part_("\n41000 2 encoder input ends\n42000 > decoder writes\n"
+	    "50000 > connected\n");
+	expect_part_("\n50000 log 4: stream: " CFG_DEFAULT
+	    ": back after 9.0 seconds\n50000 < live - e\n");
+	ck_assert_int_eq(count_("back after"), 3);
+	/* The first 4 KiB, and the last step. */
+	ck_assert_int_eq(streams[0].num_read, 2);
+}
+END_TEST
+
+START_TEST(test_intake_live_stuck)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "3050", "stuck" },
+		{ "15000", "decoder writes" },
+		{ "16000", "ended empty" },
+		{ "17000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	next_to_waiting[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "3000", "2 lost" },
+		{ "3000", "2 connected" },
+		{ "3500", "2 lost" },
+		{ "4000", "2 connected" },
+		{ "4050", "stuck" },
+		{ "9000", "2 lost" },
+		{ "9500", "2 connected" },
+		{ "18000", "2 stuck" },
+		{ "26500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_live_("f");
+	hides_raw_audio = 1;
+	run_through_(steps);
+	expect_part_("\n11100" LATE(CFG_DEFAULT) "11100 encoder input ends\n"
+	    "11100 < skip\n15000 > decoder writes\n16000 > ended empty\n"
+	    ENCODE_LIVE(16000, "", "-") "16000 log 4: stream: " CFG_DEFAULT
+	    ": back after 4.9 seconds\n16000 < live - e\n");
+
+	use_live_("ff");
+	run_through_(next_to_waiting);
+	expect_nowhere_("cutting the rest");
+	ck_assert_int_eq(count_("late; going on"), 2);
+}
+END_TEST
+
+START_TEST(test_intake_live_full)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "encoder stops" },
+		{ "20", "decoder writes 831" },
+		{ "30", "decoder writes 1" },
+		{ "40", "decoder writes 1" },
+		{ "50", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	/* 832 steps are less than 8 MiB, and 833 are more. */
+	use_live_("ff");
+	hides_raw_audio = 1;
+	relay_libc.read = read_step_;
+	relay_libc.write = write_much_;
+	run_through_(steps);
+	expect_part_("\n30 > decoder writes 1\n40 > decoder writes 1\n40"
+	    LATE(CFG_DEFAULT) "40 encoder input ends\n40 < skip\n");
+	ck_assert_int_eq(count_("late; going on"), 1);
+}
+END_TEST
+
+START_TEST(test_intake_live_ends_too_early)
+{
+	const struct script_step	goes_on[] = {
+		{ "0", "connected" },
+		{ "1000", "input" },
+		{ "1000", "decoder ends" },
+		{ "1000", "encoder ends" },
+		{ "1200", "ended empty" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	is_silent_then[] = {
+		{ "1000", "decoder ends" },
+		{ "2900", "input" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	never_ends[] = {
+		{ "1000", "decoder ends" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	still_runs[] = {
+		{ "1000", "decoder closes" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	in_time[] = {
+		{ "1000", "decoder ends" },
+		{ "2900", "input ends" },
+		{ NULL, NULL }
+	};
+	char				expected[1024];
+
+	use_live_("f");
+	hides_raw_audio = 1;
+	expect_(goes_on, 1, START LISTENS ENCODE_LIVE(0, "", "-")
+	    "0 < live - e\n1000 > input\n1000 > decoder ends\n"
+	    "1000 > encoder ends\n1000 encoder input ends\n"
+	    "1200 > ended empty\n1200 log 3: decoder exited with code 0"
+	    TOO_EARLY GOODBYE(1200));
+	ck_assert_int_eq(finished_status, 1);
+
+	decoder_status = system("exit 3");
+	expect_(is_silent_then, 1, LISTENS "1000 > decoder ends\n"
+	    "2900 > input\n2900 log 3: decoder exited with code 3" TOO_EARLY
+	    GOODBYE(2900));
+	decoder_status = system("kill -9 $$");
+	expect_(never_ends, 1, LISTENS "1000 > decoder ends\n"
+	    "3000 log 3: decoder ended by signal 9" TOO_EARLY GOODBYE(3000));
+	expect_(still_runs, 1, LISTENS "1000 > decoder closes\n3000"
+	    LET_GO("decoder") "5000 log 3: decoder stopped writing" TOO_EARLY
+	    GOODBYE(5000));
+	poll_error = EINTR;
+	num_stdin_errors = 1;
+	expect_(in_time, 0, LISTENS "1000 > decoder ends\n"
+	    "2900 > input ends\n");
+	ck_assert_int_eq(num_stdin_errors, 0);
+	ck_assert_int_eq(finished_status, 0);
+
+	poll_error = EINVAL;
+	num_stdin_errors = 1;
+	(void)snprintf(expected, sizeof(expected), LISTENS
+	    "1000 > decoder ends\n1000 log 3: poll: %s\n"
+	    "1000 log 3: decoder ended by signal 9" TOO_EARLY GOODBYE(1000),
+	    strerror(EMFILE));
+	expect_(never_ends, 1, expected);
+}
+END_TEST
+
+START_TEST(test_intake_live_fails)
+{
+	const struct script_step	refused[] = {
+		{ "0", "connected" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	worker_ends[] = {
+		{ "0", "stopped" },
+		{ "500", "worker ends" },
+		{ NULL, NULL }
+	};
+	const struct script_step	ends_meanwhile[] = {
+		{ "1000", "decoder closes" },
+		{ "1500", "worker ends" },
+		{ NULL, NULL }
+	};
+	const struct script_step	no_input[] = {
+		{ "0", "hang-up" },
+		{ NULL, NULL }
+	};
+	char				expected[256];
+
+	use_live_("f");
+	refuses = STREAMER_DECODER;
+	expect_(refused, 1, START "0 decode -\n" GOODBYE(0));
+	ck_assert_int_eq(finished_status, 1);
+	refuses = -1;
+	stops_after = STREAMER_DECODER;
+	run_through_(worker_ends);
+	stops_after = -1;
+	expect_(ends_meanwhile, 0, LISTENS "1000 > decoder closes\n"
+	    "1500 > worker ends\n");
+
+	loses_stdin = 1;
+	(void)snprintf(expected, sizeof(expected),
+	    "0 log 3: standard input: %s\n" GOODBYE(0), strerror(EBADF));
+	expect_(no_input, 1, expected);
+}
+END_TEST
+
+START_TEST(test_intake_live_metadata)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "500", "decoder writes" },
+		{ "3000", "2 connected" },
+		{ "4000", "USR2" },
+		{ "6000", "2 lost" },
+		{ "7000", "2 connected" },
+		{ "7500", "input ends" },
+		{ "7500", "decoder ends" },
+		{ "7500", "encoder ends" },
+		{ "7500", "2 encoder ends" },
+		{ "7600", "ended empty" },
+		{ "7600", "2 ended empty" },
+		{ NULL, NULL }
+	};
+	const struct script_step	hangs[] = {
+		{ "0", "connected" },
+		{ "500", "decoder writes" },
+		{ "2000", "input ends" },
+		{ "2000", "decoder ends" },
+		{ NULL, NULL }
+	};
+	const struct script_step	refreshed[] = {
+		{ "0", "connected" },
+		{ "4500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_live_("ff");
+	use_queries_(NULL, 1000);
+	hides_raw_audio = 1;
+	expect_(steps, 0, START DECODE(0, "-") "0 query\n"
+	    "500 > decoder writes\n1000 log 5: streaming: S1 (stdin)\n"
+	    ENCODE_LIVE(1100, "", "[unknown]") "1100 < live T1 e\n"
+	    "3000 > 2 connected\n" ENCODE_LIVE(3000, "2 ", "[unknown]")
+	    "3000 2 < live T1 e\n4000 > USR2\n"
+	    "4000 log 6: running metadata program: meta\n4000 query\n"
+	    "5000 < update T2\n5000 2 < update T2\n6000 > 2 lost\n"
+	    "6000 2 encoder input ends\n7000 > 2 connected\n"
+	    ENCODE_LIVE(7000, "2 ", "[unknown]") "7000" BACK("1.0")
+	    "7000 2 < live T2 e\n7500 > input ends\n7500 > decoder ends\n"
+	    "7500 > encoder ends\n7500 > 2 encoder ends\n"
+	    "7500 encoder input ends\n7500 2 encoder input ends\n"
+	    "7600 > ended empty\n"
+	    "7600 > 2 ended empty\n");
+
+	use_live_("f");
+	query_ms = 60000;
+	expect_(hangs, 0, START DECODE(0, "-") "0 query\n"
+	    "500 > decoder writes\n2000 > input ends\n"
+	    "2000 > decoder ends\n4000" LET_GO("meta"));
+
+	use_queries_("2", 0);
+	run_through_(refreshed);
+	expect_part_("\n100 < live T1 e\n");
+	expect_part_("\n2000 < update T2\n");
+	expect_part_("\n4000 < update T3\n");
+
+	failed_query = 1;
+	run_through_(refreshed);
+	expect_part_("\n0 log 3: meta: exited with error code 3\n"
+	    "0 log 5: streaming: standard input\n"
+	    ENCODE_LIVE(100, "", "-") "100 < live - e\n");
+	expect_part_("\n2000 < update T2\n");
+}
+END_TEST
+
+START_TEST(test_intake_live_signals)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "1000", "USR1" },
+		{ "2000", "HUP" },
+		{ "3000", "USR2" },
+		{ "4000", "decoder writes" },
+		{ "4500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_live_("f");
+	expect_(steps, 0, START LISTENS ENCODE_LIVE(0, "", "-")
+	    "0 encoder gets a\n0 < live - e\n1000 > USR1\n1000" NO_TRACK
+	    "2000 > HUP\n2000" REREAD "3000 > USR2\n4000 > decoder writes\n"
+	    "4000 encoder gets a\n4500 > hang-up\n4500 encoder input ends\n");
+}
+END_TEST
+
 START_TEST(test_intake_streams_cut_off)
 {
 	const struct script_step	skip[] = {
@@ -8311,6 +8771,372 @@ START_TEST(test_intake_event_pairs)
 }
 END_TEST
 
+/*
+ * A model of the stream processes of a live input, which notes what must not
+ * happen in any order of events.
+ */
+static struct {
+	struct {
+		int	 is_connected;
+		int	 has_input;
+		int	 is_left_out;
+		int	 is_busy;
+		long	 busy_since;
+		long	 free_since;
+		long	 served_at;
+		int	 is_served;
+		int	 num_encoders;
+		long	 may_start_at;
+		long	 could_start_since;
+		int	 last_title;
+	}		 streams[2];
+	int		 num_relayed;
+	int		 is_ending;
+	int		 is_checked;
+	int		 last_asked_title;
+	int		 num_unlogged_signals;
+	const char	*mistake;
+} live;
+
+#define LIVE_STOPPED_MS	1500
+
+static const struct {
+	const char	*what;
+	const char	*then;
+	long		 ms;
+} live_events[] = {
+	{ "USR1", NULL, 0 },
+	{ "USR2", NULL, 0 },
+	{ "HUP", NULL, 0 },
+	{ "lost", "connected", 700 },
+	{ "lost", "connected", 5000 },
+	{ "2 lost", "2 connected", 5000 },
+	{ "busy", "free", 1500 },
+	{ "busy", "free", 10000 },
+	{ "2 busy", "2 free", 10000 },
+	{ "stopped", "continues", LIVE_STOPPED_MS },
+	{ "slow", "fast", 3000 },
+	{ "input ends", NULL, 0 }
+};
+
+#define NUM_LIVE_EVENTS	((int)(sizeof(live_events) / sizeof(live_events[0])))
+#define LIVE_TURN_MS	(ASK_MS + 2)
+
+static ssize_t
+live_read_(int fd, void *buf, size_t len)
+{
+	const ssize_t	n = read(fd, buf, len);
+
+	live.num_relayed += 0 < n ? (int)n : 0;
+
+	return (n);
+}
+
+static void
+live_expect_(int is_right, const char *mistake)
+{
+	if (!is_right && NULL == live.mistake) {
+		live.mistake = mistake;
+		script_note("MISTAKE: %s", mistake);
+	}
+}
+
+static long
+live_late_ms_(size_t i)
+{
+	const long	busy = live.streams[i].busy_since;
+	const long	served = live.streams[i].served_at;
+
+	if (!live.streams[i].is_busy || !live.streams[i].is_served)
+		return (0);
+
+	return (script_now() - (busy < served ? served : busy));
+}
+
+static void
+live_log_(int priority, const char *fmt, va_list ap)
+{
+	const char	*name;
+	size_t		 i = 0;
+
+	log_fake_(priority, fmt, ap);
+	if (0 == strncmp(fmt, "USR1 signal received: no", 24) ||
+	    0 == strncmp(fmt, "HUP signal received", 19))
+		live.num_unlogged_signals--;
+	live_expect_(NULL == strstr(fmt, "cutting the rest") &&
+	    NULL == strstr(fmt, "waiting for the next"), "it is no track");
+	if (0 != strcmp(fmt, "stream: %s: late; going on without it"))
+		return;
+	name = strstr(script_trace() + strlen(script_trace()) - 48,
+	    "stream: second");
+	i = NULL != name;
+	live_expect_(LAG_MS <= live_late_ms_(i),
+	    "a stream was left out that isn't late");
+	live.streams[i].is_left_out = 1;
+}
+
+static void
+live_end_track_(size_t i, uint32_t answer)
+{
+	live.streams[i].has_input = live.streams[i].is_left_out = 0;
+	live.streams[i].is_served = 0;
+	streams[i].due = 0;
+	answer_(i, answer, sizeof(streams[i].due));
+}
+
+static void
+live_take_title_(size_t i, const char *data, size_t len)
+{
+	mdata_t md = mdata_unpack(data, len);
+
+	ck_assert_ptr_ne(md, NULL);
+	live.streams[i].last_title = atoi(&mdata_get_title(md)[1]);
+	mdata_destroy(&md);
+}
+
+static void
+live_start_(size_t i, struct imsg *msg)
+{
+	const size_t	no_title = sizeof(long long) + 1;
+	struct ibuf	data;
+
+	script_int_eq(close(imsg_get_fd(msg)), 0);
+	live_expect_(live.streams[i].is_connected &&
+	    !live.streams[i].has_input, "a second input, or no connection");
+	script_int_eq(imsg_get_ibuf(msg, &data), 0);
+	if (no_title < ibuf_size(&data))
+		live_take_title_(i, (char *)ibuf_data(&data) + no_title,
+		    ibuf_size(&data) - no_title);
+	live.streams[i].has_input = 1;
+}
+
+static void
+live_note_encoder_(size_t i)
+{
+	if (streams[i].num_encoders == live.streams[i].num_encoders)
+		return;
+	live_expect_(script_now() + LIVE_STOPPED_MS >=
+	    live.streams[i].may_start_at, "a stream starts too often");
+	if (0 < live.streams[i].num_encoders)
+		live.streams[i].may_start_at = script_now() + PAUSE_MS;
+	live.streams[i].num_encoders = streams[i].num_encoders;
+	live.streams[i].is_served = 1;
+	live.streams[i].served_at = script_now();
+}
+
+static void
+live_look_at_stream_(size_t i)
+{
+	struct imsgbuf	*const peer = &streams[i].peer;
+	struct pollfd	 fds = { peer->fd, POLLIN, 0 };
+	struct imsg	 msg;
+	struct ibuf	 data;
+
+	while (!live.streams[i].is_busy && 0 <= peer->fd &&
+	    1 == poll(&fds, 1, 0) && 0 < imsgbuf_read(peer)) {
+		while (1 == imsgbuf_get(peer, &msg)) {
+			if (SENDER_LIVE == imsg_get_type(&msg))
+				live_start_(i, &msg);
+			else if (SENDER_ASK == imsg_get_type(&msg))
+				answer_(i, SENDER_ON_TIME, 0);
+			else if (SENDER_SKIP == imsg_get_type(&msg) &&
+			    live.streams[i].has_input)
+				live_end_track_(i, SENDER_ENDED);
+			else if (SENDER_METADATA == imsg_get_type(&msg)) {
+				script_int_eq(imsg_get_ibuf(&msg, &data), 0);
+				live_take_title_(i, ibuf_data(&data),
+				    ibuf_size(&data));
+			}
+			imsg_free(&msg);
+		}
+	}
+	if (live.is_ending && live.streams[i].has_input &&
+	    !live.streams[i].is_busy && 0 > streams[i].raw_input)
+		live_end_track_(i, SENDER_ENDED);
+}
+
+static void
+live_check_stream_(size_t i)
+{
+	live_expect_(live.streams[i].is_left_out ||
+	    LAG_MS + 2 * LIVE_TURN_MS >= live_late_ms_(i),
+	    "a stuck stream isn't left out");
+	if (!live.streams[i].is_connected || live.streams[i].is_served ||
+	    live.streams[i].is_busy || is_stopped || live.is_ending ||
+	    NULL == strstr(script_trace(), "streaming: ") ||
+	    script_now() < live.streams[i].may_start_at)
+		live.streams[i].could_start_since = -1;
+	else if (0 > live.streams[i].could_start_since)
+		live.streams[i].could_start_since = script_now();
+	else
+		live_expect_(LIVE_TURN_MS >= script_now() -
+		    live.streams[i].could_start_since,
+		    "a stream doesn't start");
+}
+
+static void
+live_look_(void)
+{
+	size_t	i;
+
+	look_at_worker_();
+	for (i = 0; i < num_streams; i++) {
+		live_note_encoder_(i);
+		live_look_at_stream_(i);
+		live_check_stream_(i);
+	}
+}
+
+static void
+live_check_(void)
+{
+	size_t	i;
+
+	live.is_checked = 1;
+	if (live.is_ending) {
+		live_expect_(0, "it doesn't end");
+		return;
+	}
+	live_expect_(0 == live.num_unlogged_signals, "USR1 or HUP was lost");
+	for (i = 0; i < num_streams; i++) {
+		live_expect_(live.streams[i].has_input,
+		    "a stream was left out");
+		live_expect_(streams[i].num_read == num_written,
+		    "raw audio was lost");
+		live_expect_(live.streams[i].last_title ==
+		    live.last_asked_title, "a stream has an old title");
+	}
+}
+
+static int
+live_act_as_stream_(size_t i, const char *what)
+{
+	if (0 == strcmp(what, "connected")) {
+		if (!live.streams[i].is_connected)
+			answer_(i, SENDER_CONNECTED, 0);
+		live.streams[i].is_connected = 1;
+	} else if (0 == strcmp(what, "lost")) {
+		if (!live.streams[i].has_input || live.streams[i].is_busy)
+			return (1);
+		live.streams[i].is_connected = 0;
+		live_end_track_(i, SENDER_LOST);
+	} else if (0 == strcmp(what, "busy")) {
+		if (!live.streams[i].is_busy &&
+		    script_now() != live.streams[i].free_since)
+			live.streams[i].busy_since = script_now();
+		live.streams[i].is_busy = streams[i].encoder_stops = 1;
+		stop_reading_(i);
+	} else if (0 == strcmp(what, "free")) {
+		if (live.streams[i].is_busy)
+			read_again_(i);
+		live.streams[i].is_busy = streams[i].encoder_stops = 0;
+		live.streams[i].free_since = script_now();
+	} else
+		return (0);
+
+	return (1);
+}
+
+static void
+live_act_(const char *what)
+{
+	const size_t	i = stream_of_(what);
+
+	if (live_act_as_stream_(i, &what[strlen(marks[i])]))
+		return;
+	if (0 == strcmp(what, "check"))
+		live_check_();
+	else if (0 == strcmp(what, "input ends")) {
+		if (live.is_ending)
+			return;
+		live.is_ending = 1;
+		act_(what);
+		act_("decoder ends");
+		act_("encoder ends");
+		act_("2 encoder ends");
+	} else if (0 == strcmp(what, "goes on")) {
+		if (0 > raw_output)
+			return;
+		live_expect_(live.num_relayed == num_written, "the input waits");
+		write_raw_();
+		script_later(raw_ms, "goes on");
+	} else {
+		live.num_unlogged_signals += 0 == strcmp(what, "USR1") ||
+		    0 == strcmp(what, "HUP");
+		if (0 == strcmp(what, "answer") && MDATA_SONGINFO == request &&
+		    script_now() == answer_at)
+			live.last_asked_title = num_queries;
+		act_(what);
+	}
+}
+
+static const struct script	 live_end = {
+	live_act_, live_look_, hang_up_
+};
+
+static long
+add_live_event_(int number)
+{
+	const int	event = number % NUM_LIVE_EVENTS;
+	const long	at = MOMENT_MS / 2 + number / NUM_LIVE_EVENTS *
+			    MOMENT_MS;
+
+	add_step_(at, live_events[event].what);
+	if (NULL != live_events[event].then)
+		add_step_(at + live_events[event].ms, live_events[event].then);
+
+	return (at + live_events[event].ms);
+}
+
+static void
+try_live_pair_(int first, int second)
+{
+	long	over, other;
+	int	ret;
+
+	memset(pair, 0, sizeof(pair));
+	pair_len = 0;
+	add_step_(0, "connected");
+	add_step_(1200, "2 connected");
+	over = add_live_event_(first);
+	other = add_live_event_(second);
+	over = (over < other ? other : over) + PAUSE_MS + SETTLE_MS;
+	add_step_(over, "check");
+	add_step_(over, "hang-up");
+
+	memset(&live, 0, sizeof(live));
+	live.streams[0].could_start_since = -1;
+	live.streams[1].could_start_since = -1;
+	query_ms = 1000;
+	ret = run_with_(&live_end, pair);
+	live_expect_(live.is_ending || live.is_checked, "ezstream has ended");
+	ck_assert_msg(NULL == live.mistake, "%s:\n%s", live.mistake,
+	    script_trace());
+	ck_assert_int_eq(ret, 0);
+	if (!is_stopped)
+		ck_assert_int_eq(finished_status, live.is_ending ? 0 : -1);
+}
+
+START_TEST(test_intake_live_event_pairs)
+{
+	const int	all = NUM_LIVE_EVENTS * NUM_MOMENTS;
+	int		first, second, num_fds = open_fds_();
+
+	use_live_("ff");
+	if (0 < _i)
+		use_queries_(NULL, 1000);
+	raw_ms = 600;
+	relay_libc.read = live_read_;
+	log_libc.vsyslog = live_log_;
+	for (first = 0; first < all; first++) {
+		for (second = first - first % NUM_LIVE_EVENTS; second < all;
+		    second++)
+			try_live_pair_(first, second);
+	}
+	ck_assert_int_eq(open_fds_(), num_fds);
+}
+END_TEST
+
 static void
 add_others_(TCase *tc_intake)
 {
@@ -8462,6 +9288,14 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_streams_join_tags);
 	tcase_add_test(tc_intake, test_intake_streams_join_both);
 	tcase_add_test(tc_intake, test_intake_streams_join_at_start);
+	tcase_add_test(tc_intake, test_intake_live);
+	tcase_add_test(tc_intake, test_intake_live_returns);
+	tcase_add_test(tc_intake, test_intake_live_stuck);
+	tcase_add_test(tc_intake, test_intake_live_full);
+	tcase_add_test(tc_intake, test_intake_live_ends_too_early);
+	tcase_add_test(tc_intake, test_intake_live_fails);
+	tcase_add_test(tc_intake, test_intake_live_metadata);
+	tcase_add_test(tc_intake, test_intake_live_signals);
 	tcase_add_test(tc_intake, test_intake_streams_cut_off);
 	tcase_add_test(tc_intake, test_intake_streams_usr2);
 	tcase_add_test(tc_intake, test_intake_streams_give_up);
@@ -8483,6 +9317,9 @@ intake_suite(void)
 	tcase_set_timeout(tc_intake, TEST_TIMEOUT_S);
 	if (1 == PART)
 		add_others_(tc_intake);
+	if (2 == PART)
+		tcase_add_loop_test(tc_intake, test_intake_live_event_pairs,
+		    0, 2);
 	for (i = 0; i < NUM_SETUPS; i++)
 		if (PART == setups[i].part)
 			tcase_add_loop_test(tc_intake, test_intake_event_pairs,
@@ -8545,6 +9382,9 @@ setup_checked(void)
 	spaces = "";
 	refuses = stops_after = -1;
 	is_lasting = is_silent = hides_raw_audio = 0;
+	is_live = loses_stdin = num_stdin_errors = 0;
+	live_writer = -1;
+	decoder_status = 0;
 	raw_burst = 1;
 }
 

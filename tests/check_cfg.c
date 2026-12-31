@@ -234,6 +234,20 @@ START_TEST(test_program_verbosity)
 }
 END_TEST
 
+START_TEST(test_is_live)
+{
+	cfg_intake_list_t	intakes = cfg_get_intakes();
+	cfg_intake_t		i = cfg_intake_list_get(intakes, CFG_DEFAULT);
+
+	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "stdin", NULL), 0);
+	ck_assert_int_eq(cfg_is_live(i), 0);
+	(void)cfg_decoder_list_get(cfg_get_decoders(), "live");
+	ck_assert_int_ne(cfg_is_live(i), 0);
+	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "playlist", NULL), 0);
+	ck_assert_int_eq(cfg_is_live(i), 0);
+}
+END_TEST
+
 START_TEST(test_metadata_program)
 {
 	ck_assert_ptr_eq(cfg_get_metadata_program(), NULL);
@@ -338,6 +352,7 @@ cfg_suite(void)
 	tc_metadata = tcase_create("Metadata");
 	tcase_add_checked_fixture(tc_metadata, setup_checked,
 	    teardown_checked);
+	tcase_add_test(tc_metadata, test_is_live);
 	tcase_add_test(tc_metadata, test_metadata_program);
 	tcase_add_test(tc_metadata, test_metadata_format_str);
 	tcase_add_test(tc_metadata, test_metadata_refresh_interval);

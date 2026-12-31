@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -131,6 +131,7 @@ static void	streamer_forget_password_(cfg_stream_t, void *);
 static int	streamer_introduce_(struct streamer_programme *);
 static int	streamer_drop_stdin_(void);
 static int	streamer_start_all_(struct streamer_worker *);
+static int	streamer_is_live_(const struct streamer_programme *);
 static int	streamer_encodes_(const struct streamer_programme *,
 		    struct imsg *);
 static int	streamer_build_codec_(const struct streamer_programme *,
@@ -481,6 +482,12 @@ streamer_start_all_(struct streamer_worker *w)
 }
 
 static int
+streamer_is_live_(const struct streamer_programme *p)
+{
+	return (NULL != p->intake && cfg_is_live(p->intake));
+}
+
+static int
 streamer_encodes_(const struct streamer_programme *p, struct imsg *msg)
 {
 	const int	is_decoder = STREAMER_DECODE == imsg_get_type(msg);
@@ -509,7 +516,7 @@ streamer_build_codec_(const struct streamer_programme *p, struct imsg *msg,
 	struct ibuf	 data;
 	mdata_t 	 md;
 	const char	*filename;
-	char		*extension;
+	char		*extension = NULL;
 
 	if (!streamer_encodes_(p, msg) || 0 > imsg_get_ibuf(msg, &data))
 		return (-1);
@@ -517,13 +524,14 @@ streamer_build_codec_(const struct streamer_programme *p, struct imsg *msg,
 	if (NULL == md)
 		return (-1);
 	filename = mdata_get_filename(md);
-	if (NULL == filename) {
+	if (streamer_is_live_(p) == (NULL != filename)) {
 		mdata_destroy(&md);
 		return (-1);
 	}
 
-	extension = track_ext(filename);
-	if (NULL != extension)
+	if (NULL != filename)
+		extension = track_ext(filename);
+	if (NULL != extension || NULL == filename)
 		*command = STREAMER_DECODE == imsg_get_type(msg) ?
 		    reencode_build_decoder(extension, filename,
 		    p->encoders, p->num_streams, md) :
@@ -612,6 +620,9 @@ streamer_number_(struct imsg *msg)
 static int
 streamer_needs_input_(const struct streamer_programme *p, struct imsg *msg)
 {
+	if (STREAMER_DECODE == imsg_get_type(msg))
+		return (streamer_is_live_(p));
+
 	return (STREAMER_ENCODE == imsg_get_type(msg) &&
 	    !cfg_encoder_reads_files(p->encoders[imsg_get_id(msg)]));
 }

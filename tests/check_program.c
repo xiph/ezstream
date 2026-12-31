@@ -235,7 +235,7 @@ START_TEST(test_program_reencode)
 
 	data = hooks_pack(&len, -1, strings);
 	md = mdata_unpack(data, len);
-	ck_assert_int_eq(program_ask_decoder(&programs, md), 0);
+	ck_assert_int_eq(program_ask_decoder(&programs, md, -1), 0);
 	ck_assert_int_eq(expect_request_(STREAMER_DECODE, 0, data, len), -1);
 	ck_assert_int_eq(decoder->state, PROGRAM_ASKED);
 	ck_assert_int_eq(encoder->state, PROGRAM_NONE);
@@ -273,6 +273,29 @@ START_TEST(test_program_reencode)
 	mdata_destroy(&md);
 	ck_assert_int_eq(expect_request_(STREAMER_PLAYLIST, 0, NULL, 0), -1);
 	ck_assert_int_eq(expect_request_(STREAMER_ENCODE, 0, data, len), -1);
+	free(data);
+}
+END_TEST
+
+START_TEST(test_program_live)
+{
+	const char	*strings[6] = { NULL };
+	char		*data;
+	size_t		 len;
+	mdata_t 	 md = mdata_create();
+	int		 input[2], fd;
+	char		 c;
+
+	data = hooks_pack(&len, -1, strings);
+	ck_assert_int_eq(pipe(input), 0);
+	ck_assert_int_eq(program_ask_decoder(&programs, md, input[0]), 0);
+	mdata_destroy(&md);
+	fd = expect_request_(STREAMER_DECODE, 0, data, len);
+	write_(input[1], "x", 1);
+	ck_assert_int_eq((int)read(fd, &c, 1), 1);
+	ck_assert_int_eq(close(fd), 0);
+	ck_assert_int_eq(close(input[1]), 0);
+	ck_assert_int_eq(decoder->state, PROGRAM_ASKED);
 	free(data);
 }
 END_TEST
@@ -333,7 +356,7 @@ START_TEST(test_program_reencode_long_metadata)
 		ck_assert_uint_eq(len, STREAMER_MSG_MAX + (size_t)more);
 		md = mdata_unpack(data, len);
 		free(data);
-		ck_assert_int_eq(program_ask_decoder(&programs, md),
+		ck_assert_int_eq(program_ask_decoder(&programs, md, -1),
 		    more ? -1 : 0);
 		ck_assert_int_eq(program_ask_encoder(&programs, 0, md, -1),
 		    more ? -1 : 0);
@@ -732,6 +755,7 @@ program_suite(void)
 	tcase_add_test(tc_program, test_program_query_lines);
 	tcase_add_test(tc_program, test_program_query_unreadable);
 	tcase_add_test(tc_program, test_program_reencode);
+	tcase_add_test(tc_program, test_program_live);
 	tcase_add_test(tc_program, test_program_encoders);
 	tcase_add_test(tc_program, test_program_reencode_long_metadata);
 	tcase_add_test(tc_program, test_program_not_started);

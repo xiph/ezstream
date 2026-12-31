@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -107,6 +107,19 @@ cfg_decoder_list_findext(struct cfg_decoder_list *dl, const char *ext)
 
 	TAILQ_FOREACH(d, dl, entry) {
 		if (cfg_decoder_extsupport(d, ext))
+			return (d);
+	}
+
+	return (NULL);
+}
+
+struct cfg_decoder *
+cfg_decoder_list_findstdin(struct cfg_decoder_list *dl)
+{
+	struct cfg_decoder	*d;
+
+	TAILQ_FOREACH(d, dl, entry) {
+		if (TAILQ_EMPTY(&d->exts))
 			return (d);
 	}
 

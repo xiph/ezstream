@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -1087,6 +1087,66 @@ START_TEST(test_relay_goes_on_without_encoders)
 }
 END_TEST
 
+static void
+start_live_(void)
+{
+	int	p[2], i;
+
+	ck_assert_int_eq(pipe(p), 0);
+	from = p[0];
+	decoder = p[1];
+	for (i = 0; i < ENCODERS; i++)
+		encoders[i] = to[i] = -1;
+	relay_start_live(&relay, from);
+}
+
+START_TEST(test_relay_live)
+{
+	char	raw[4096];
+	size_t	written, filled;
+
+	ck_assert_int_eq(relay_is_reading(&relay), 0);
+	start_live_();
+	ck_assert_int_eq(relay_is_reading(&relay), 1);
+	expect_watched_("d");
+	decode_("abc");
+	pass_all_();
+	ck_assert_uint_eq(join_(3), 0);
+	expect_watched_("d1");
+	ck_assert_int_eq(pass_(), 1);
+	expect_encoder_gets_(1, "abc");
+
+	fill_(1, &filled);
+	memset(raw, 0, sizeof(raw));
+	for (written = 0; written < RELAY_AHEAD_MAX;
+	    written += sizeof(raw)) {
+		ck_assert_int_eq(relay_is_full(&relay, 1), 0);
+		expect_watched_(0 == written ? "d" : "d1");
+		ck_assert_int_eq(write(decoder, raw, sizeof(raw)),
+		    sizeof(raw));
+		pass_all_();
+	}
+	ck_assert_int_eq(relay_is_full(&relay, 1), 1);
+	ck_assert_int_eq(relay_is_full(&relay, 0), 0);
+	expect_watched_("1");
+	relay_drop(&relay, 1);
+	ck_assert_int_eq(relay_is_full(&relay, 1), 0);
+	expect_watched_("d");
+
+	ck_assert_int_eq(close(decoder), 0);
+	ck_assert_int_eq(pass_(), 0);
+	ck_assert_int_eq(relay_is_reading(&relay), 0);
+	close_encoders_();
+	relay_stop(&relay);
+	start_();
+	fill_(1, &filled);
+	decode_("abc");
+	ck_assert_int_eq(pass_(), 1);
+	expect_watched_("012");
+	close_programs_();
+}
+END_TEST
+
 START_TEST(test_relay_step_holds_whole_samples)
 {
 	int	channels, bytes;
@@ -1172,6 +1232,7 @@ relay_suite(void)
 	tcase_add_test(tc_relay, test_relay_join_next_track);
 	tcase_add_test(tc_relay, test_relay_can_join);
 	tcase_add_test(tc_relay, test_relay_goes_on_without_encoders);
+	tcase_add_test(tc_relay, test_relay_live);
 	tcase_add_test(tc_relay, test_relay_step_holds_whole_samples);
 	tcase_add_test(tc_relay, test_relay_stop);
 	tcase_add_test(tc_relay, test_relay_destroy);

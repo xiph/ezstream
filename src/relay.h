@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -42,6 +42,7 @@ struct relay_encoder {
 struct relay {
 	int			 from;
 	int			 has_ended;
+	int			 is_live;
 	struct relay_encoder	*encoders;
 	size_t			 num;
 	size_t			 end;
@@ -54,11 +55,14 @@ struct relay {
 void	relay_init(struct relay *, size_t);
 void	relay_destroy(struct relay *);
 void	relay_start(struct relay *, int, const int *);
+void	relay_start_live(struct relay *, int);
 void	relay_limit(struct relay *, unsigned long long);
 void	relay_watch(const struct relay *, struct pollfd *);
 int	relay_pass(struct relay *, const struct pollfd *);
 void	relay_drop(struct relay *, size_t);
 void	relay_stop_unused(struct relay *);
+int	relay_is_reading(const struct relay *);
+int	relay_is_full(const struct relay *, size_t);
 int	relay_is_waiting(const struct relay *, size_t);
 int	relay_is_held_up(const struct relay *, size_t, size_t);
 int	relay_has_all(const struct relay *, size_t);

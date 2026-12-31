@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -58,6 +58,8 @@ cfg_server_list_t
 	cfg_get_servers(void);
 cfg_stream_list_t
 	cfg_get_streams(void);
+
+int	cfg_is_live(cfg_intake_t);
 
 int	cfg_set_program_name(const char *, const char **);
 int	cfg_set_program_config_type(enum cfg_config_type, const char **);

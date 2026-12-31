@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2007 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2007 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -37,6 +37,8 @@ static char *	reencode_quote_(const char *);
 static char *	reencode_songinfo_(mdata_t, int);
 static char *	reencode_expand_(const char *, const char *, mdata_t, int);
 static char *	reencode_limit_(char *, const char *);
+static cfg_decoder_t
+		reencode_find_decoder_(const char *);
 
 static int
 reencode_has_title_(const char *program)
@@ -85,7 +87,7 @@ reencode_expand_(const char *program, const char *filename, mdata_t md,
 	artist = reencode_quote_(mdata_get_artist(md));
 	album = reencode_quote_(mdata_get_album(md));
 	title = reencode_quote_(mdata_get_title(md));
-	track = util_shellquote(filename);
+	track = util_shellquote(NULL != filename ? filename : "");
 	songinfo = reencode_songinfo_(md, uses_title);
 
 	memset(dicts, 0, sizeof(dicts));
@@ -116,19 +118,32 @@ reencode_limit_(char *cmd, const char *filename)
 	if (REENCODE_CMD_SIZE_MAX > strlen(cmd))
 		return (cmd);
 	log_error("cannot reencode: %s: command longer than %lu bytes",
-	    filename, REENCODE_CMD_SIZE_MAX - 1);
+	    NULL != filename ? filename : "standard input",
+	    REENCODE_CMD_SIZE_MAX - 1);
 	xfree(cmd);
 
 	return (NULL);
 }
 
-/* An encoder that is NULL doesn't count. */
+static cfg_decoder_t
+reencode_find_decoder_(const char *extension)
+{
+	cfg_decoder_list_t	decoders = cfg_get_decoders();
+
+	return (NULL != extension ?
+	    cfg_decoder_list_findext(decoders, extension) :
+	    cfg_decoder_list_findstdin(decoders));
+}
+
+/*
+ * Without an extension and a file name, this is about a live input. An encoder
+ * that is NULL doesn't count.
+ */
 char *
 reencode_build_decoder(const char *extension, const char *filename,
     const cfg_encoder_t *encoders, size_t num, mdata_t md)
 {
-	const cfg_decoder_t	decoder = cfg_decoder_list_findext(
-				    cfg_get_decoders(), extension);
+	const cfg_decoder_t	decoder = reencode_find_decoder_(extension);
 	const char		*program;
 	size_t			 i;
 	int			 uses_title;
@@ -155,8 +170,7 @@ reencode_build_encoder(const char *extension, const char *filename,
 	const int		 reads_files = cfg_encoder_reads_files(encoder);
 	const char		*program = cfg_encoder_get_program(encoder);
 	const cfg_decoder_t	 decoder = reads_files ? NULL :
-				    cfg_decoder_list_findext(
-				    cfg_get_decoders(), extension);
+				    reencode_find_decoder_(extension);
 
 	if (reads_files && !cfg_encoder_extsupport(encoder, extension)) {
 		log_error("cannot encode: %s: unsupported file extension %s",
