@@ -21,6 +21,7 @@
 
 struct worker_libc {
 	ssize_t	(*write)(int, const void *, size_t);
+	int	(*pipe)(int [2]);
 };
 
 #ifdef EZ_TEST_HOOKS

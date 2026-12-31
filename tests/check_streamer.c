@@ -43,6 +43,7 @@
 #include "util.h"
 #include "util_private.h"
 #include "worker.h"
+#include "worker_private.h"
 #include "xalloc.h"
 
 #include "hooks.h"
@@ -134,7 +135,9 @@ static void	start_with_peers_(struct child *, int);
 static void	configure_servers_(void);
 static void	configure_(const char *);
 static void	configure_stream_(const char *, const char *, const char *);
+static ssize_t	write_full_once_(int, const void *, size_t);
 static pid_t	fork_once_(void);
+static int	pipe_some_(int [2]);
 static int	socketpair_some_(int, int, int, int [2]);
 static int	open_some_(const char *, int, ...);
 static long	sysconf_(int);
@@ -149,7 +152,7 @@ static const char *const	stream_names[] = {
 	CFG_DEFAULT, "second", "third"
 };
 static const char *const	many_names[] = {
-	"1", "2", "3", "4", "5", "6", "7", "8"
+	"1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 static size_t		num_streams;
 static const char	*role = "worker";
@@ -159,10 +162,13 @@ static char		**worker_args;
 static int		control[2];
 static struct process_libc	saved_process;
 static struct streamer_libc	saved_streamer;
+static struct worker_libc	saved_worker;
 static struct progress_libc	saved_progress;
 static struct util_libc	saved_util;
 static int		num_forks;
 static int		num_channels;
+static int		num_pipes;
+static int		num_full;
 static int		num_passwords;
 static int		num_opens;
 static int		num_poll_errors;
@@ -189,13 +195,25 @@ report_log_(int priority, const char *fmt, va_list ap)
 }
 
 static int
+next_signal_(void)
+{
+	struct pollfd	fds;
+
+	fds.fd = worker_signals_fd();
+	fds.events = POLLIN;
+	(void)poll(&fds, 1, -1);
+
+	return (worker_next_signal());
+}
+
+static int
 signals_(void)
 {
 	size_t	i;
 
 	for (i = 0; i < 3; i++) {
 		(void)kill(getppid(), signals[i]);
-		if (signals[i] != worker_next_signal())
+		if (signals[i] != next_signal_())
 			return (1);
 	}
 
@@ -802,8 +820,9 @@ static void
 report_programs_(int fd)
 {
 	const char	letters[] = "-are";
+	static int	num_signals;
 	struct pollfd	fds;
-	char		text[NUM_PROGRAMS];
+	char		text[NUM_PROGRAMS + 1];
 	size_t		i;
 	ssize_t 	n;
 
@@ -815,7 +834,10 @@ report_programs_(int fd)
 	}
 	for (i = 0; i < programs.num; i++)
 		text[i] = letters[programs.kinds[i].state];
-	n = write(fd, text, programs.num);
+	while (SIGUSR1 == worker_next_signal())
+		num_signals++;
+	text[programs.num] = (char)('0' + num_signals);
+	n = write(fd, text, programs.num + 1);
 	(void)n;
 }
 
@@ -949,6 +971,8 @@ stand_in_(int argc, char *argv[])
 	}
 	if (0 == strcmp(what, "signals"))
 		return (signals_());
+	if (0 == strcmp(what, "USR2"))
+		return (SIGUSR2 == next_signal_() ? 0 : 1);
 	if (0 == strncmp(what, "exit ", 5))
 		return (atoi(&what[5]));
 	if (0 == strcmp(what, "wait"))
@@ -1185,6 +1209,31 @@ START_TEST(test_streamer_signals)
 		ck_assert_int_eq(worker_send_signal(control[1], signals[i]),
 		    0);
 	expect_end_("signals", 0, "");
+}
+END_TEST
+
+static ssize_t
+write_full_once_(int fd, const void *buf, size_t size)
+{
+	if (0 < num_full--) {
+		errno = EAGAIN;
+		return (-1);
+	}
+
+	return (write(fd, buf, size));
+}
+
+START_TEST(test_streamer_signal_lost)
+{
+	char	expected[128];
+
+	ck_assert_int_eq(worker_send_signal(control[1], SIGUSR1), 0);
+	ck_assert_int_eq(worker_send_signal(control[1], SIGUSR2), 0);
+	(void)snprintf(expected, sizeof(expected), "worker: 4: signal %d lost:"
+	    " the intake process does not respond\n", SIGUSR1);
+	num_full = 1;
+	worker_libc.write = write_full_once_;
+	expect_end_("USR2", 0, expected);
 }
 END_TEST
 
@@ -1425,6 +1474,16 @@ fork_once_(void)
 }
 
 static int
+pipe_some_(int fds[2])
+{
+	if (0 < num_pipes--)
+		return (pipe(fds));
+	errno = EMFILE;
+
+	return (-1);
+}
+
+static int
 socketpair_some_(int domain, int type, int protocol, int pair[2])
 {
 	if (0 < num_channels--)
@@ -1447,6 +1506,13 @@ START_TEST(test_streamer_start_fails)
 	    "worker: 3: cannot start the intake process: %s\n",
 	    strerror(ENOENT));
 	expect_logged_(expected);
+
+	num_pipes = 1;
+	worker_libc.pipe = pipe_some_;
+	(void)snprintf(expected, sizeof(expected), "worker: 3: pipe: %s\n",
+	    strerror(EMFILE));
+	expect_end_("exit 1", 1, expected);
+	worker_libc.pipe = saved_worker.pipe;
 
 	num_streams = 2;
 	process_libc.fork = fork_once_;
@@ -1506,13 +1572,13 @@ START_TEST(test_streamer_too_few_files)
 		size_t	num, num_reencoded, num_configured;
 		int	num_files;
 	}		setups[] = {
-		{ 1, 0, 1, 6 },
-		{ 1, 1, 1, 6 },
-		{ 5, 5, 5, 10 },
-		{ 6, 5, 6, 11 },
-		{ 6, 6, 6, 12 },
-		{ 6, 6, 8, 11 },
-		{ 8, 0, 8, 13 },
+		{ 1, 0, 1, 7 },
+		{ 1, 1, 1, 7 },
+		{ 5, 5, 5, 11 },
+		{ 7, 5, 7, 13 },
+		{ 7, 7, 7, 14 },
+		{ 7, 7, 9, 13 },
+		{ 8, 0, 8, 14 },
 		{ 8, 7, 8, 15 },
 		{ 8, 8, 8, 16 }
 	};
@@ -2054,6 +2120,7 @@ enum event {
 	EVENT_SECOND_WAITS,
 	EVENT_TAGS,
 	EVENT_LET_GO,
+	EVENT_SIGNAL,
 	EVENT_FINISHED,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
@@ -2126,6 +2193,7 @@ static struct {
 	int		 seconds_between;
 	char		 warnings[256];
 	int		 has_control;
+	int		 num_signals;
 	int		 all_killed;
 	int		 failures[2];	/* in ends */
 	int		 num_failures;
@@ -2355,6 +2423,12 @@ model_do_(enum event event)
 	case EVENT_CONTROL_ENDS:
 		model_end_control_();
 		break;
+	case EVENT_SIGNAL:
+		if (!model.has_control)
+			break;
+		ck_assert_int_eq(worker_send_signal(control[1], SIGUSR1), 0);
+		model.num_signals++;
+		break;
 	case EVENT_INTAKE_WAITS:
 	case EVENT_STREAM_WAITS:
 	case EVENT_SECOND_WAITS:
@@ -2418,14 +2492,15 @@ model_is_collected_(void)
 static void
 model_check_programs_(void)
 {
-	char	text[NUM_PROGRAMS];
+	char	text[NUM_PROGRAMS + 1];
 	int	i;
 
 	model_order_(STREAMER_INTAKE, "report");
 	ck_assert_int_eq((int)read(model.reply[0], text, sizeof(text)),
-	    model.num_kinds);
+	    model.num_kinds + 1);
 	for (i = 0; i < model.num_kinds; i++)
 		ck_assert_int_eq(text[i], model_state_(i));
+	ck_assert_int_eq(text[model.num_kinds], '0' + model.num_signals);
 }
 
 static void
@@ -2613,6 +2688,7 @@ try_events_(const enum event *before, int num_before, int first, int second,
 	model.at_once = at_once ? num_before + 1 : 0;
 	model.num_done = model.num_failures = model.num_pids = 0;
 	model.has_control = 1;
+	model.num_signals = 0;
 	model.all_killed = 0;
 
 	(void)unlink(LOG);
@@ -2886,6 +2962,7 @@ streamer_suite(void)
 	tcase_add_loop_test(tc_streamer, test_streamer_peers, 1, 4);
 	tcase_add_test(tc_streamer, test_streamer_one_status_line);
 	tcase_add_test(tc_streamer, test_streamer_signals);
+	tcase_add_test(tc_streamer, test_streamer_signal_lost);
 	tcase_add_test(tc_streamer, test_streamer_dies);
 	tcase_add_test(tc_streamer, test_streamer_status);
 	tcase_add_test(tc_streamer, test_streamer_poll_fails);
@@ -2957,6 +3034,7 @@ setup_checked(void)
 	(void)sigaction(SIGPIPE, &act, &saved_sigpipe);
 	saved_process = process_libc;
 	saved_streamer = streamer_libc;
+	saved_worker = worker_libc;
 	saved_progress = progress_libc;
 	saved_util = util_libc;
 	num_forks = 1;
@@ -2975,6 +3053,7 @@ teardown_checked(void)
 	(void)sigaction(SIGPIPE, &saved_sigpipe, NULL);
 	process_libc = saved_process;
 	streamer_libc = saved_streamer;
+	worker_libc = saved_worker;
 	progress_libc = saved_progress;
 	util_libc = saved_util;
 	(void)unlink(TRACK);

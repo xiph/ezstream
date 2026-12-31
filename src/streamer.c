@@ -78,6 +78,7 @@ struct streamer_programme {
 	size_t			 num_streams;
 	struct child		*children;
 	size_t			 num_children;
+	int			 signals_fd;
 	pid_t			*programs;
 	size_t			 num_programs;
 	int			 reads_tags;
@@ -101,6 +102,8 @@ static void	streamer_forget_(struct streamer_programme *);
 static size_t	streamer_num_files_(const struct streamer_programme *);
 static int	streamer_check_files_(const struct streamer_programme *);
 static void	streamer_open_(struct imsgbuf *);
+static int	streamer_start_intake_(struct streamer_programme *,
+		    const char *);
 static int	streamer_start_(struct streamer_programme *, const char *);
 static void	streamer_forget_password_(cfg_stream_t, void *);
 static int	streamer_introduce_(struct streamer_programme *);
@@ -129,6 +132,7 @@ static int	streamer_obey_(struct streamer_programme *, size_t,
 		    struct imsg *);
 static int	streamer_read_(struct streamer_programme *, size_t);
 static int	streamer_end_child_(struct child *, int);
+static void	streamer_pass_signal_on_(const struct streamer_programme *);
 static void	streamer_collect_(struct streamer_programme *);
 static int	streamer_ms_left_(const struct streamer_programme *);
 static int	streamer_timeout_(const struct streamer_programme *);
@@ -193,6 +197,7 @@ streamer_prepare_(struct streamer_programme *p, const char *const *streams,
 	streamer_find_encoders_(p);
 	p->num_children = STREAMER_STREAM + num;
 	p->children = xcalloc(p->num_children, sizeof(*p->children));
+	p->signals_fd = -1;
 	p->num_programs = STREAMER_ENCODER + num;
 	p->programs = xcalloc(p->num_programs, sizeof(*p->programs));
 	progress_start(&p->progress, p->num_children);
@@ -202,6 +207,8 @@ static void
 streamer_forget_(struct streamer_programme *p)
 {
 	progress_stop(&p->progress);
+	if (0 <= p->signals_fd)
+		(void)close(p->signals_fd);
 	xfree(p->children);
 	xfree(p->encoders);
 	xfree(p->programs);
@@ -215,8 +222,9 @@ streamer_num_files_(const struct streamer_programme *p)
 			    cfg_get_streams());
 	const size_t	num_open = num_passwords + STREAMER_PIPE_ENDS;
 	const size_t	num_channels = p->num_children + 1;
+	const size_t	num_signals = 1;
 	const size_t	num_inputs = 1;
-	const size_t	starting = num_open + num_channels +
+	const size_t	starting = num_open + num_channels + num_signals +
 			    STREAMER_PIPE_ENDS + num_inputs;
 	size_t		num_reencoded = 0, playing, i;
 
@@ -258,30 +266,40 @@ streamer_open_(struct imsgbuf *channel)
 	(void)imsgbuf_set_maxsize(channel, STREAMER_MSG_MAX);
 }
 
-/* The pipe that brings the signals can have only one reader. */
+static int
+streamer_start_intake_(struct streamer_programme *p, const char *path)
+{
+	char		signals[16];
+	const char	*const args[] = {
+		signals, cfg_get_program_config_file(), NULL
+	};
+	int		fds[2], ret;
+
+	if (0 > worker_pipe(fds)) {
+		log_syserr(ERROR, errno, "pipe");
+		return (-1);
+	}
+	p->signals_fd = fds[1];
+	(void)snprintf(signals, sizeof(signals), "%d", fds[0]);
+	ret = child_start(&p->children[STREAMER_INTAKE], path,
+	    streamer_roles[STREAMER_INTAKE].name,
+	    streamer_roles[STREAMER_INTAKE].option, args, STDIN_FILENO);
+	(void)close(fds[0]);
+
+	return (ret);
+}
+
 static int
 streamer_start_(struct streamer_programme *p, const char *path)
 {
-	const int		fd = worker_signals_fd();
-	enum streamer_role	role = STREAMER_INTAKE;
-	char			signals[16];
-	const char		*const args[] = {
-		signals, cfg_get_program_config_file(), NULL
-	};
-	size_t			i;
-	int			ret = 0;
+	size_t	i;
+	int	ret = streamer_start_intake_(p, path);
 
-	(void)snprintf(signals, sizeof(signals), "%d", fd);
-	for (i = 0; i < p->num_children && 0 == ret; i++) {
-		(void)fcntl(fd, F_SETFD,
-		    STREAMER_INTAKE == role ? 0 : FD_CLOEXEC);
+	for (i = STREAMER_STREAM; i < p->num_children && 0 == ret; i++)
 		ret = child_start(&p->children[i], path,
-		    streamer_roles[role].name, streamer_roles[role].option,
-		    STREAMER_INTAKE == role ? args : NULL,
-		    STREAMER_INTAKE == role ? STDIN_FILENO : PROCESS_NO_INPUT);
-		role = STREAMER_STREAM;
-	}
-	(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+		    streamer_roles[STREAMER_STREAM].name,
+		    streamer_roles[STREAMER_STREAM].option, NULL,
+		    PROCESS_NO_INPUT);
 	while (0 > ret && 0 < --i)
 		child_kill(&p->children[i - 1]);
 
@@ -603,6 +621,17 @@ streamer_read_(struct streamer_programme *p, size_t who)
 }
 
 static void
+streamer_pass_signal_on_(const struct streamer_programme *p)
+{
+	const int	sig = worker_next_signal();
+
+	if (0 != sig && 0 > worker_send_signal(p->signals_fd, sig) &&
+	    EAGAIN == errno)
+		log_warning("signal %d lost: the intake process does not respond",
+		    sig);
+}
+
+static void
 streamer_collect_(struct streamer_programme *p)
 {
 	char	buf[64];
@@ -703,7 +732,7 @@ streamer_wait_(struct streamer_programme *p, struct pollfd fds[])
 	}
 	control->fd = worker_signals_fd();
 	/* Needed on macOS, which reports only what it is asked for. */
-	control->events = POLLHUP;
+	control->events = POLLIN | POLLHUP;
 	ended->fd = streamer_ended[0];
 	ended->events = POLLIN;
 	while (0 < left && 0 == status) {
@@ -724,6 +753,8 @@ streamer_wait_(struct streamer_programme *p, struct pollfd fds[])
 			continue;
 		if (control->revents & POLLHUP)
 			(void)streamer_libc.kill(0, SIGKILL);
+		if (0 != control->revents)
+			streamer_pass_signal_on_(p);
 		if (0 != ended->revents)
 			streamer_collect_(p);
 		for (i = 0; i < num && 0 == status; i++) {

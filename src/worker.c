@@ -39,7 +39,8 @@
 static const
 #endif
 struct worker_libc	 worker_libc = {
-	write
+	write,
+	pipe
 };
 
 static char	worker_name[] = "ezstream: worker";
@@ -136,7 +137,7 @@ worker_init(int *argc, char **argv[], const char **path, int *cfg_fd)
 int
 worker_pipe(int fds[2])
 {
-	if (0 > pipe(fds))
+	if (0 > worker_libc.pipe(fds))
 		return (-1);
 	(void)fcntl(fds[0], F_SETFL, O_NONBLOCK);
 	(void)fcntl(fds[1], F_SETFL, O_NONBLOCK);

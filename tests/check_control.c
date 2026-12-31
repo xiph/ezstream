@@ -856,7 +856,7 @@ START_TEST(test_control_worker_stopped)
 	char	expected[128];
 
 	(void)snprintf(expected, sizeof(expected), "warning: worker process N"
-	    " stopped by signal %d; new programs wait"
+	    " stopped by signal %d; new programs, HUP, USR1 and USR2 wait"
 	    " until it continues\n", SIGSTOP);
 	logger = continue_log_;
 	expect_ended_("stop", 3, 3, expected);
@@ -883,7 +883,7 @@ START_TEST(test_control_asked_while_logging)
 	char	expected[256];
 
 	(void)snprintf(expected, sizeof(expected), "warning: worker process N"
-	    " stopped by signal %d; new programs wait"
+	    " stopped by signal %d; new programs, HUP, USR1 and USR2 wait"
 	    " until it continues\n" NOTICE KILLED, SIGSTOP);
 	log_set_verbosity(1);
 	logger = ask_log_;
@@ -942,7 +942,7 @@ START_TEST(test_control_signal_lost)
 	char	expected[128];
 
 	(void)snprintf(expected, sizeof(expected), "warning: signal %d lost:"
-	    " the intake process does not respond\n", SIGUSR1);
+	    " the worker process does not respond\n", SIGUSR1);
 	worker_libc.write = write_full_;
 	expect_ended_("signal and exit", 3, 3, expected);
 	worker_libc.write = write_broken_;

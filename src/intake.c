@@ -458,7 +458,6 @@ intake_take_signal_(struct intake *s, int sig)
 	}
 }
 
-/* An event without a signal is the end of control. */
 static enum intake_result
 intake_take_signals_(struct intake *s)
 {

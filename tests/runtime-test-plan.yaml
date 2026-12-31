@@ -908,13 +908,14 @@ scenarios:
       processes_left: none
     variants:
       - id: continued
-        run: {signals: "STOP; USR1 after the warning; CONT once the track has
-          started again and more data has arrived; TERM"}
+        run: {signals: "STOP; USR1 after the warning; CONT 2 s later; TERM once
+          the track has started again"}
         expect:
           exit_after_s: "well under 1"
           log_contains: ["USR1 signal received: skipping current track"]
           log_absent: ["were killed"]
-          notes: "data flows meanwhile, and USR1 doesn't wait for CONT"
+          notes: "USR1 waits for CONT, and data flows meanwhile. The next track
+            would need the worker, so a skip could only silence the stream"
       - id: log-blocked
         run: {stderr: "a pipe that is full and never read", signals: "STOP;
           TERM 0.3 s later"}
