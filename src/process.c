@@ -40,6 +40,7 @@
 #include "xalloc.h"
 
 #define PROCESS_GIVE_UP_S	2
+#define PROCESS_POLL_NS 	5000000L
 #define PROCESS_LOG_S		1
 #define PROCESS_SHELL		"/bin/sh"
 
@@ -155,12 +156,14 @@ process_limit_time_(unsigned int seconds)
 static int
 process_kill_group_(pid_t group)
 {
-	const time_t	end = time(NULL) + PROCESS_GIVE_UP_S;
+	const struct timespec	pause = { 0, PROCESS_POLL_NS };
+	const time_t		end = time(NULL) + PROCESS_GIVE_UP_S;
 
 	do {
 		(void)process_libc.kill(-group, SIGKILL);
 		if (!process_group_exists(group))
 			return (0);
+		(void)nanosleep(&pause, NULL);
 	} while (time(NULL) < end);
 
 	return (-1);

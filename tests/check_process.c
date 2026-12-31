@@ -1,3 +1,4 @@
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -855,6 +856,17 @@ block_log_(int priority, const char *format, va_list ap)
 		(void)pause();
 }
 
+static long
+children_cpu_ms_(void)
+{
+	struct rusage	used;
+
+	ck_assert_int_eq(getrusage(RUSAGE_CHILDREN, &used), 0);
+
+	return ((long)(used.ru_utime.tv_sec + used.ru_stime.tv_sec) * 1000 +
+	    (long)(used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1000);
+}
+
 static void
 expect_given_up_(int (*fake)(pid_t, int))
 {
@@ -884,9 +896,12 @@ expect_given_up_(int (*fake)(pid_t, int))
 
 START_TEST(test_process_watch_gives_up)
 {
+	const long	before = children_cpu_ms_();
+
 	log_libc.vsyslog = report_log_;
 	expect_given_up_(kill_nobody_leaves_);
 	expect_given_up_(kill_not_permitted_);
+	ck_assert_int_lt(children_cpu_ms_() - before, 500);
 }
 END_TEST
 

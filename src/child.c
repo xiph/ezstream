@@ -51,6 +51,7 @@ struct child_libc	 child_libc = {
 	imsgbuf_init,
 	imsg_compose,
 	imsgbuf_flush,
+	imsgbuf_write,
 	nanosleep,
 	waitpid
 };
@@ -58,6 +59,7 @@ struct child_libc	 child_libc = {
 static void	child_close_(struct child *);
 static int	child_wait_(const struct child *);
 static int	child_is_gone_(int);
+static int	child_retry_(int *);
 
 void
 child_open(struct imsgbuf *channel, int fd)
@@ -191,20 +193,45 @@ child_is_gone_(int error)
  * sendmsg(2) fails while too many descriptors are in flight. Linux counts those
  * of all processes of a user.
  */
+static int
+child_retry_(int *tries)
+{
+	const struct timespec	pause = { 0, CHILD_PAUSE_NS };
+
+	if (CHILD_MAX_TRIES <= ++*tries)
+		return (-1);
+	(void)child_libc.nanosleep(&pause, NULL);
+
+	return (0);
+}
+
 int
 child_flush(struct imsgbuf *channel)
 {
-	const struct timespec	pause = { 0, CHILD_PAUSE_NS };
-	int			tries = 1;
+	int	tries = 0;
 
 	while (0 > child_libc.imsgbuf_flush(channel)) {
-		if (child_is_gone_(errno) || CHILD_MAX_TRIES == tries)
+		if (child_is_gone_(errno) || 0 > child_retry_(&tries))
 			return (-1);
-		(void)child_libc.nanosleep(&pause, NULL);
-		tries++;
 	}
 
 	return (0);
+}
+
+int
+child_push(struct imsgbuf *channel, int *tries)
+{
+	if (0 == imsgbuf_queuelen(channel))
+		return (0);
+	if (0 == child_libc.imsgbuf_write(channel)) {
+		*tries = 0;
+		return (0);
+	}
+	if (child_is_gone_(errno) || 0 == child_retry_(tries))
+		return (0);
+	log_syserr(ALERT, errno, "sendmsg");
+
+	return (-1);
 }
 
 /* If nobody is at the other end, reading from the channel tells. */

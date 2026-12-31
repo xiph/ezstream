@@ -170,6 +170,7 @@ struct intake {
 	int		 is_refreshed;
 	playlist_t	 playlist;
 	unsigned int	 errors;
+	int		 num_refused;
 
 	int		 stdin_ended;
 
@@ -210,6 +211,8 @@ static enum intake_result
 		intake_receive_(struct intake *, size_t);
 static enum intake_result
 		intake_receive_programs_(struct intake *);
+static enum intake_result
+		intake_push_(struct intake *, struct imsgbuf *);
 static void	intake_watch_(struct pollfd *, struct imsgbuf *);
 static void	intake_feed_(struct intake *, const struct pollfd *);
 static enum intake_result
@@ -603,6 +606,13 @@ intake_receive_programs_(struct intake *s)
 	return (INTAKE_INVALID);
 }
 
+static enum intake_result
+intake_push_(struct intake *s, struct imsgbuf *channel)
+{
+	return (0 > child_push(channel, &s->num_refused) ? INTAKE_INVALID :
+	    INTAKE_OK);
+}
+
 static void
 intake_watch_(struct pollfd *fds, struct imsgbuf *channel)
 {
@@ -670,9 +680,10 @@ intake_poll_(struct intake *s, int timeout)
 		return (INTAKE_OK);
 
 	intake_feed_(s, relay);
-	for (i = 0; i < num; i++)
-		(void)imsgbuf_write(s->streams[i].channel);
-	(void)imsgbuf_write(s->programs.worker);
+	for (i = 0; INTAKE_OK == ret && i < num; i++)
+		ret = intake_push_(s, s->streams[i].channel);
+	if (INTAKE_OK == ret)
+		ret = intake_push_(s, s->programs.worker);
 	for (i = 0; INTAKE_OK == ret && i < num; i++)
 		ret = intake_receive_(s, i);
 	if (INTAKE_OK == ret)

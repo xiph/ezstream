@@ -44,6 +44,7 @@ static int	no_memory_(struct imsgbuf *, int);
 static int	no_message_(struct imsgbuf *, uint32_t, uint32_t, pid_t, int,
 		    const void *, size_t);
 static int	flush_refused_(struct imsgbuf *);
+static int	write_refused_(struct imsgbuf *);
 static int	note_pause_(const struct timespec *, struct timespec *);
 static pid_t	waitpid_interrupted_(pid_t, int *, int);
 static int	stand_in_(int, char *[]);
@@ -105,6 +106,16 @@ flush_refused_(struct imsgbuf *buf)
 {
 	if (num_refusals < ++num_flushes)
 		return (imsgbuf_flush(buf));
+	errno = refusal;
+
+	return (-1);
+}
+
+static int
+write_refused_(struct imsgbuf *buf)
+{
+	if (num_refusals < ++num_flushes)
+		return (imsgbuf_write(buf));
 	errno = refusal;
 
 	return (-1);
@@ -557,6 +568,58 @@ START_TEST(test_child_flush)
 }
 END_TEST
 
+START_TEST(test_child_push)
+{
+	const int	gone[] = { EPIPE, ECONNRESET, ENOTCONN };
+	struct imsgbuf	from, to;
+	char		expected[256];
+	int		i, tries = 0;
+
+	child_libc.imsgbuf_write = write_refused_;
+	child_libc.nanosleep = note_pause_;
+	refusal = EMFILE;
+	num_refusals = 3;
+	open_channel_(&from, &to);
+	ck_assert_int_eq(child_push(&from, &tries), 0);
+	ck_assert_int_eq(num_flushes, 0);
+
+	child_compose(&from, 1, 2, -1, NULL, 0);
+	for (i = 1; i <= 3; i++) {
+		ck_assert_int_eq(child_push(&from, &tries), 0);
+		ck_assert_int_eq(tries, i);
+		ck_assert_int_eq(paused_ms, 50 * i);
+		ck_assert_uint_eq(imsgbuf_queuelen(&from), 1);
+	}
+	ck_assert_int_eq(child_push(&from, &tries), 0);
+	ck_assert_int_eq(tries, 0);
+	ck_assert_int_eq(paused_ms, 150);
+	ck_assert_uint_eq(imsgbuf_queuelen(&from), 0);
+
+	child_compose(&from, 1, 2, -1, NULL, 0);
+	num_refusals = INT_MAX;
+	for (i = 0; i < 3; i++) {
+		refusal = gone[i];
+		ck_assert_int_eq(child_push(&from, &tries), 0);
+		ck_assert_int_eq(tries, 0);
+	}
+	ck_assert_int_eq(paused_ms, 150);
+	expect_logged_("");
+
+	refusal = EMFILE;
+	paused_ms = 0;
+	for (i = 1; i < MAX_TRIES; i++)
+		ck_assert_int_eq(child_push(&from, &tries), 0);
+	expect_logged_("");
+	ck_assert_int_eq(child_push(&from, &tries), -1);
+	ck_assert_int_eq(paused_ms, 50 * (MAX_TRIES - 1));
+	(void)snprintf(expected, sizeof(expected), "%s: 1: sendmsg: %s\n",
+	    role, strerror(EMFILE));
+	expect_logged_(expected);
+	close_channel_(&from);
+	close_channel_(&to);
+}
+END_TEST
+
 Suite *
 child_suite(void)
 {
@@ -581,6 +644,7 @@ child_suite(void)
 	tcase_add_test(tc_child, test_child_send_refused_for_good);
 	tcase_add_test(tc_child, test_child_send_nobody_there);
 	tcase_add_test(tc_child, test_child_flush);
+	tcase_add_test(tc_child, test_child_push);
 	suite_add_tcase(s, tc_child);
 
 	return (s);

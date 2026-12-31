@@ -39,6 +39,7 @@
 #include "attributes.h"
 #include "cfg.h"
 #include "intake.h"
+#include "child_private.h"
 #include "intake_private.h"
 #include "log.h"
 #include "log_private.h"
@@ -133,6 +134,8 @@ static const char *const	 stream_names[NUM_STREAMS] = {
 
 static struct intake_libc	 saved_libc;
 static struct relay_libc	 saved_relay_libc;
+static struct child_libc	 saved_child_libc;
+static int			 is_refusing;
 static char			 real[PATH_MAX];
 static cfg_intake_t		 intake;
 static struct imsgbuf		 worker;
@@ -900,6 +903,8 @@ act_(const char *what)
 		return;
 	if (0 == strcmp(what, "HUP"))
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
+	else if (0 == strcmp(what, "refuse") || 0 == strcmp(what, "accept"))
+		is_refusing = 'r' == what[0];
 	else if (0 == strcmp(what, "poll fails")) {
 		num_poll_errors = 1;
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
@@ -1118,6 +1123,25 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 	}
 
 	return (script_poll(fds, num, timeout));
+}
+
+static int
+write_fake_(struct imsgbuf *channel)
+{
+	if (!is_refusing)
+		return (imsgbuf_write(channel));
+	errno = EMFILE;
+
+	return (-1);
+}
+
+static int
+sleep_fake_(const struct timespec *pause, struct timespec *left)
+{
+	(void)left;
+	script_pass((long)(pause->tv_nsec / 1000000));
+
+	return (0);
 }
 
 static const struct script	 other_end = { act_, look_, hang_up_ };
@@ -3063,6 +3087,41 @@ START_TEST(test_intake_poll_fails)
 		    strerror(fatal[i].reason));
 		expect_(steps, 1, expected);
 	}
+}
+END_TEST
+
+START_TEST(test_intake_refused_messages)
+{
+	const struct script_step	steps[] = {
+		{ "0", "refuse" },
+		{ "0", "connected" },
+		{ "1000", "accept" },
+		{ "track", "ended" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	forever[] = {
+		{ "0", "refuse" },
+		{ "0", "connected" },
+		{ NULL, NULL }
+	};
+	char				expected[512];
+
+	write_list_("a");
+	(void)snprintf(expected, sizeof(expected), "0 > refuse\n" START
+	    "8000 log 4: " PREFIX "a.raw: failed to read tags: timeout\n"
+	    "8000 no more tags\n" NAMED(8000, "a")
+	    "9950 log 1: sendmsg: %s\n", strerror(EMFILE));
+	expect_(forever, 1, expected);
+	ck_assert_int_eq(run_(steps), 0);
+	expect_starts_("1000 ");
+
+	use_encoder_();
+	(void)snprintf(expected, sizeof(expected), "0 > refuse\n" START
+	    "8000 log 4: " PREFIX "a.raw: failed to read tags: timeout\n"
+	    "8000 no more tags\n9950 log 1: sendmsg: %s\n",
+	    strerror(EMFILE));
+	expect_(forever, 1, expected);
 }
 END_TEST
 
@@ -8229,6 +8288,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_stdin);
 	tcase_add_test(tc_intake, test_intake_stdin_metadata);
 	tcase_add_test(tc_intake, test_intake_poll_fails);
+	tcase_add_test(tc_intake, test_intake_refused_messages);
 	tcase_add_test(tc_intake, test_intake_stdin_closed);
 	tcase_add_test(tc_intake, test_intake_stdin_lost_meanwhile);
 	tcase_add_test(tc_intake, test_intake_errors);
@@ -8385,6 +8445,10 @@ setup_checked(void)
 
 	saved_libc = intake_libc;
 	saved_relay_libc = relay_libc;
+	saved_child_libc = child_libc;
+	child_libc.imsgbuf_write = write_fake_;
+	child_libc.nanosleep = sleep_fake_;
+	is_refusing = 0;
 	intake_libc.clock_gettime = clock_fake_;
 	intake_libc.poll = poll_fake_;
 
@@ -8427,6 +8491,7 @@ teardown_checked(void)
 
 	intake_libc = saved_libc;
 	relay_libc = saved_relay_libc;
+	child_libc = saved_child_libc;
 	for (letter = 'a'; letter <= 'j'; letter++) {
 		path[strlen(path) - 5] = letter;
 		(void)unlink(path);

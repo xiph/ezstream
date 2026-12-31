@@ -29,6 +29,7 @@ struct child_libc {
 	int	(*imsg_compose)(struct imsgbuf *, uint32_t, uint32_t, pid_t,
 		    int, const void *, size_t);
 	int	(*imsgbuf_flush)(struct imsgbuf *);
+	int	(*imsgbuf_write)(struct imsgbuf *);
 	int	(*nanosleep)(const struct timespec *, struct timespec *);
 	pid_t	(*waitpid)(pid_t, int *, int);
 };
