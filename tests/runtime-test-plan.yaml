@@ -2400,6 +2400,13 @@ scenarios:
           {media:A.ogg}, once"
         run: "without TERM"
         expect: {notes: "as in playlist-program-hangs"}
+      - id: leaves-a-job
+        config: "as ends, but with a playlist program that also starts
+          'sleep 1000 &'"
+        run: "without TERM"
+        expect:
+          notes: "as in playlist-program-hangs. The job still runs 2 s after the
+            first intake is over, and is gone once ezstream has ended"
       - id: decoder-reads-stdin
         config: "stream two has no encoder, and Other is
           <type>stdin</type>; the first intake's decoder counts what it reads
