@@ -36,6 +36,7 @@
 #include "cfg.h"
 #include "cfg_msg.h"
 #include "child.h"
+#include "intake.h"
 #include "log.h"
 #include "mdata.h"
 #include "playlist.h"
@@ -50,13 +51,16 @@
 #include "worker.h"
 #include "xalloc.h"
 
+#define STREAMER_PIPE_ENDS	2
+
 #ifndef EZ_TEST_HOOKS
 static const
 #endif
 struct streamer_libc	 streamer_libc = {
 	kill,
 	poll,
-	clock_gettime
+	clock_gettime,
+	sysconf
 };
 
 static const struct {
@@ -90,6 +94,8 @@ static void	streamer_child_ended_(int);
 static void	streamer_handle_children_(void (*)(int));
 static void	streamer_find_encoders_(void);
 static void	streamer_forget_programs_(void);
+static size_t	streamer_num_files_(void);
+static int	streamer_check_files_(void);
 static void	streamer_open_(struct imsgbuf *);
 static int	streamer_start_(struct child [], const char *);
 static void	streamer_forget_password_(cfg_stream_t, void *);
@@ -173,6 +179,49 @@ streamer_forget_programs_(void)
 	xfree(streamer_let_go);
 	streamer_let_go = NULL;
 	streamer_num_let_go = 0;
+}
+
+static size_t
+streamer_num_files_(void)
+{
+	const size_t	num_passwords = cfg_stream_list_nentries(
+			    cfg_get_streams());
+	const size_t	num_open = num_passwords + STREAMER_PIPE_ENDS;
+	const size_t	num_channels = streamer_num_children + 1;
+	const size_t	num_inputs = 1;
+	const size_t	starting = num_open + num_channels +
+			    STREAMER_PIPE_ENDS + num_inputs;
+	size_t		num_reencoded = 0, playing, i;
+
+	for (i = 0; i < streamer_num_streams; i++) {
+		if (NULL != streamer_encoders[i] &&
+		    !cfg_encoder_reads_files(streamer_encoders[i]))
+			num_reencoded++;
+	}
+	playing = intake_max_own_files(streamer_num_streams, num_reencoded);
+
+	return ((starting > playing ? starting : playing) - num_open);
+}
+
+static int
+streamer_check_files_(void)
+{
+	const size_t	num = streamer_num_files_();
+	const size_t	num_free = util_count_free_files(num);
+	const int	error = errno;
+	long		limit = -1;
+
+	if (num == num_free)
+		return (0);
+	if (EMFILE == error)
+		limit = streamer_libc.sysconf(_SC_OPEN_MAX);
+	if (0 > limit)
+		log_error("cannot open %zu files: %s", num, strerror(error));
+	else
+		log_error("this configuration needs %zu open files, but only %ld are allowed",
+		    (size_t)limit + num - num_free, limit);
+
+	return (-1);
 }
 
 static void
@@ -740,7 +789,7 @@ streamer_supervise_(struct child c[], const char *path)
 	size_t		 i;
 	int		 ret;
 
-	if (0 > streamer_start_(c, path))
+	if (0 > streamer_check_files_() || 0 > streamer_start_(c, path))
 		return (1);
 	if (0 > streamer_introduce_(c)) {
 		for (i = 0; i < streamer_num_children; i++)

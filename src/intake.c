@@ -2046,6 +2046,16 @@ intake_init_stream_(struct intake *s, struct intake_stream *stream,
 	intake_forget_stream_track_(stream);
 }
 
+size_t
+intake_max_own_files(size_t num_streams, size_t num_reencoded)
+{
+	const size_t	num_channels = 1 + num_streams;
+	const size_t	num_tracks = num_streams;
+	const size_t	num_relayed = 1 + num_reencoded;
+
+	return (num_channels + num_tracks + num_relayed);
+}
+
 /* All streams have the same intake. */
 int
 intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)

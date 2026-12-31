@@ -249,6 +249,24 @@ util_open_null(void)
 	return (fd);
 }
 
+size_t
+util_count_free_files(size_t max)
+{
+	int	*fds = xcalloc(max, sizeof(*fds));
+	size_t	 num = 0, i;
+	int	 error;
+
+	while (num < max && 0 <= (fds[num] = util_open_null()))
+		num++;
+	error = errno;
+	for (i = 0; i < num; i++)
+		(void)close(fds[i]);
+	xfree(fds);
+	errno = error;
+
+	return (num);
+}
+
 int
 util_write_pid_file(const char *path)
 {

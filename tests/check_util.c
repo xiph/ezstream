@@ -40,6 +40,7 @@ static int	fail_atexit_(void (*)(void));
 static int	record_atexit_(void (*)(void));
 static int	fail_stat_(const char *, struct stat *);
 static int	fail_open_(const char *, int, ...);
+static int	open_some_(const char *, int, ...);
 static int	foreign_owner_stat_(const char *, struct stat *);
 static void	check_pid_file_error_(const char *, int);
 static void	expect_error_(const char *);
@@ -53,6 +54,7 @@ static enum std_fd_kind
 		std_fd_kind_(int);
 
 static void	(*pid_file_cleanup)(void);
+static int	num_opens;
 
 static int
 fail_ftruncate_(int fd, off_t length)
@@ -343,6 +345,34 @@ START_TEST(test_util_open_null)
 	util_libc.open = fail_open_;
 	ck_assert_int_eq(util_open_null(), -1);
 	ck_assert_int_eq(errno, ENOENT);
+}
+END_TEST
+
+static int
+open_some_(const char *path, int flags, ...)
+{
+	if (0 == num_opens--) {
+		errno = ENFILE;
+		return (-1);
+	}
+
+	return (open(path, flags));
+}
+
+START_TEST(test_util_count_free_files)
+{
+	const int	next = hooks_next_fd();
+	int		i;
+
+	util_libc.open = open_some_;
+	for (i = 0; i <= 3; i++) {
+		num_opens = i;
+		errno = 0;
+		ck_assert_uint_eq(util_count_free_files(3), (size_t)i);
+		ck_assert_int_eq(errno, 3 > i ? ENFILE : 0);
+		ck_assert_int_eq(num_opens, 3 > i ? -1 : 0);
+		ck_assert_int_eq(hooks_next_fd(), next);
+	}
 }
 END_TEST
 
@@ -1022,6 +1052,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_open_std_fds_closed);
 	tcase_add_test(tc_util, test_util_open_std_fds_error);
 	tcase_add_test(tc_util, test_util_open_null);
+	tcase_add_test(tc_util, test_util_count_free_files);
 	tcase_add_test(tc_util, test_util_pid_file_lifetime);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_unlink_pid_file);

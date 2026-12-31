@@ -40,6 +40,8 @@
 #include "streamer.h"
 #include "streamer_private.h"
 #include "tags.h"
+#include "util.h"
+#include "util_private.h"
 #include "worker.h"
 #include "xalloc.h"
 
@@ -133,6 +135,9 @@ static void	configure_(const char *);
 static void	configure_stream_(const char *, const char *, const char *);
 static pid_t	fork_once_(void);
 static int	socketpair_some_(int, int, int, int [2]);
+static int	open_some_(const char *, int, ...);
+static long	sysconf_(int);
+static void	expect_files_(int, const char *);
 static void	stream_does_(const char *);
 static void	write_program_(const char *, const char *, mode_t);
 static void	configure_queries_(const char *);
@@ -141,6 +146,9 @@ static const int	signals[] = { SIGHUP, SIGUSR1, SIGUSR2 };
 static struct sigaction	saved_actions[3], saved_sigpipe;
 static const char *const	stream_names[] = {
 	CFG_DEFAULT, "second", "third"
+};
+static const char *const	many_names[] = {
+	"1", "2", "3", "4", "5", "6", "7", "8"
 };
 static size_t		num_streams;
 static const char	*role = "worker";
@@ -151,9 +159,13 @@ static int		control[2];
 static struct process_libc	saved_process;
 static struct streamer_libc	saved_streamer;
 static struct progress_libc	saved_progress;
+static struct util_libc	saved_util;
 static int		num_forks;
 static int		num_channels;
 static int		num_passwords;
+static int		num_opens;
+static int		open_error;
+static long		files_allowed;
 static struct imsgbuf	worker;
 static struct streamer_peer	*peers;
 static int		num_peers;
@@ -1399,6 +1411,94 @@ START_TEST(test_streamer_start_fails)
 		num_channels = NUM_PROCESSES + i;
 		expect_end_("", 1, expected);
 	}
+}
+END_TEST
+
+static int
+open_some_(const char *path, int flags, ...)
+{
+	if (0 < num_opens--)
+		return (open(path, flags));
+	errno = open_error;
+
+	return (-1);
+}
+
+static long
+sysconf_(int name)
+{
+	ck_assert_int_eq(name, _SC_OPEN_MAX);
+
+	return (files_allowed);
+}
+
+static void
+expect_files_(int opens, const char *expected)
+{
+	const int	num_fds = open_fds_();
+
+	(void)unlink(LOG);
+	num_opens = opens;
+	num_forks = 0;
+	ck_assert_int_eq(streamer_run(self, many_names, num_streams), 1);
+	ck_assert_int_eq(open_fds_(), num_fds);
+	expect_logged_(expected);
+}
+
+START_TEST(test_streamer_too_few_files)
+{
+	static const struct {
+		size_t	num, num_reencoded, num_configured;
+		int	num_files;
+	}		setups[] = {
+		{ 1, 0, 1, 6 },
+		{ 1, 1, 1, 6 },
+		{ 5, 5, 5, 10 },
+		{ 6, 5, 6, 11 },
+		{ 6, 6, 6, 12 },
+		{ 6, 6, 8, 11 },
+		{ 8, 0, 8, 13 },
+		{ 8, 7, 8, 15 },
+		{ 8, 8, 8, 16 }
+	};
+	const int	needed = setups[_i].num_files;
+	char		expected[256];
+	cfg_encoder_t	reader;
+	size_t		i;
+
+	reader = cfg_encoder_list_get(cfg_get_encoders(), "reader");
+	ck_assert_int_eq(cfg_encoder_add_match(reader, cfg_get_encoders(),
+	    ".ogg", NULL), 0);
+	for (i = 0; i < setups[_i].num_configured; i++)
+		configure_stream_(many_names[i],
+		    i < setups[_i].num_reencoded ? "E" : "reader", "cat");
+	num_streams = setups[_i].num;
+	util_libc.open = open_some_;
+	streamer_libc.sysconf = sysconf_;
+	process_libc.fork = fork_once_;
+
+	open_error = EMFILE;
+	files_allowed = 100;
+	for (i = 0; i < 2; i++) {
+		(void)snprintf(expected, sizeof(expected),
+		    "worker: 3: this configuration needs %d open files, but "
+		    "only 100 are allowed\n", 100 + (0 == i ? needed : 1));
+		expect_files_(0 == i ? 0 : needed - 1, expected);
+	}
+	files_allowed = -1;
+	for (i = 0; i < 2; i++) {
+		(void)snprintf(expected, sizeof(expected),
+		    "worker: 3: cannot open %d files: %s\n", needed,
+		    strerror(open_error));
+		expect_files_(needed - 1, expected);
+		open_error = ENFILE;
+		files_allowed = 100;
+	}
+	(void)snprintf(expected, sizeof(expected),
+	    "worker: 3: cannot start the intake process: %s\n",
+	    strerror(EAGAIN));
+	expect_files_(needed, expected);
+	ck_assert_int_eq(num_opens, 0);
 }
 END_TEST
 
@@ -2747,6 +2847,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_was_away);
 	tcase_add_loop_test(tc_streamer, test_streamer_event_pairs, 0, 4);
 	tcase_add_test(tc_streamer, test_streamer_start_fails);
+	tcase_add_loop_test(tc_streamer, test_streamer_too_few_files, 0, 9);
 	tcase_add_test(tc_streamer, test_streamer_init_fails);
 	suite_add_tcase(s, tc_streamer);
 
@@ -2786,6 +2887,7 @@ setup_checked(void)
 	saved_process = process_libc;
 	saved_streamer = streamer_libc;
 	saved_progress = progress_libc;
+	saved_util = util_libc;
 	num_forks = 1;
 	num_passwords = 0;
 	num_streams = 1;
@@ -2803,6 +2905,7 @@ teardown_checked(void)
 	process_libc = saved_process;
 	streamer_libc = saved_streamer;
 	progress_libc = saved_progress;
+	util_libc = saved_util;
 	(void)unlink(TRACK);
 	(void)unlink(NOISE);
 	(void)unlink(METADATA);

@@ -26,6 +26,7 @@ struct streamer_libc {
 	int	(*kill)(pid_t, int);
 	int	(*poll)(struct pollfd *, nfds_t, int);
 	int	(*clock_gettime)(clockid_t, struct timespec *);
+	long	(*sysconf)(int);
 };
 
 #ifdef EZ_TEST_HOOKS

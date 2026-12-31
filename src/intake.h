@@ -17,9 +17,12 @@
 #ifndef EZ_INTAKE_H
 #define EZ_INTAKE_H
 
+#include <stddef.h>
+
 struct imsgbuf;
 struct streamer_peer;
 
+size_t	intake_max_own_files(size_t, size_t);
 int	intake_run(struct streamer_peer *, int, struct imsgbuf *);
 
 #endif /* EZ_INTAKE_H */
