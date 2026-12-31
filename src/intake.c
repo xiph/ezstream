@@ -56,6 +56,8 @@
 #include "xalloc.h"
 
 #define INTAKE_MAX_ERRORS	100
+#define INTAKE_QUICK_ERRORS	2
+#define INTAKE_AT_ONCE_MS	1000
 #define INTAKE_PATIENCE_S	2
 #define INTAKE_ASK_MS		100
 #define INTAKE_SYNC_MS		500
@@ -139,7 +141,9 @@ struct intake_track {
 	int		 has_failed;
 	int		 is_skipped;
 	int		 is_cut;
+	int		 has_ended_at_once;
 
+	long long	 began_at;
 	long long	 start;
 	long long	 stream_waits_since;
 	long long	 lead_ms;
@@ -312,6 +316,9 @@ static long long
 		intake_first_due_(const struct intake *, enum intake_who);
 static void	intake_note_next_(struct intake *, const char *);
 static void	intake_close_(int *);
+static int	intake_has_ended_at_once_(const struct intake *);
+static enum intake_result
+		intake_pause_(struct intake *);
 static void	intake_forget_stream_track_(struct intake_stream *);
 static void	intake_forget_track_(struct intake *);
 static enum intake_result
@@ -1712,6 +1719,7 @@ intake_stream_(struct intake *s, const char *filename)
 	}
 	intake_log_track_(s, filename);
 	s->track.has_started = 1;
+	s->track.began_at = intake_now_();
 
 	return (intake_follow_(s, filename));
 }
@@ -1803,6 +1811,38 @@ intake_close_(int *fd)
 	*fd = -1;
 }
 
+static int
+intake_has_ended_at_once_(const struct intake *s)
+{
+	size_t	i;
+
+	if (s->track.has_failed || s->track.is_skipped ||
+	    INTAKE_AT_ONCE_MS <= intake_now_() - s->track.began_at)
+		return (0);
+	for (i = 0; i < s->num_streams; i++) {
+		if (0 < s->streams[i].track.ends_at ||
+		    s->streams[i].track.was_lost)
+			return (0);
+	}
+
+	return (1);
+}
+
+static enum intake_result
+intake_pause_(struct intake *s)
+{
+	enum intake_result	ret = INTAKE_OK;
+	long long		left;
+
+	if (!s->track.has_ended_at_once || INTAKE_QUICK_ERRORS >= s->errors)
+		return (INTAKE_OK);
+	while (INTAKE_OK == ret && 0 < (left = s->track.began_at +
+	    INTAKE_AT_ONCE_MS - intake_now_()))
+		ret = intake_turn_(s, (int)left);
+
+	return (ret);
+}
+
 static void
 intake_forget_stream_track_(struct intake_stream *stream)
 {
@@ -1830,8 +1870,10 @@ intake_play_(struct intake *s, const char *filename, const char *entry)
 	enum intake_result	ret;
 	size_t			i;
 
+	ret = intake_pause_(s);
 	/* What has been waiting is not about this track. */
-	ret = intake_turn_(s, 0);
+	if (INTAKE_OK == ret)
+		ret = intake_turn_(s, 0);
 	for (i = 0; i < s->num_streams; i++) {
 		if (intake_is_left_out_(&s->streams[i]))
 			intake_skip_(&s->streams[i]);
@@ -1848,6 +1890,7 @@ intake_play_(struct intake *s, const char *filename, const char *entry)
 	ret = intake_prepare_(s, filename);
 	if (INTAKE_OK == ret)
 		ret = intake_stream_(s, filename);
+	s->track.has_ended_at_once = intake_has_ended_at_once_(s);
 	s->track.is_playing = s->track.has_started = 0;
 	relay_stop(&s->relay);
 	if (INTAKE_OK == ret)
@@ -1869,7 +1912,7 @@ intake_play_(struct intake *s, const char *filename, const char *entry)
 	}
 	program_forget(&s->programs.kinds[STREAMER_DECODER]);
 
-	if (s->track.has_failed)
+	if (s->track.has_failed || s->track.has_ended_at_once)
 		return (intake_note_error_(s));
 	s->errors = 0;
 	while (INTAKE_OK == ret && !intake_has_connection_(s))

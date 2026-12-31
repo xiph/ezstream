@@ -2797,6 +2797,32 @@ scenarios:
       server: "receives exactly the three files"
       duration_s: "about 2: the second one is sent at once"
 
+  - id: tracks-end-at-once
+    title: ezstream pauses if track after track ends at once
+    refs: ["multi-output story 13"]
+    status: expected
+    files: {empty.ogg: "nothing"}
+    config:
+      intake: "<filename>{dir}/empty.ogg</filename><stream_once>No</stream_once>"
+    run: {signals: "TERM after 4 s"}
+    expect:
+      exit: 0
+      log_count: {"streaming: ": "6 or 7: three at once, then one a second"}
+      notes: "After 101 in a row, ezstream gives up. That takes 98 s, so only
+        a unit test shows it."
+    variants:
+      - id: decoder
+        config:
+          notes: "a stream that reencodes, and a decoder that says nothing"
+      - id: one-of-many
+        files: {list.m3u: "{media:A.ogg}\n{dir}/empty.ogg\n{dir}/empty.ogg\n{media:B.ogg}\n"}
+        config:
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+        expect:
+          exit: 0
+          server: "receives exactly the two other files"
+          duration_s: "about 2: no pause"
+
   - id: example-ogg-mp3
     title: Two streams on one server play a playlist program's tracks as Ogg and MP3
     status: expected

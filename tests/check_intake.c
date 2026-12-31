@@ -828,6 +828,11 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strncmp(what, "ended at ", 9)) {
 		streams[i].due = CLOCK_MS + atol(&what[9]);
 		answer_(i, SENDER_ENDED, sizeof(streams[i].due));
+	} else if (0 == strcmp(what, "ended empty") ||
+	    0 == strcmp(what, "refused empty")) {
+		streams[i].due = 0;
+		answer_(i, 'e' == what[0] ? SENDER_ENDED : SENDER_REFUSED,
+		    sizeof(streams[i].due));
 	} else if (0 == strcmp(what, "refused"))
 		send_(i, SENDER_REFUSED);
 	else if (0 == strcmp(what, "lost"))
@@ -2486,6 +2491,166 @@ START_TEST(test_intake_refused)
 END_TEST
 
 static void
+expect_starts_(const char *expected)
+{
+	char		 starts[1024] = "";
+	const char	*line, *end;
+
+	for (line = script_trace(); '\0' != *line; line = end + 1) {
+		end = strchr(line, '\n');
+		ck_assert_ptr_ne(end, NULL);
+		if (NULL == strstr(line, "< track") ||
+		    end < strstr(line, "< track"))
+			continue;
+		(void)snprintf(&starts[strlen(starts)],
+		    sizeof(starts) - strlen(starts), "%ld ", atol(line));
+	}
+	ck_assert_str_eq(starts, expected);
+}
+
+#define EMPTY	{ "track", "ended empty" }
+#define REFUSED	{ "track", "refused empty" }
+
+START_TEST(test_intake_ends_at_once)
+{
+	const struct {
+		struct script_step	 steps[12];
+		const char		*starts;
+		int			 status;
+	}		cases[] = {
+		{ { { "0", "connected" }, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY,
+		    { "track", "hang-up" } }, "0 0 0 1000 2000 3000 ", 0 },
+		{ { { "0", "connected" }, EMPTY, EMPTY, { "track", "ended" },
+		    EMPTY, EMPTY, EMPTY, { "track", "hang-up" } },
+		    "0 0 0 0 0 0 1000 ", 0 },
+		{ { { "0", "connected" }, EMPTY, EMPTY, { "track", "lost" },
+		    { "0", "connected" }, EMPTY, EMPTY, EMPTY,
+		    { "track", "hang-up" } }, "0 0 0 0 0 0 1000 ", 0 },
+		{ { { "0", "connected" }, EMPTY, EMPTY, { "track", "USR1" },
+		    { "skip", "ended empty" }, EMPTY, EMPTY, EMPTY,
+		    { "track", "hang-up" } }, "0 0 0 0 0 0 1000 ", 0 },
+		{ { { "0", "connected" }, { "1000", "ended empty" },
+		    { "2000", "ended empty" }, { "3000", "ended empty" },
+		    { "4000", "ended empty" }, { "track", "hang-up" } },
+		    "0 1000 2000 3000 4000 ", 0 },
+		{ { { "0", "connected" }, { "999", "ended empty" },
+		    { "1998", "ended empty" }, { "2997", "ended empty" },
+		    { "track", "hang-up" } }, "0 999 1998 2998 ", 0 },
+		{ { { "0", "connected" }, EMPTY, EMPTY, EMPTY,
+		    { "300", "USR1" }, { "600", "HUP" }, EMPTY,
+		    { "track", "hang-up" } }, "0 0 0 1000 2000 ", 0 },
+		{ { { "0", "connected" }, REFUSED, REFUSED, REFUSED, REFUSED,
+		    { "track", "hang-up" } }, "0 0 0 0 0 ", 0 },
+		{ { { "0", "connected" }, EMPTY, EMPTY, EMPTY,
+		    { "300", "control ends" } }, "0 0 0 ", 0 },
+		{ { { "0", "connected" }, EMPTY, EMPTY, EMPTY,
+		    { "300", "invalid" } }, "0 0 0 ", 1 }
+	};
+
+	use_("file", FILE_A, "no");
+	log_set_verbosity(1);
+	ck_assert_int_eq(run_(cases[_i].steps), cases[_i].status);
+	expect_starts_(cases[_i].starts);
+}
+END_TEST
+
+START_TEST(test_intake_ends_at_once_forever)
+{
+	struct script_step	steps[104];
+	char			expected[1024] = "0 0 0 ";
+	int			i;
+
+	use_("file", FILE_A, "no");
+	log_set_verbosity(1);
+	memset(steps, 0, sizeof(steps));
+	steps[0].when = "0";
+	steps[0].what = "connected";
+	for (i = 1; i <= 101; i++) {
+		steps[i].when = "track";
+		steps[i].what = "ended empty";
+		if (3 < i)
+			(void)snprintf(&expected[strlen(expected)],
+			    sizeof(expected) - strlen(expected), "%d ",
+			    (i - 3) * 1000);
+	}
+	steps[i].when = "end";
+	steps[i].what = "hang-up";
+	ck_assert_int_eq(run_(steps), 1);
+	expect_starts_(expected);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n98000 log 3: too many errors; giving up\n"), NULL);
+}
+END_TEST
+
+START_TEST(test_intake_ends_without_time)
+{
+	struct script_step	steps[105];
+	char			when[103][16];
+	int			i;
+
+	use_("file", FILE_A, "no");
+	log_set_verbosity(1);
+	memset(steps, 0, sizeof(steps));
+	steps[0].when = "0";
+	steps[0].what = "connected";
+	for (i = 1; i <= 102; i++) {
+		(void)snprintf(when[i], sizeof(when[i]), "%d", i * 1000);
+		steps[i].when = when[i];
+		steps[i].what = "ended empty";
+	}
+	steps[i].when = "track";
+	steps[i].what = "hang-up";
+	ck_assert_int_eq(run_(steps), 0);
+	ck_assert_ptr_eq(strstr(script_trace(), "too many errors"), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n102000 < track"), NULL);
+}
+END_TEST
+
+START_TEST(test_intake_ends_at_once_last)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" }, EMPTY, EMPTY, EMPTY,
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	write_list_("aaa");
+	ck_assert_int_eq(run_(steps), 0);
+	expect_starts_("0 0 0 ");
+	ck_assert_int_eq(script_now(), 0);
+}
+END_TEST
+
+START_TEST(test_intake_ends_at_once_streams)
+{
+	const struct script_step	both[] = {
+		{ "0", "connected" }, { "0", "2 connected" },
+		{ "track 2", "ended empty" }, { "0", "2 ended empty" },
+		{ "track 2", "ended empty" }, { "0", "2 ended empty" },
+		{ "track 2", "ended empty" }, { "0", "2 ended empty" },
+		{ "track 2", "control ends" },
+		{ NULL, NULL }
+	};
+	const struct script_step	one[] = {
+		{ "0", "connected" }, { "0", "2 connected" },
+		{ "track 2", "ended empty" }, { "0", "2 ended at 1" },
+		{ "track 2", "ended empty" }, { "0", "2 ended at 2" },
+		{ "track 2", "ended empty" }, { "0", "2 ended at 3" },
+		{ "track 2", "control ends" },
+		{ NULL, NULL }
+	};
+
+	use_("file", FILE_A, "no");
+	log_set_verbosity(1);
+	num_streams = 2;
+	ck_assert_int_eq(run_(both), 0);
+	expect_starts_("0 0 0 0 0 0 1000 1000 ");
+	ck_assert_int_eq(run_(one), 0);
+	expect_starts_("0 0 0 0 0 0 0 0 ");
+}
+END_TEST
+
+static void
 write_tagged_(size_t title_len)
 {
 	const size_t	 frame = title_len + 1, tag = frame + 10;
@@ -2947,12 +3112,12 @@ START_TEST(test_intake_slow_files)
 	clock_ms = 500;
 	expect_(steps, 0, START "300 > USR1\n1500" SKIPPING
 	    "1500 no more tags\n" UNTAGGED(5000, "b") NAMED(5500, "b")
-	    "5500 < track [   2/2   ] " PREFIX "b b\n5500 > ended\n");
+	    "6000 < track [   2/2   ] " PREFIX "b b\n6000 > ended\n");
 	expect_(ends, 0, START "300 > hang-up\n1500 no more tags\n");
 	expect_(opened, 0, START UNTAGGED(2500, "a") "2700 > hang-up\n");
 	expect_(later, 0, START UNTAGGED(2500, "a") NAMED(3000, "a")
-	    "3000 < track [   1/2   ] " PREFIX "a a\n3000 > ended\n"
-	    "3000 > hang-up\n");
+	    "3500 < track [   1/2   ] " PREFIX "a a\n3500 > ended\n"
+	    "3500 > hang-up\n");
 }
 END_TEST
 
@@ -8072,6 +8237,11 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_named);
 	tcase_add_test(tc_intake, test_intake_normalizes_metadata);
 	tcase_add_test(tc_intake, test_intake_refused);
+	tcase_add_loop_test(tc_intake, test_intake_ends_at_once, 0, 10);
+	tcase_add_test(tc_intake, test_intake_ends_without_time);
+	tcase_add_test(tc_intake, test_intake_ends_at_once_forever);
+	tcase_add_test(tc_intake, test_intake_ends_at_once_last);
+	tcase_add_test(tc_intake, test_intake_ends_at_once_streams);
 	tcase_add_test(tc_intake, test_intake_long_metadata);
 	tcase_add_test(tc_intake, test_intake_alone);
 	tcase_add_test(tc_intake, test_intake_invalid);
