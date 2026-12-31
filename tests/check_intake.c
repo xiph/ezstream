@@ -184,6 +184,8 @@ static int			 refuses;
 static int			 num_pipes;
 static int			 num_messages;
 static uint32_t 		 most_waiting;
+static int			 poll_error;
+static int			 num_poll_errors;
 static char			 report[128];
 static char			 reports[1024];
 static struct pollfd		*polled;
@@ -893,7 +895,10 @@ act_(const char *what)
 		return;
 	if (0 == strcmp(what, "HUP"))
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
-	else if (0 == strcmp(what, "USR1"))
+	else if (0 == strcmp(what, "poll fails")) {
+		num_poll_errors = 1;
+		ck_assert_int_eq(worker_send_signal(signals[1], SIGHUP), 0);
+	} else if (0 == strcmp(what, "USR1"))
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR1), 0);
 	else if (0 == strcmp(what, "USR2"))
 		ck_assert_int_eq(worker_send_signal(signals[1], SIGUSR2), 0);
@@ -944,6 +949,7 @@ note_track_(size_t i, struct imsg *msg)
 	size_t		 len;
 	int		 fd = imsg_get_fd(msg);
 
+	ck_assert_int_eq(0 > fd, SENDER_GO_ON == imsg_get_type(msg));
 	check_limit_(msg);
 	ck_assert_int_eq(imsg_get_ibuf(msg, &data), 0);
 	if (1 < num_streams)
@@ -982,6 +988,7 @@ note_message_(size_t i, struct imsg *msg)
 	num_messages++;
 	switch (imsg_get_type(msg)) {
 	case SENDER_TRACK:
+	case SENDER_GO_ON:
 		note_track_(i, msg);
 		script_event(tracks[i]);
 		break;
@@ -1099,6 +1106,11 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 	polled = fds;
 	num_polled = num;
 	polled_ms = timeout;
+	if (0 < num_poll_errors) {
+		num_poll_errors--;
+		errno = poll_error;
+		return (-1);
+	}
 
 	return (script_poll(fds, num, timeout));
 }
@@ -2857,6 +2869,35 @@ START_TEST(test_intake_invalid)
 	steps[1].what = "damaged";
 	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > damaged\n"
 	    "0 log 3: the stream process sent an invalid message\n");
+}
+END_TEST
+
+START_TEST(test_intake_poll_fails)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "500", "poll fails" },
+		{ NULL, NULL }
+	};
+	const struct {
+		int	error, reason;
+	}				fatal[] = {
+		{ EINVAL, EMFILE }, { ENOMEM, ENOMEM }
+	};
+	char				expected[1024];
+	size_t				i;
+
+	write_list_("a");
+	use_("playlist", LIST, "no");
+	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++) {
+		poll_error = fatal[i].error;
+		(void)snprintf(expected, sizeof(expected),
+		    START TRACK(0, "   1/1   ", "a") "500 > poll fails\n"
+		    "500 log 6: HUP signal received: playlist re-read "
+		    "scheduled\n500 log 3: poll: %s\n",
+		    strerror(fatal[i].reason));
+		expect_(steps, 1, expected);
+	}
 }
 END_TEST
 
@@ -7757,7 +7798,8 @@ model_look_at_stream_(size_t i)
 	while (!model.streams[i].is_busy && 0 <= peer->fd &&
 	    1 == poll(&fds, 1, 0) && 0 < imsgbuf_read(peer)) {
 		while (1 == imsgbuf_get(peer, &msg)) {
-			if (SENDER_TRACK == imsg_get_type(&msg))
+			if (SENDER_TRACK == imsg_get_type(&msg) ||
+			    SENDER_GO_ON == imsg_get_type(&msg))
 				model_take_track_(i, &msg);
 			else if (!model.streams[i].has_input) {
 				if (SENDER_METADATA == imsg_get_type(&msg) &&
@@ -8021,6 +8063,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_newest_title);
 	tcase_add_test(tc_intake, test_intake_stdin);
 	tcase_add_test(tc_intake, test_intake_stdin_metadata);
+	tcase_add_test(tc_intake, test_intake_poll_fails);
 	tcase_add_test(tc_intake, test_intake_stdin_closed);
 	tcase_add_test(tc_intake, test_intake_stdin_lost_meanwhile);
 	tcase_add_test(tc_intake, test_intake_errors);

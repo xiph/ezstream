@@ -41,12 +41,14 @@
 #include "sender_private.h"
 #include "status.h"
 #include "stream.h"
+#include "util.h"
 #include "xalloc.h"
 
 #define SENDER_PIECE_SIZE	4096
 #define SENDER_RETRY_S		5
 #define SENDER_STEP_MS		100
 #define SENDER_REPEAT_MS	1000
+#define SENDER_FATAL		(-2)
 
 /* The two clocks aren't read at the same instant. */
 #define SENDER_BLUR_MS		10
@@ -117,6 +119,7 @@ static long long
 		sender_silence_(const struct sender *, long long);
 static void	sender_connect_anew_(struct sender *, long long);
 static void	sender_start_track_(struct sender *, const char *, mdata_t);
+static void	sender_log_lost_(mdata_t);
 static int	sender_receive_track_(struct sender *, struct imsg *);
 static int	sender_receive_metadata_(struct sender *, struct imsg *);
 static int	sender_obey_(struct sender *, struct imsg *);
@@ -328,6 +331,15 @@ sender_start_track_(struct sender *s, const char *position, mdata_t md)
 		mdata_destroy(&md);
 }
 
+static void
+sender_log_lost_(mdata_t md)
+{
+	const char	*filename = NULL != md ? mdata_get_filename(md) : NULL;
+
+	log_error("%s: %s", NULL != filename ? filename : "standard input",
+	    strerror(EMFILE));
+}
+
 static int
 sender_receive_track_(struct sender *s, struct imsg *msg)
 {
@@ -351,6 +363,11 @@ sender_receive_track_(struct sender *s, struct imsg *msg)
 		return (-1);
 
 	fd = imsg_get_fd(msg);
+	if (0 > fd && SENDER_TRACK == imsg_get_type(msg)) {
+		sender_log_lost_(md);
+		mdata_destroy(&md);
+		return (SENDER_FATAL);
+	}
 	if (0 <= fd && 0 <= s->input) {
 		(void)close(fd);
 		mdata_destroy(&md);
@@ -407,6 +424,7 @@ sender_obey_(struct sender *s, struct imsg *msg)
 		s->has_told_wait = 0;
 	switch (imsg_get_type(msg)) {
 	case SENDER_TRACK:
+	case SENDER_GO_ON:
 		return (sender_receive_track_(s, msg));
 	case SENDER_METADATA:
 		return (sender_receive_metadata_(s, msg));
@@ -720,14 +738,15 @@ sender_act_(struct sender *s)
 static int
 sender_wait_(struct sender *s, struct pollfd *fds, int timeout)
 {
-	int	num;
+	const int	must_repeat = 0 < imsgbuf_queuelen(s->worker) &&
+			    (0 > timeout || SENDER_REPEAT_MS < timeout);
+	const int	num = sender_libc.poll(fds, 2,
+			    must_repeat ? SENDER_REPEAT_MS : timeout);
 
-	if (0 == imsgbuf_queuelen(s->worker) ||
-	    (0 <= timeout && SENDER_REPEAT_MS >= timeout))
-		return (sender_libc.poll(fds, 2, timeout));
-	num = sender_libc.poll(fds, 2, SENDER_REPEAT_MS);
+	if (0 > util_check_poll(num))
+		return (SENDER_FATAL);
 
-	return (0 == num ? -1 : num);
+	return (0 == num && must_repeat ? -1 : num);
 }
 
 /*
@@ -750,6 +769,8 @@ sender_loop_(struct sender *s)
 			sender_answer_(s, timeout);
 		sender_report_wait_(s, timeout);
 		num = sender_wait_(s, fds, timeout);
+		if (SENDER_FATAL == num)
+			return (1);
 		if (0 > num)
 			continue;
 		if (0 == num || (0 == timeout && 0 == fds[0].revents)) {
@@ -762,7 +783,8 @@ sender_loop_(struct sender *s)
 	}
 	if (0 == ret)
 		return (0);
-	log_error("the intake process sent an invalid message");
+	if (SENDER_FATAL != ret)
+		log_error("the intake process sent an invalid message");
 
 	return (1);
 }
@@ -771,8 +793,9 @@ int
 sender_compose_track(struct imsgbuf *channel, int fd, uint32_t most_silent,
     long long start, const char *position, mdata_t md)
 {
-	char	*data;
-	size_t	 len;
+	const enum sender_msg	 type = 0 > fd ? SENDER_GO_ON : SENDER_TRACK;
+	char			*data;
+	size_t			 len;
 
 	data = sender_pack_track_(start, position, md, &len);
 	if (SENDER_MSG_MAX < len) {
@@ -781,7 +804,7 @@ sender_compose_track(struct imsgbuf *channel, int fd, uint32_t most_silent,
 		xfree(data);
 		return (-1);
 	}
-	child_compose(channel, SENDER_TRACK, most_silent, fd, data, len);
+	child_compose(channel, type, most_silent, fd, data, len);
 	xfree(data);
 
 	return (0);

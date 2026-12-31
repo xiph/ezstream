@@ -637,6 +637,7 @@ intake_poll_(struct intake *s, int timeout)
 				    &s->programs.kinds[STREAMER_QUERY];
 	enum intake_result	 ret = INTAKE_OK;
 	size_t			 i;
+	int			 num_ready;
 
 	for (i = 0; i < num; i++) {
 		intake_watch_(&s->fds[i], s->streams[i].channel);
@@ -654,8 +655,11 @@ intake_poll_(struct intake *s, int timeout)
 	if (1 < num)
 		relay_limit(&s->relay, intake_raw_limit_(s, intake_now_()));
 	relay_watch(&s->relay, relay);
-	if (0 >= intake_libc.poll(s->fds, (nfds_t)INTAKE_NUM_FDS(num),
-	    timeout))
+	num_ready = intake_libc.poll(s->fds, (nfds_t)INTAKE_NUM_FDS(num),
+	    timeout);
+	if (0 > util_check_poll(num_ready))
+		return (INTAKE_INVALID);
+	if (0 >= num_ready)
 		return (INTAKE_OK);
 
 	intake_feed_(s, relay);

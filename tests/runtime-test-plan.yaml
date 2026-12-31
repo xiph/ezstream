@@ -3675,6 +3675,42 @@ scenarios:
           log_contains: ["execution error: '{dir}/meta.sh' artist: Too many
             open files"]
 
+  - id: limit-lowered
+    title: ezstream ends with an error if one of its processes may not open as
+      many files any more as it needs
+    refs: ["multi-output story 13"]
+    status: expected
+    files: {list.m3u: "three tracks"}
+    config: {notes: "as in several-streams, with one stream"}
+    run:
+      signals: "in the first track, the limit of 'ezstream: stream' is lowered
+        to the number of the descriptor with its track, so that it can't take
+        the next one"
+    expect:
+      exit: 1
+      log_contains: ["noise3.mp3: Too many open files"]
+      log_absent: ["invalid message", "late; going on without it"]
+    variants:
+      - id: several
+        config: {notes: "as in several-streams"}
+        run: {signals: "the same for the second stream"}
+      - id: copy
+        config: {notes: "a stream without an encoder"}
+      - id: programme
+        run:
+          signals: "the limit of 'ezstream: intake' is lowered to 4, and then
+            HUP"
+        expect: {log_contains: ["poll: Too many open files"]}
+      - id: programme-several
+        config: {notes: "as in several-streams"}
+        run:
+          signals: "the limit of 'ezstream: intake' is lowered to 4, and then
+            HUP"
+        expect: {log_contains: ["poll: Too many open files"]}
+      - id: worker
+        run: {signals: "the limit of 'ezstream: worker' is lowered to 3"}
+        expect: {log_contains: ["poll: Too many open files"]}
+
   - id: descriptors-on-their-way
     title: ezstream starts although the system refuses to pass descriptors on
       for a moment

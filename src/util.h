@@ -34,6 +34,7 @@ const char *
 int	util_open_std_fds(void);
 int	util_open_null(void);
 size_t	util_count_free_files(size_t);
+int	util_check_poll(int);
 int	util_write_pid_file(const char *);
 void	util_unlink_pid_file(void);
 void	util_remove_pid_file(void);

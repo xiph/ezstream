@@ -348,6 +348,38 @@ START_TEST(test_util_open_null)
 }
 END_TEST
 
+START_TEST(test_util_check_poll)
+{
+	const struct {
+		int		 num, error, ret;
+		const char	*logged;
+	}		cases[] = {
+		{ 1, EINVAL, 0, NULL },
+		{ 0, EINVAL, 0, NULL },
+		{ -1, EINTR, 0, NULL },
+		{ -1, EAGAIN, 0, NULL },
+		{ -1, EINVAL, -1, strerror(EMFILE) },
+		{ -1, ENOMEM, -1, strerror(ENOMEM) }
+	};
+	char		expected[256];
+	size_t		i;
+
+	hooks_capture_log();
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		errno = cases[i].error;
+		ck_assert_int_eq(util_check_poll(cases[i].num), cases[i].ret);
+		if (NULL == cases[i].logged) {
+			ck_assert_ptr_eq(hooks_logged(), NULL);
+			continue;
+		}
+		(void)snprintf(expected, sizeof(expected), "poll: %s",
+		    cases[i].logged);
+		ck_assert_str_eq(hooks_logged(), expected);
+		ck_assert_int_eq(hooks_logged_priority(), LOG_ERR);
+	}
+}
+END_TEST
+
 static int
 open_some_(const char *path, int flags, ...)
 {
@@ -1053,6 +1085,7 @@ util_suite(void)
 	tcase_add_test(tc_util, test_util_open_std_fds_error);
 	tcase_add_test(tc_util, test_util_open_null);
 	tcase_add_test(tc_util, test_util_count_free_files);
+	tcase_add_test(tc_util, test_util_check_poll);
 	tcase_add_test(tc_util, test_util_pid_file_lifetime);
 	tcase_add_test(tc_util, test_util_write_pid_file_errors);
 	tcase_add_test(tc_util, test_util_unlink_pid_file);

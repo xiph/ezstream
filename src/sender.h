@@ -25,10 +25,10 @@
 struct imsgbuf;
 
 /*
- * SENDER_TRACK with a descriptor is answered once, with SENDER_ENDED,
- * SENDER_REFUSED or SENDER_LOST. Without a descriptor, the stream goes on
- * reading standard input. The track says when it starts, and the answer when
- * the next one is due: in ms by CLOCK_MONOTONIC, or 0 if unknown.
+ * SENDER_TRACK is answered once, with SENDER_ENDED, SENDER_REFUSED or
+ * SENDER_LOST. With SENDER_GO_ON, the stream goes on reading standard input.
+ * The track says when it starts, and the answer when the next one is due: in ms
+ * by CLOCK_MONOTONIC, or 0 if unknown.
  *
  * The ID of SENDER_TRACK limits how many ms a stream may have been silent when
  * the track starts. After more, it connects anew, because libshout doesn't
@@ -42,6 +42,7 @@ struct imsgbuf;
  */
 enum sender_msg {
 	SENDER_TRACK,
+	SENDER_GO_ON,
 	SENDER_METADATA,
 	SENDER_SKIP,
 	SENDER_ASK,

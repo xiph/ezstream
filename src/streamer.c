@@ -684,6 +684,10 @@ streamer_wait_(struct child c[], struct pollfd fds[])
 		is_due = 0 == streamer_ms_left_();
 		ret = streamer_libc.poll(fds, (nfds_t)(num + 2),
 		    streamer_timeout_());
+		if (0 > util_check_poll(ret)) {
+			status = 1;
+			break;
+		}
 		if (0 == ret)
 			progress_check(&streamer_progress);
 		if (0 >= ret)

@@ -165,6 +165,8 @@ static int		num_forks;
 static int		num_channels;
 static int		num_passwords;
 static int		num_opens;
+static int		num_poll_errors;
+static int		poll_error;
 static int		open_error;
 static long		files_allowed;
 static struct imsgbuf	worker;
@@ -1242,6 +1244,42 @@ poll_quick_(struct pollfd *fds, nfds_t num, int timeout)
 {
 	return (poll(fds, num, 0 < timeout ? 1 + timeout / 100 : timeout));
 }
+
+static int
+poll_fail_(struct pollfd *fds, nfds_t num, int timeout)
+{
+	if (0 == num_poll_errors)
+		return (poll(fds, num, timeout));
+	num_poll_errors--;
+	errno = poll_error;
+
+	return (-1);
+}
+
+START_TEST(test_streamer_poll_fails)
+{
+	char	expected[128];
+
+	streamer_libc.poll = poll_fail_;
+	stream_does_("wait");
+	num_poll_errors = 1;
+	poll_error = EINVAL;
+	(void)snprintf(expected, sizeof(expected), "worker: 3: poll: %s\n",
+	    strerror(EMFILE));
+	expect_end_("wait", 1, expected);
+
+	num_poll_errors = 1;
+	poll_error = ENOMEM;
+	(void)snprintf(expected, sizeof(expected), "worker: 3: poll: %s\n",
+	    strerror(ENOMEM));
+	expect_end_("wait", 1, expected);
+
+	num_poll_errors = 3;
+	poll_error = EAGAIN;
+	expect_end_("exit 4", 4, "");
+	ck_assert_int_eq(num_poll_errors, 0);
+}
+END_TEST
 
 START_TEST(test_streamer_finished)
 {
@@ -2850,6 +2888,7 @@ streamer_suite(void)
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_dies);
 	tcase_add_test(tc_streamer, test_streamer_status);
+	tcase_add_test(tc_streamer, test_streamer_poll_fails);
 	tcase_add_test(tc_streamer, test_streamer_finished);
 	tcase_add_test(tc_streamer, test_streamer_finished_exactly);
 	tcase_add_test(tc_streamer, test_streamer_outlives_program);

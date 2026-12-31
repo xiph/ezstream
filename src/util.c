@@ -268,6 +268,17 @@ util_count_free_files(size_t max)
 }
 
 int
+util_check_poll(int num)
+{
+	if (0 <= num || EINTR == errno || EAGAIN == errno)
+		return (0);
+	/* By POSIX, there are more entries than the process may open files. */
+	log_syserr(ERROR, EINVAL == errno ? EMFILE : errno, "poll");
+
+	return (-1);
+}
+
+int
 util_write_pid_file(const char *path)
 {
 	int	 save_errno = 0;

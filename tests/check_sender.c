@@ -47,6 +47,7 @@
 #include "stream.h"
 #include "stream_private.h"
 #include "streamer.h"
+#include "xalloc.h"
 
 #include "hooks.h"
 #include "script.h"
@@ -79,7 +80,7 @@ static void	model_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
-	"?", "?", "?", "?", "connected", "ended", "refused", "lost",
+	"?", "?", "?", "?", "?", "connected", "ended", "refused", "lost",
 	"on time", "short"
 };
 static struct sender_libc	 saved_sender;
@@ -121,6 +122,7 @@ static int			 last_failure;
 static int			 metadata_error;
 static int			 read_errors;
 static int			 poll_errors;
+static int			 poll_error;
 static size_t			 read_most;
 static ssize_t			 last_read;
 static size_t			 num_read;
@@ -349,6 +351,24 @@ bad_(const char *what)
 }
 
 static void
+lose_track_(int has_tags)
+{
+	const char	head[] = "8 bytes.position";
+	mdata_t 	md = metadata_(NULL);
+	size_t		len;
+	char		*tail = mdata_pack(md, &len);
+	char		*data = xcalloc(sizeof(head) + len, 1);
+
+	memcpy(data, head, sizeof(head));
+	memcpy(data + sizeof(head), tail, len);
+	ck_assert_int_eq(imsg_compose(&peer, SENDER_TRACK, 0, 0, -1, data,
+	    sizeof(head) + (has_tags ? len : 0)), 1);
+	xfree(data);
+	xfree(tail);
+	mdata_destroy(&md);
+}
+
+static void
 hang_up_(void)
 {
 	(void)imsgbuf_flush(&peer);
@@ -400,6 +420,8 @@ act_(const char *what)
 		most_silent = (uint32_t)atol(arg);
 	else if (0 == strcmp(command, "step"))
 		wall += atol(arg);
+	else if (0 == strcmp(command, "lost"))
+		lose_track_(0 == strcmp(arg, "tags"));
 	else if (0 == strcmp(command, "bad"))
 		bad_(arg);
 	else if (0 == strcmp(command, "deafen"))
@@ -475,7 +497,7 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 	expect_poll_report_(&fds[1], timeout);
 	if (0 < poll_errors) {
 		poll_errors--;
-		errno = EINTR;
+		errno = poll_error;
 		return (-1);
 	}
 
@@ -1729,6 +1751,77 @@ START_TEST(test_sender_invalid)
 }
 END_TEST
 
+START_TEST(test_sender_track_lost)
+{
+	struct script_step	script[] = {
+		{ "connected", "play 100" },
+		{ "ended", "lost tags" },
+		{ NULL, NULL }
+	};
+	const char		format[] = CONNECTED "0 > play 100\n"
+	    "0 send 100 a\n0 < ended\n0 > %s\n0 log 3: %s: %s\n0 close\n"
+	    "0 log 6: exiting\n";
+	char			expected[1024];
+
+	(void)snprintf(expected, sizeof(expected), format, "lost tags",
+	    "/dir/file.ogg", strerror(EMFILE));
+	expect_(script, 1, expected);
+
+	tags[0] = tags[1] = tags[4] = NULL;
+	(void)snprintf(expected, sizeof(expected), format, "lost tags",
+	    "standard input", strerror(EMFILE));
+	expect_(script, 1, expected);
+	script[1].what = "lost";
+	(void)snprintf(expected, sizeof(expected), format, "lost",
+	    "standard input", strerror(EMFILE));
+	expect_(script, 1, expected);
+}
+END_TEST
+
+START_TEST(test_sender_goes_on_with_nothing)
+{
+	const struct script_step	script[] = {
+		{ "connected", "again" },
+		{ "500", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	expect_(script, 0, CONNECTED "0 > again\n500 > hang-up\n500 close\n"
+	    "500 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_poll_fails)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 100" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct {
+		int	error, reason;
+	}				fatal[] = {
+		{ EINVAL, EMFILE }, { ENOMEM, ENOMEM }
+	};
+	char				expected[1024];
+	size_t				i;
+
+	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++) {
+		poll_errors = 1;
+		poll_error = fatal[i].error;
+		(void)snprintf(expected, sizeof(expected), "0 open\n"
+		    "0 log 5: connected: http://localhost:8000/m\n"
+		    "0 log 3: poll: %s\n0 close\n0 log 6: exiting\n"
+		    "0 < connected\n", strerror(fatal[i].reason));
+		expect_(script, 1, expected);
+	}
+	poll_errors = 2;
+	poll_error = EAGAIN;
+	expect_(script, 0, CONNECTED "0 > play 100\n0 send 100 a\n0 < ended\n"
+	    "0 > hang-up\n0 close\n0 log 6: exiting\n");
+}
+END_TEST
+
 START_TEST(test_sender_hang_up)
 {
 	const struct script_step	script[] = {
@@ -2684,6 +2777,9 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_never_connects);
 	tcase_add_test(tc_sender, test_sender_long_names);
 	tcase_add_test(tc_sender, test_sender_invalid);
+	tcase_add_test(tc_sender, test_sender_track_lost);
+	tcase_add_test(tc_sender, test_sender_goes_on_with_nothing);
+	tcase_add_test(tc_sender, test_sender_poll_fails);
 	tcase_add_test(tc_sender, test_sender_hang_up);
 	tcase_add_test(tc_sender, test_sender_read_fails);
 	tcase_add_test(tc_sender, test_sender_status);
@@ -2756,6 +2852,7 @@ setup_checked(void)
 	first_failure = last_failure = 0;
 	metadata_error = SHOUTERR_SUCCESS;
 	read_errors = poll_errors = 0;
+	poll_error = EINTR;
 	read_most = SIZE_MAX;
 	num_made = 0;
 	most_held = 0;
