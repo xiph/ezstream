@@ -791,8 +791,12 @@ intake_ms_until_question_(const struct intake *s)
 static void
 intake_go_on_without_(struct intake *s, size_t i)
 {
-	log_warning("stream: %s: late; going on without it",
-	    s->streams[i].name);
+	if (s->is_live)
+		log_warning("stream: %s: too far behind the input",
+		    s->streams[i].name);
+	else
+		log_warning("stream: %s: late; going on without it",
+		    s->streams[i].name);
 	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
 	s->streams[i].track.ends_at = INTAKE_END_UNKNOWN;
 	intake_note_absence_(s, &s->streams[i]);

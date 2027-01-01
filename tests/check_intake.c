@@ -7173,6 +7173,8 @@ use_live_(const char *kinds)
 			    " command: " mark "encoder\n"
 #define TOO_EARLY	" before the end of standard input: decoder\n"
 
+#define BEHIND(name)	" log 4: stream: " name ": too far behind the input\n"
+
 START_TEST(test_intake_live)
 {
 	const struct script_step	one[] = {
@@ -7292,7 +7294,7 @@ START_TEST(test_intake_live_stuck)
 	use_live_("f");
 	hides_raw_audio = 1;
 	run_through_(steps);
-	expect_part_("\n11100" LATE(CFG_DEFAULT) "11100 encoder input ends\n"
+	expect_part_("\n11100" BEHIND(CFG_DEFAULT) "11100 encoder input ends\n"
 	    "11100 < skip\n15000 > decoder writes\n16000 > ended empty\n"
 	    ENCODE_LIVE(16000, "", "-") "16000 log 4: stream: " CFG_DEFAULT
 	    ": up after 4.9 seconds\n16000 < live - e\n");
@@ -7300,7 +7302,7 @@ START_TEST(test_intake_live_stuck)
 	use_live_("ff");
 	run_through_(next_to_waiting);
 	expect_nowhere_("cutting the rest");
-	ck_assert_int_eq(count_("late; going on"), 2);
+	ck_assert_int_eq(count_("too far behind the input"), 2);
 }
 END_TEST
 
@@ -7324,8 +7326,8 @@ START_TEST(test_intake_live_full)
 	relay_libc.write = write_much_;
 	run_through_(steps);
 	expect_part_("\n30 > decoder writes 1\n40 > decoder writes 1\n40"
-	    LATE(CFG_DEFAULT) "40 encoder input ends\n40 < skip\n");
-	ck_assert_int_eq(count_("late; going on"), 1);
+	    BEHIND(CFG_DEFAULT) "40 encoder input ends\n40 < skip\n");
+	ck_assert_int_eq(count_("too far behind the input"), 1);
 }
 END_TEST
 
@@ -9041,7 +9043,7 @@ live_log_(int priority, const char *fmt, va_list ap)
 		live.num_unlogged_crashes--;
 	live_expect_(NULL == strstr(fmt, "cutting the rest") &&
 	    NULL == strstr(fmt, "waiting for the next"), "it is no track");
-	if (0 != strcmp(fmt, "stream: %s: late; going on without it"))
+	if (0 != strcmp(fmt, "stream: %s: too far behind the input"))
 		return;
 	name = strstr(script_trace() + strlen(script_trace()) - 48,
 	    "stream: second");
