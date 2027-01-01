@@ -183,8 +183,13 @@ END_TEST
 
 START_TEST(test_decoder_validate_stdin)
 {
+	const char	*placeholders[] = {
+		"test " PLACEHOLDER_METADATA, "test " PLACEHOLDER_ARTIST,
+		"test " PLACEHOLDER_ALBUM, "test " PLACEHOLDER_TITLE
+	};
 	cfg_decoder_t	 dec = cfg_decoder_list_get(decoders, "a");
 	const char	*errstr = NULL;
+	size_t		 i;
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),
 	    0);
@@ -196,9 +201,18 @@ START_TEST(test_decoder_validate_stdin)
 	ck_assert_str_eq(errstr,
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
-	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
-	    PLACEHOLDER_METADATA, NULL), 0);
-	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), 0);
+	for (i = 0; i < sizeof(placeholders) / sizeof(placeholders[0]); i++) {
+		ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
+		    placeholders[i], NULL), 0);
+		ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
+		errstr = NULL;
+		ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr),
+		    -1);
+		ck_assert_str_eq(errstr, "metadata placeholders cannot be used "
+		    "when reading standard input");
+	}
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),
+	    0);
 
 	dec = cfg_decoder_list_get(decoders, "b");
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),

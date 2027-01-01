@@ -47,6 +47,17 @@ static const struct cfg_field	 cfg_decoder_field[] = {
 };
 const struct cfg_fields	 cfg_decoder_fields = CFG_FIELDS(cfg_decoder_field);
 
+static int	cfg_decoder_uses_metadata_(const struct cfg_decoder *);
+
+static int
+cfg_decoder_uses_metadata_(const struct cfg_decoder *d)
+{
+	return (NULL != strstr(d->program, PLACEHOLDER_METADATA) ||
+	    NULL != strstr(d->program, PLACEHOLDER_ARTIST) ||
+	    NULL != strstr(d->program, PLACEHOLDER_ALBUM) ||
+	    NULL != strstr(d->program, PLACEHOLDER_TITLE));
+}
+
 struct cfg_decoder_list *
 cfg_decoder_list_create(void)
 {
@@ -294,6 +305,12 @@ cfg_decoder_validate(struct cfg_decoder *d, struct cfg_decoder_list *dl,
 	if (NULL != strstr(d->program, PLACEHOLDER_TRACK)) {
 		if (errstrp)
 			*errstrp = "no file extensions registered";
+		return (-1);
+	}
+	if (cfg_decoder_uses_metadata_(d)) {
+		if (errstrp)
+			*errstrp = "metadata placeholders cannot be used "
+			    "when reading standard input";
 		return (-1);
 	}
 	if (d != cfg_decoder_list_findstdin(dl)) {

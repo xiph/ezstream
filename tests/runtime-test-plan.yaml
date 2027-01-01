@@ -485,6 +485,9 @@ scenarios:
       log_count: {"ezstream.xml\\[.*\\]: decoder \\(E\\): another decoder already reads standard input": 1}
       server: "no connection"
     variants:
+      - id: decoder-metadata
+        config: "only one decoder, without <file_ext>, whose command has @t@"
+        expect: {log_count: {"ezstream.xml\\[.*\\]: decoder \\(D\\): metadata placeholders cannot be used when reading standard input": 1}}
       - id: encoder-reads-files
         config: "the second encoder has a <file_ext>"
         expect: {log_count: {"stream: two: encoder \\(Files\\): reads files, not standard input": 1}}
