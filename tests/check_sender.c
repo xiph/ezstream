@@ -121,6 +121,8 @@ static int			 first_failure;
 static int			 last_failure;
 static int			 other_failure;
 static int			 open_has_failed;
+static const long		*open_lasts;
+static int			 is_known_to_hang;
 static int			 cause;
 static int			 metadata_error;
 static int			 read_errors;
@@ -208,13 +210,13 @@ expect_poll_report_(const struct pollfd *input, int timeout)
 }
 
 static int
-open_fake_(shout_t *shout)
+open_since_(long began)
 {
-	(void)shout;
-	expect_report_(open_has_failed ? INT_MAX : 0, SERVER);
+	expect_report_(is_known_to_hang ? INT_MAX : 0, SERVER);
 	num_opens++;
 	open_has_failed = other_failure == num_opens ||
 	    (first_failure <= num_opens && num_opens <= last_failure);
+	is_known_to_hang = open_has_failed && 10000 <= script_now() - began;
 	if (open_has_failed) {
 		script_note("open fails");
 		cause = SHOUTERR_NOCONNECT;
@@ -225,6 +227,18 @@ open_fake_(shout_t *shout)
 	heard = 0;
 
 	return (SHOUTERR_SUCCESS);
+}
+
+static int
+open_fake_(shout_t *shout)
+{
+	const long	began = script_now();
+
+	(void)shout;
+	if (NULL != open_lasts)
+		script_pass(open_lasts[num_opens]);
+
+	return (open_since_(began));
 }
 
 static int
@@ -660,6 +674,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	num_titles = 0;
 	num_opens = 0;
 	open_has_failed = 0;
+	is_known_to_hang = 0;
 	num_read = 0;
 	start = 0;
 	most_silent = 0;
@@ -2040,6 +2055,33 @@ START_TEST(test_sender_connects_late)
 }
 END_TEST
 
+START_TEST(test_sender_unanswered)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 4096" },
+		{ "connected", "hang-up" },
+		{ NULL, NULL }
+	};
+	const long		after_refusal[] = {
+		0, 10000, 9999, 13000, 0, 10000, 10000, 9999
+	};
+	const long		from_the_start[] = {
+		10000, 0, 9999, 9999, 10000, 9999, 0, 9999
+	};
+
+	first_failure = 1;
+	last_failure = 6;
+	fail_at = 1;
+	open_lasts = after_refusal;
+	ck_assert_int_eq(run_with_(&other_end, script), 0);
+	ck_assert_int_eq(num_opens, 8);
+
+	open_lasts = from_the_start;
+	ck_assert_int_eq(run_with_(&other_end, script), 0);
+	ck_assert_int_eq(num_opens, 8);
+}
+END_TEST
+
 START_TEST(test_sender_long_names)
 {
 	const struct script_step	script[] = {
@@ -2937,8 +2979,10 @@ model_put_off_open_(long ms)
 static int
 model_open_(shout_t *shout)
 {
-	int	ret;
+	const long	began = script_now();
+	int		ret;
 
+	(void)shout;
 	if (0 <= model.next_open) {
 		model_expect_(script_now() == model.next_open,
 		    "an attempt at the wrong time");
@@ -2949,7 +2993,7 @@ model_open_(shout_t *shout)
 		    model.may_be_cut, "it connects for nothing");
 	model_call_();
 	first_failure = script_now() < model.down_until ? 0 : INT_MAX;
-	ret = open_fake_(shout);
+	ret = open_since_(began);
 	model.must_open = model.is_webm_cut = model.may_be_cut = 0;
 	model.sent = 0;
 	model.active_at = script_now();
@@ -3176,6 +3220,7 @@ sender_suite(void)
 	    NUM_CONTAINERS);
 	tcase_add_test(tc_sender, test_sender_never_connects);
 	tcase_add_test(tc_sender, test_sender_connects_late);
+	tcase_add_test(tc_sender, test_sender_unanswered);
 	tcase_add_test(tc_sender, test_sender_long_names);
 	tcase_add_test(tc_sender, test_sender_invalid);
 	tcase_add_test(tc_sender, test_sender_track_lost);
@@ -3252,6 +3297,7 @@ setup_checked(void)
 	first_time = 0;
 	told = NULL;
 	first_failure = last_failure = other_failure = 0;
+	open_lasts = NULL;
 	metadata_error = SHOUTERR_SUCCESS;
 	read_errors = poll_errors = 0;
 	poll_error = EINTR;

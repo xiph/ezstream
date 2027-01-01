@@ -3815,6 +3815,22 @@ scenarios:
             "stream: default: up after .* seconds": 1}
           duration_s: "the second attempt comes 5 s after the first one"
           server: "its only data connection receives exactly {media:A.ogg}"
+      - id: refused-then-unanswered
+        files: {list.m3u: "{media:A.ogg}\n"}
+        config:
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+        run:
+          server: "not listening"
+          actions:
+            - {after_log: "connect: .*Couldn't connect", start_server: "on the
+                same port; it accepts connections and never answers"}
+            - {after_log: "still waiting for server", signal: TERM}
+        expect:
+          exit: 0
+          log_count: {"stream: default: connect: .*Couldn't connect": 1,
+            "still waiting for server http://": 1}
+          duration_s: "about 15: the second attempt comes after 5 s, and the
+            warning 10 s later"
       - id: server-returns
         files: {list.m3u: "{media:tone10.ogg}\n{media:A.ogg}\n"}
         config:

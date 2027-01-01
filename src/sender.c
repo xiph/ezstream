@@ -101,6 +101,7 @@ struct sender {
 	int		 pause;
 	struct timespec  next_attempt;
 	long long	 num_reminders;
+	int		 is_known_to_hang;
 	long long	 active_at;
 	int		 is_within_matroska;
 
@@ -151,6 +152,7 @@ static void	sender_begin_(struct sender *);
 static void	sender_send_piece_(struct sender *);
 static void	sender_note_connection_(struct sender *);
 static int	sender_gives_up_(const struct sender *);
+static int	sender_open_(struct sender *);
 static int	sender_connect_(struct sender *);
 static int	sender_next_pause_(const struct sender *);
 static void	sender_remind_(struct sender *);
@@ -687,10 +689,22 @@ sender_gives_up_(const struct sender *s)
 }
 
 static int
+sender_open_(struct sender *s)
+{
+	const long long begun = sender_now_();
+	const int	ret = stream_connect(s->stream);
+
+	s->is_known_to_hang = 0 > ret &&
+	    PROGRESS_PATIENCE_MS <= sender_now_() - begun;
+
+	return (ret);
+}
+
+static int
 sender_connect_(struct sender *s)
 {
 	sender_report_(s, 0, "server ", s->server);
-	if (0 == stream_connect(s->stream)) {
+	if (0 == sender_open_(s)) {
 		log_notice("connected: %s", s->server);
 		sender_note_connection_(s);
 		return (0);
@@ -745,7 +759,7 @@ sender_reconnect_(struct sender *s)
 		    s->attempts);
 
 	stream_disconnect(s->stream);
-	if (0 == stream_connect(s->stream)) {
+	if (0 == sender_open_(s)) {
 		log_debug("reconnect: %s: success", host);
 		sender_note_connection_(s);
 		return (1);
@@ -827,10 +841,7 @@ sender_answer_(struct sender *s, int timeout)
 static void
 sender_report_call_(struct sender *s)
 {
-	const int	is_known_to_be_away = !s->connected &&
-			    0 < s->attempts;
-
-	if (is_known_to_be_away)
+	if (s->is_known_to_hang)
 		sender_report_(s, INT_MAX, "server ", s->server);
 	else
 		sender_report_server_(s);
