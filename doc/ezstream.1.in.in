@@ -329,13 +329,16 @@ A configuration file may contain multiple named stream configurations.
 All of them are started, each for its own server or mountpoint.
 Streams with the same intake stream the same tracks at the same time.
 .Pp
-Streams can only share standard input if they reencode it, see
-.Sx LIVE INPUT .
-Any other one with the same intake is ignored with a warning.
-.Pp
 The main stream is the one with the name
 .Ar default ,
 or the first one if none has that name.
+.Pp
+Streams can only share standard input if they reencode it, see
+.Sx LIVE INPUT .
+The first stream with that intake decides, and the main stream always counts as
+the first.
+If it reencodes, streams that do not are ignored with a warning, otherwise all
+others are.
 .El
 .Ss Stream block
 .Bl -tag -width -Ds
@@ -784,6 +787,8 @@ With a decoder that has no
 .Sy \&<file_ext\ /\&>
 elements, standard input is decoded once and reencoded for each stream that has
 an encoder.
+If only some streams have one, the first one decides, see
+.Sx Streams block .
 There can be only one such decoder.
 .Pp
 The input must arrive as fast as it plays, and
