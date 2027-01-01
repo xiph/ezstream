@@ -1624,7 +1624,7 @@ scenarios:
           back at once"}
         expect:
           exit: 0
-          log_contains: ["stream: default: back after "]
+          log_contains: ["stream: default: up after "]
           server: "the first one gets the second track again from the present
             moment on, with new headers: by its pitch and its arrival, the sound
             is less than 0.5 s off its place"
@@ -1636,7 +1636,7 @@ scenarios:
           second track, and is back at once"}
         expect:
           exit: 0
-          log_contains: ["stream: opus: back after ", "stream: mp3: back after "]
+          log_contains: ["stream: opus: up after ", "stream: mp3: up after "]
           server: "as above, for both streams of the second server"
       - id: rejoin-next-to-copy
         config: "a copy of the file, and one of the encoders from real-encoders,
@@ -1646,7 +1646,7 @@ scenarios:
           and is back at once"}
         expect:
           exit: 0
-          log_contains: ["stream: vorbis: back after "]
+          log_contains: ["stream: vorbis: up after "]
           server: "as in rejoin, for the second server, although nobody else
             needs the decoder"
       - id: rejoin-8-khz
@@ -1656,7 +1656,7 @@ scenarios:
           track, and is back at once"}
         expect:
           exit: 0
-          log_contains: ["stream: mp3: back after "]
+          log_contains: ["stream: mp3: up after "]
           server: "as above, for the second server. About 0.4 s off, because
             LAME adds 0.2 s to the track that tells the byte rate"
           notes: "besides, MP3 delays the sound by 0.14 s in every track"
@@ -1769,7 +1769,7 @@ scenarios:
             Icecast does with its shipped configuration"
         expect:
           exit: 0
-          log_count: {"connecting anew": 1, "stream: default: back after": 1}
+          log_count: {"connecting anew": 1, "stream: default: up after": 1}
           server: "the first one's connection for the second track receives
             exactly {media:tone4.ogg}, in sync with the second one, whose only
             connection receives exactly both tracks"
@@ -1918,7 +1918,7 @@ scenarios:
           exit: 0
           log_count: {"streaming: ": 2}
           log_contains: ["stream: two: late; going on without it",
-            "stream: two: back after "]
+            "stream: two: up after "]
           server: "the first compares with a control run as in
             connection-lost-for-good. The second one is back at least twice, and
             at least 8 s lie between two returns"
@@ -1934,7 +1934,7 @@ scenarios:
         expect:
           exit: 0
           log_count: {"running command: .*/enc.sh two": 4,
-            "stream: two: back after ": 2}
+            "stream: two: up after ": 2}
           notes: "one for each track, one at once, and one 8 s later.
             Multi-output story 15 logs all of it as one outage"
       - id: server-reads-again
@@ -1946,7 +1946,7 @@ scenarios:
           exit: 0
           log_count: {"streaming: ": 4,
             "stream: two: late; going on without it": 1,
-            "stream: two: back after ": 1,
+            "stream: two: up after ": 1,
             "running command: .*/enc.sh two": 4}
           server: "the first compares with a control run as in
             server-stops-reading. The second receives, on one connection, the
@@ -2221,7 +2221,7 @@ scenarios:
         expect:
           exit: 0
           log_count: {"streaming: ": 3, "late; going on without it": 0,
-            "stream: default: back after ": 1, "stream: three: back after ": 1,
+            "stream: default: up after ": 1, "stream: three: up after ": 1,
             "waiting for the next track": 0}
           server: "the second one receives all three tracks. The first one
             receives exactly the second and the third track on one new
@@ -3982,7 +3982,7 @@ scenarios:
           limits: "as many open files as ezstream names"
         expect:
           exit: 0
-          log_contains: ["stream: s2: back after"]
+          log_contains: ["stream: s2: up after"]
           log_absent: ["open files"]
 
   - id: startup-failures

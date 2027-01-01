@@ -67,6 +67,7 @@
 
 /* By default, Icecast drops a source that is silent for 10 s. */
 #define INTAKE_SILENCE_MS	9000
+#define INTAKE_FAILING_MS	10000
 
 /* 8 channels, 32 bit, 192 kHz: anything above must be video. */
 #define INTAKE_RATE_MAX		(8 * 4 * 192000)
@@ -124,7 +125,6 @@ struct intake_stream {
 	int		 is_connected;
 	int		 has_gone;
 
-	int		 is_new;
 	int		 has_track;
 	int		 is_waited_for;
 	int		 is_skipped;
@@ -133,6 +133,8 @@ struct intake_stream {
 
 	long long	 away_since;
 	long long	 may_join_at;
+	long long	 joined_at;
+	long long	 failed_since;
 
 	struct intake_stream_track	 track;
 };
@@ -200,6 +202,7 @@ static int	intake_is_left_out_(const struct intake_stream *);
 static int	intake_can_play_(const struct intake_stream *);
 static void	intake_skip_(struct intake_stream *);
 static void	intake_note_absence_(struct intake *, struct intake_stream *);
+static void	intake_note_failure_(struct intake *, struct intake_stream *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
@@ -243,6 +246,8 @@ static int	intake_can_start_late_(const struct intake *,
 static int	intake_can_join_(const struct intake *,
 		    struct intake_stream *, long long);
 static void	intake_start_late_(struct intake *, struct intake_stream *);
+static int	intake_awaits_cause_(struct intake *, size_t, long long);
+static int	intake_no_encoder_works_(struct intake *);
 static void	intake_join_(struct intake *, size_t, long long);
 static void	intake_move_join_on_(struct intake *, size_t);
 static enum intake_result
@@ -442,6 +447,14 @@ intake_note_absence_(struct intake *s, struct intake_stream *stream)
 }
 
 static void
+intake_note_failure_(struct intake *s, struct intake_stream *stream)
+{
+	if (0 == stream->failed_since)
+		stream->failed_since = intake_now_();
+	intake_note_absence_(s, stream);
+}
+
+static void
 intake_take_signal_(struct intake *s, int sig)
 {
 	size_t	i;
@@ -567,6 +580,8 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	case SENDER_ENDED:
 		s->stdin_ended = s->copies_stdin;
 		stream->track.has_played_all = !stream->is_skipped;
+		if (s->is_live && !stream->is_skipped)
+			intake_note_failure_(s, stream);
 		break;
 	case SENDER_REFUSED:
 		s->track.has_failed = 1;
@@ -575,6 +590,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		stream->is_connected = 0;
 		stream->track.needs_raw_audio = 0;
 		stream->track.was_lost = 1;
+		stream->failed_since = 0;
 		intake_note_absence_(s, stream);
 		break;
 	default:
@@ -909,8 +925,6 @@ intake_why_not_(const struct intake *s, const struct intake_stream *stream,
 		return ("its encoder has failed");
 	if (!intake_gets_raw_audio_(stream))
 		return ("it gets no raw audio");
-	if (s->is_live)
-		return (NULL);
 	if (s->rate.is_mixed)
 		return ("tracks have different byte rates");
 	if (0 == rate_per_second(&s->rate))
@@ -955,6 +969,9 @@ intake_can_join_(const struct intake *s, struct intake_stream *stream,
 	if (!s->track.has_started || intake_is_over_(s) ||
 	    !stream->is_connected || stream->has_track)
 		return (0);
+	if (s->is_live)
+		return (!stream->track.has_no_encoder &&
+		    relay_is_reading(&s->relay));
 	if (intake_can_start_late_(s, stream, now))
 		return (1);
 	why_not = intake_why_not_(s, stream, now);
@@ -1006,13 +1023,54 @@ intake_join_(struct intake *s, size_t i, long long now)
 	    s->track.start + rate_ms_at(&s->rate, position));
 }
 
+/* The log tells why an encoder has failed before another one starts. */
+static int
+intake_awaits_cause_(struct intake *s, size_t i, long long now)
+{
+	struct program	*const encoder =
+			    &s->programs.kinds[STREAMER_ENCODER + i];
+
+	if (0 == s->streams[i].failed_since)
+		return (0);
+	if (PROGRAM_RUNNING == encoder->state &&
+	    INTAKE_PATIENCE_S * 1000 <= now - s->streams[i].away_since) {
+		log_warning("encoder stopped writing before the end of %s: %s",
+		    intake_track_name_(s), encoder->command);
+		program_forget(encoder);
+	}
+
+	return (PROGRAM_NONE != encoder->state);
+}
+
+static int
+intake_no_encoder_works_(struct intake *s)
+{
+	const long long 	 now = intake_now_();
+	struct intake_stream	*stream;
+	long long		 since = 0;
+	size_t			 i, num = 0;
+
+	for (i = 0; i < s->num_streams; i++) {
+		stream = &s->streams[i];
+		if (stream->has_track &&
+		    INTAKE_AT_ONCE_MS <= now - stream->joined_at)
+			stream->failed_since = 0;
+		num += 0 != stream->failed_since && !stream->has_track &&
+		    !stream->track.is_joining;
+		if (since < stream->failed_since)
+			since = stream->failed_since;
+	}
+
+	return (num == s->num_streams && INTAKE_FAILING_MS <= now - since);
+}
+
 static void
 intake_move_join_on_(struct intake *s, size_t i)
 {
 	struct intake_stream	*const stream = &s->streams[i];
 	long long		 now;
 
-	if (0 == stream->away_since && !stream->is_new)
+	if (0 == stream->away_since && !s->is_live)
 		return;
 	now = intake_now_();
 	if (stream->track.is_joining) {
@@ -1021,11 +1079,17 @@ intake_move_join_on_(struct intake *s, size_t i)
 			intake_join_(s, i, now);
 		return;
 	}
-	if (!intake_can_join_(s, stream, now) || now < stream->may_join_at ||
+	if (s->is_live && stream->track.has_no_encoder) {
+		stream->track.has_no_encoder = 0;
+		intake_note_failure_(s, stream);
+	}
+	if (!intake_can_join_(s, stream, now) ||
+	    intake_awaits_cause_(s, i, now) || now < stream->may_join_at ||
 	    program_is_asking(&s->programs))
 		return;
-	if (!stream->is_new)
+	if (!s->is_live || 0 != stream->joined_at)
 		stream->may_join_at = now + INTAKE_PAUSE_MS;
+	stream->joined_at = now;
 	if (NULL == stream->encoder) {
 		intake_open_copy_(s, stream, mdata_get_filename(s->track.md));
 		if (0 <= stream->track.fd)
@@ -1062,6 +1126,11 @@ intake_turn_(struct intake *s, int timeout)
 	if (INTAKE_OK == ret && intake_leaves_late_out_(s) &&
 	    s->track.has_started)
 		intake_check_ended_(s, intake_track_name_(s));
+	if (INTAKE_OK == ret && s->is_live && s->track.has_started &&
+	    intake_no_encoder_works_(s)) {
+		log_error("no encoder works; giving up");
+		ret = INTAKE_FAILED;
+	}
 
 	return (ret);
 }
@@ -1652,7 +1721,7 @@ static void
 intake_note_return_(struct intake_stream *stream)
 {
 	if (0 != stream->away_since)
-		log_warning("stream: %s: back after %.1f seconds",
+		log_warning("stream: %s: up after %.1f seconds",
 		    stream->name,
 		    (double)(intake_now_() - stream->away_since) / 1000);
 	stream->away_since = 0;
@@ -1705,7 +1774,6 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start)
 		return (-1);
 	}
 	intake_note_return_(stream);
-	stream->is_new = 0;
 	stream->has_track = 1;
 	stream->is_waited_for = 1;
 	stream->needs_title = 0;
@@ -2113,11 +2181,8 @@ static enum intake_result
 intake_play_live_(struct intake *s)
 {
 	enum intake_result	ret;
-	size_t			i;
 
 	s->track.md = mdata_create();
-	for (i = 0; i < s->num_streams; i++)
-		s->streams[i].is_new = 1;
 	ret = intake_decode_live_(s);
 	if (INTAKE_OK == ret)
 		ret = intake_describe_live_(s);
