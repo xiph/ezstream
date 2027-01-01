@@ -2453,5 +2453,5 @@ intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 	xfree(s->streams);
 	xfree(s);
 
-	return (INTAKE_FAILED == ret || INTAKE_INVALID == ret);
+	return (INTAKE_INVALID == ret);
 }

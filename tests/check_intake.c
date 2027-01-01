@@ -85,6 +85,7 @@
 #define ENDED(ms)	#ms " > ended\n"
 #define START		"0 > connected\n"
 #define GOODBYE(ms)	#ms " < end\n" #ms " > hang-up\n"
+#define GAVE_UP		2
 #define DECODE(ms, n)	#ms " decode " n "\n" #ms " log 6: running command:" \
 			    " decoder\n"
 #define ENCODE(ms, n)	#ms " encode " n "\n" #ms " log 6: running command:" \
@@ -1354,8 +1355,11 @@ run_(const struct script_step *steps)
 	const int	ret = run_with_(&other_end, steps);
 
 	ck_assert_int_eq(open_fds_(), num_fds);
+	if (1 != finished_status)
+		return (ret);
+	ck_assert_int_eq(ret, 0);
 
-	return (ret);
+	return (GAVE_UP);
 }
 
 static void
@@ -1625,20 +1629,20 @@ START_TEST(test_intake_nothing_to_play)
 	};
 
 	write_list_("");
-	expect_(later, 1, START "0 log 4: " LIST ": playlist empty\n"
+	expect_(later, GAVE_UP, START "0 log 4: " LIST ": playlist empty\n"
 	    "0 log 3: " LIST ": nothing to stream; giving up\n0 < end\n"
 	    "0 > nothing\n700 > USR1\n700" NO_TRACK "800 > hang-up\n");
-	expect_(steps, 1, START "0 log 4: " LIST ": playlist empty\n"
+	expect_(steps, GAVE_UP, START "0 log 4: " LIST ": playlist empty\n"
 	    "0 log 3: " LIST ": nothing to stream; giving up\n" GOODBYE(0));
 	ck_assert_int_eq(unlink(LIST), 0);
-	expect_(steps, 1, START "0 log 3: " LIST
+	expect_(steps, GAVE_UP, START "0 log 3: " LIST
 	    ": No such file or directory\n" GOODBYE(0));
 	use_("program", "/some/pick", "no");
-	expect_(steps, 1, START "0 pick\n0 log 3: /some/pick: output read"
+	expect_(steps, GAVE_UP, START "0 pick\n0 log 3: /some/pick: output read"
 	    " error: EOF\n0 log 3: /some/pick: nothing to stream; giving up"
 	    "\n" GOODBYE(0));
 	picks = NULL;
-	expect_(steps, 1, START "0 pick\n0 log 3: /some/pick: nothing to"
+	expect_(steps, GAVE_UP, START "0 pick\n0 log 3: /some/pick: nothing to"
 	    " stream; giving up\n" GOODBYE(0));
 }
 END_TEST
@@ -1656,8 +1660,9 @@ START_TEST(test_intake_playlist_program)
 
 	use_("program", "/some/pick", "no");
 	picks = "ab";
-	expect_(steps, 1, START "0 pick\n" TRACK(0, "pick", "a") "0 > HUP\n"
-	    "0 > ended\n0" REREAD "0 pick\n" TRACK(0, "pick", "b") ENDED(0)
+	expect_(steps, GAVE_UP, START "0 pick\n" TRACK(0, "pick", "a")
+	    "0 > HUP\n0 > ended\n0" REREAD "0 pick\n"
+	    TRACK(0, "pick", "b") ENDED(0)
 	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
 	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
 	    "0 log 3: /some/pick: nothing to stream; giving up\n" GOODBYE(0));
@@ -2143,7 +2148,7 @@ START_TEST(test_intake_hup_removed)
 	};
 
 	write_list_("ab");
-	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > list b\n"
+	expect_(steps, GAVE_UP, START TRACK(0, "   1/2   ", "a") "0 > list b\n"
 	    "0 > HUP\n0 > ended\n0" REREAD "0 log 5: rereading playlist\n"
 	    "0 log 5: " FILE_A ": no longer in playlist; starting from the"
 	    " top\n" TRACK(0, "   1/1   ", "b") "0 > no list\n0 > HUP\n"
@@ -2512,7 +2517,7 @@ START_TEST(test_intake_errors)
 	refuses = STREAMER_DECODER;
 	use_("file", FILE_A, "no");
 	log_set_verbosity(1);
-	ck_assert_int_eq(run_(never), 1);
+	ck_assert_int_eq(run_(never), GAVE_UP);
 	trace = script_trace();
 	for (num = 0; NULL != (trace = strstr(trace, "0 decode "));
 	    trace++)
@@ -2524,7 +2529,7 @@ START_TEST(test_intake_errors)
 	use_("stdin", "ignored", "no");
 	use_queries_(NULL, 0);
 	failed_query = -1;
-	ck_assert_int_eq(run_(never), 1);
+	ck_assert_int_eq(run_(never), GAVE_UP);
 	ck_assert_int_eq(num_queries, 101);
 	ck_assert_ptr_ne(strstr(script_trace(), GOODBYE(0)), NULL);
 }
@@ -2548,7 +2553,7 @@ START_TEST(test_intake_gives_up_while_playing)
 	use_queries_(NULL, 0);
 	failed_query = 2;
 	fails_on = 1;
-	ck_assert_int_eq(run_(steps), 1);
+	ck_assert_int_eq(run_(steps), GAVE_UP);
 	ck_assert_int_eq(num_queries, 102);
 	ck_assert_int_eq(strncmp(script_trace(), expected, strlen(expected)),
 	    0);
@@ -2631,7 +2636,7 @@ START_TEST(test_intake_refused)
 			steps[i].what = "connected";
 		}
 	}
-	ck_assert_int_eq(run_(steps), 1);
+	ck_assert_int_eq(run_(steps), GAVE_UP);
 	trace = script_trace();
 	for (num = 0; NULL != (trace = strstr(trace, "< track")); trace++)
 		num++;
@@ -2726,7 +2731,7 @@ START_TEST(test_intake_ends_at_once_forever)
 	}
 	steps[i].when = "end";
 	steps[i].what = "hang-up";
-	ck_assert_int_eq(run_(steps), 1);
+	ck_assert_int_eq(run_(steps), GAVE_UP);
 	expect_starts_(expected);
 	ck_assert_ptr_ne(strstr(script_trace(),
 	    "\n98000 log 3: too many errors; giving up\n"), NULL);
@@ -2840,7 +2845,7 @@ START_TEST(test_intake_long_metadata)
 	expect_(steps, 0, START "0 log 3: cannot stream: " TAGGED
 	    ": metadata longer than 1048576 bytes\n");
 	use_("file", TAGGED, "no");
-	ck_assert_int_eq(run_(steps), 1);
+	ck_assert_int_eq(run_(steps), GAVE_UP);
 	ck_assert_ptr_ne(strstr(script_trace(),
 	    "\n0 log 3: too many errors; giving up\n"), NULL);
 	use_("file", TAGGED, "yes");
@@ -2989,7 +2994,7 @@ START_TEST(test_intake_tags_not_confined)
 
 	write_list_("ab");
 	tags_status = system("exit 2");
-	expect_(steps, 1, START GOODBYE(0));
+	expect_(steps, GAVE_UP, START GOODBYE(0));
 }
 END_TEST
 
@@ -5181,13 +5186,12 @@ START_TEST(test_intake_streams_rest_reread)
 	ck_assert_int_eq(count_("rereading"), 2);
 
 	write_list_("a");
-	ck_assert_int_eq(run_(lost), 1);
+	ck_assert_int_eq(run_(lost), GAVE_UP);
 	expect_part_("12100 log 5: rereading playlist\n"
 	    "12100 log 3: " LIST ": No such file or directory\n"
 	    "30000 > 2 ended at 30000\n");
 	ck_assert_int_eq(count_("rereading"), 2);
 	ck_assert_int_eq(count_("cutting"), 0);
-	ck_assert_int_eq(finished_status, 1);
 }
 END_TEST
 
@@ -7528,15 +7532,14 @@ START_TEST(test_intake_live_no_encoder_works)
 
 	use_live_("f");
 	hides_raw_audio = 1;
-	ck_assert_int_eq(run_(never), 1);
+	ck_assert_int_eq(run_(never), GAVE_UP);
 	expect_part_("\n10100" NONE_WORKS GOODBYE(10100));
 	ck_assert_int_eq(count_(" encode -\n"), 3);
-	ck_assert_int_eq(finished_status, 1);
 	refuses = -1;
-	ck_assert_int_eq(run_(after_a_while), 1);
+	ck_assert_int_eq(run_(after_a_while), GAVE_UP);
 	expect_part_("\n60000" NONE_WORKS GOODBYE(60000));
 	refuses = -1;
-	ck_assert_int_eq(run_(at_once), 1);
+	ck_assert_int_eq(run_(at_once), GAVE_UP);
 	expect_part_("\n10000" NONE_WORKS GOODBYE(10000));
 	refuses = -1;
 	run_through_(in_time);
@@ -7628,7 +7631,7 @@ START_TEST(test_intake_live_encoders_write_nothing)
 	use_live_("f");
 	hides_raw_audio = 1;
 	encoder_status = system("exit 3");
-	ck_assert_int_eq(run_(one), 1);
+	ck_assert_int_eq(run_(one), GAVE_UP);
 	expect_part_("\n14000" NONE_WORKS "14000 encoder input ends\n"
 	    GOODBYE(14000));
 	ck_assert_int_eq(count_("encoder exited with code 3"), 3);
@@ -7642,7 +7645,7 @@ START_TEST(test_intake_live_encoders_write_nothing)
 	expect_nowhere_(NONE_WORKS);
 
 	use_live_("ff");
-	ck_assert_int_eq(run_(two), 1);
+	ck_assert_int_eq(run_(two), GAVE_UP);
 	expect_part_("\n15000" NONE_WORKS "15000 2 encoder input ends\n"
 	    "15000 < end\n15000 2 < end\n");
 	ck_assert_int_eq(count_(NONE_WORKS), 1);
@@ -7706,7 +7709,7 @@ START_TEST(test_intake_live_no_encoder_works_for_two)
 	hides_raw_audio = 1;
 	intake_libc.pipe = pipe_some_;
 	num_pipes = 2;
-	ck_assert_int_eq(run_(apart), 1);
+	ck_assert_int_eq(run_(apart), GAVE_UP);
 	expect_part_("\n1000 log 3: pipe: ");
 	expect_part_("\n9000 log 3: pipe: ");
 	expect_part_("\n16000" NONE_WORKS "16000 < end\n16000 2 < end\n");
@@ -7752,21 +7755,20 @@ START_TEST(test_intake_live_ends_too_early)
 
 	use_live_("f");
 	hides_raw_audio = 1;
-	expect_(goes_on, 1, START LISTENS ENCODE_LIVE(0, "", "-")
+	expect_(goes_on, GAVE_UP, START LISTENS ENCODE_LIVE(0, "", "-")
 	    "0 < live - e\n1000 > input\n1000 > decoder ends\n"
 	    "1000 > encoder ends\n1000 encoder input ends\n"
 	    "1200 > ended empty\n1200 log 3: decoder exited with code 0"
 	    TOO_EARLY GOODBYE(1200));
-	ck_assert_int_eq(finished_status, 1);
 
 	decoder_status = system("exit 3");
-	expect_(is_silent_then, 1, LISTENS "1000 > decoder ends\n"
+	expect_(is_silent_then, GAVE_UP, LISTENS "1000 > decoder ends\n"
 	    "2900 > input\n2900 log 3: decoder exited with code 3" TOO_EARLY
 	    GOODBYE(2900));
 	decoder_status = system("kill -9 $$");
-	expect_(never_ends, 1, LISTENS "1000 > decoder ends\n"
+	expect_(never_ends, GAVE_UP, LISTENS "1000 > decoder ends\n"
 	    "3000 log 3: decoder ended by signal 9" TOO_EARLY GOODBYE(3000));
-	expect_(still_runs, 1, LISTENS "1000 > decoder closes\n3000"
+	expect_(still_runs, GAVE_UP, LISTENS "1000 > decoder closes\n3000"
 	    LET_GO("decoder") "5000 log 3: decoder stopped writing" TOO_EARLY
 	    GOODBYE(5000));
 	poll_error = EINTR;
@@ -7782,7 +7784,7 @@ START_TEST(test_intake_live_ends_too_early)
 	    "1000 > decoder ends\n1000 log 3: poll: %s\n"
 	    "1000 log 3: decoder ended by signal 9" TOO_EARLY GOODBYE(1000),
 	    strerror(EMFILE));
-	expect_(never_ends, 1, expected);
+	expect_(never_ends, GAVE_UP, expected);
 }
 END_TEST
 
@@ -7811,8 +7813,7 @@ START_TEST(test_intake_live_fails)
 
 	use_live_("f");
 	refuses = STREAMER_DECODER;
-	expect_(refused, 1, START "0 decode -\n" GOODBYE(0));
-	ck_assert_int_eq(finished_status, 1);
+	expect_(refused, GAVE_UP, START "0 decode -\n" GOODBYE(0));
 	refuses = -1;
 	stops_after = STREAMER_DECODER;
 	run_through_(worker_ends);
@@ -7823,7 +7824,7 @@ START_TEST(test_intake_live_fails)
 	loses_stdin = 1;
 	(void)snprintf(expected, sizeof(expected),
 	    "0 log 3: standard input: %s\n" GOODBYE(0), strerror(EBADF));
-	expect_(no_input, 1, expected);
+	expect_(no_input, GAVE_UP, expected);
 }
 END_TEST
 
@@ -8016,13 +8017,11 @@ START_TEST(test_intake_streams_give_up)
 
 	use_streams_(2);
 	write_list_("");
-	expect_(steps, 1, NOTHING2 "0 > 2 hang-up\n2000 > hang-up\n");
-	ck_assert_int_eq(finished_status, 1);
-	expect_(first, 1, NOTHING2 "0 > hang-up\n2000 > 2 hang-up\n");
-	expect_(asked, 1, NOTHING2 "0 > control ends\n");
+	expect_(steps, GAVE_UP, NOTHING2 "0 > 2 hang-up\n2000 > hang-up\n");
+	expect_(first, GAVE_UP, NOTHING2 "0 > hang-up\n2000 > 2 hang-up\n");
+	expect_(asked, GAVE_UP, NOTHING2 "0 > control ends\n");
 	write_list_("ab");
-	ck_assert_int_eq(run_(late), 1);
-	ck_assert_int_eq(finished_status, 1);
+	ck_assert_int_eq(run_(late), GAVE_UP);
 	ck_assert_ptr_ne(strstr(script_trace(), "No such file or directory\n"
 	    "4600 < end\n4600 2 < end\n4600 > 2 hang-up\n"
 	    "6000 > hang-up\n"), NULL);
@@ -8062,7 +8061,7 @@ START_TEST(test_intake_streams_end_unread)
 	    "15000 > 3 ended at 15000\n"), NULL);
 
 	use_streams_(2);
-	ck_assert_int_eq(run_(gives_up), 1);
+	ck_assert_int_eq(run_(gives_up), GAVE_UP);
 	ck_assert_uint_eq(most_waiting, 2);
 	ck_assert_ptr_ne(strstr(script_trace(), "No such file or directory\n"
 	    "12000 < end\n12000 > hang-up\n15000 > 2 hang-up\n"), NULL);

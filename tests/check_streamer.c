@@ -84,6 +84,7 @@
 #define INVALID 	"worker: 3: intake process sent an invalid message\n"
 #define NOT_DONE(name)	"worker: 4: stream: " name ": not done after 8" \
 			    " seconds; ending without it\n"
+#define OUTLASTED	NOT_DONE("default") "other intake: 3: outlasted it\n"
 
 Suite * streamer_suite(void);
 void	setup_checked(void);
@@ -809,7 +810,7 @@ finishes_(const char *what)
 	child_send(&worker, STREAMER_FINISHED, (uint32_t)atoi(what), -1, NULL,
 	    0);
 	if (NULL != strstr(what, "ends"))
-		return (atoi(what));
+		return (0);
 	for (;;) {
 		(void)poll(NULL, 0, 1);
 		progress_report(&worker, 0, "file ", "x");
@@ -826,6 +827,7 @@ outlast_(void)
 		read_log_(text, sizeof(text));
 	} while (NULL == strstr(text, NOT_DONE("default")));
 	(void)poll(NULL, 0, 50);
+	log_error("outlasted it");
 
 	return (0);
 }
@@ -937,8 +939,9 @@ obey_(enum streamer_role requested)
 			progress_report(&worker, 0, &order[6], "");
 			progress_report_meanwhile(&worker, "server", "");
 			progress_report(&worker, 0, &order[6], "");
-		} else if (0 == strcmp(order, "finish"))
-			child_send(&worker, STREAMER_FINISHED, 0, -1, NULL, 0);
+		} else if (0 == strncmp(order, "finish ", 7))
+			child_send(&worker, STREAMER_FINISHED,
+			    (uint32_t)atoi(&order[7]), -1, NULL, 0);
 		else if (0 == strcmp(order, "decoder")) {
 			(void)snprintf(path, sizeof(path), DECODER_FIFO,
 			    num[0]++);
@@ -1460,12 +1463,11 @@ START_TEST(test_streamer_two_end)
 	streamer_libc.poll = poll_simulated_;
 	ck_assert_int_eq(setenv(STREAM_ENV, "stuck", 1), 0);
 	num_to_end = 1;
-	expect_both_end_("finish 0 ends", "outlast", 0, NOT_DONE("default"));
+	expect_both_end_("finish 0 ends", "outlast", 0, OUTLASTED);
+	expect_both_end_("finish 1 ends", "outlast", 1, OUTLASTED);
 	num_to_end = 0;
-	expect_both_end_("finish 0", "outlast", 0, NOT_DONE("default"));
-	expect_both_end_("finish 1", "wait", 1, NOT_DONE("default"));
-	num_to_end = 1;
-	expect_both_end_("finish 1 ends", "wait", 1, "");
+	expect_both_end_("finish 0", "outlast", 0, OUTLASTED);
+	expect_both_end_("finish 1", "outlast", 1, OUTLASTED);
 }
 END_TEST
 
@@ -1618,6 +1620,7 @@ START_TEST(test_streamer_finished)
 	streamer_libc.clock_gettime = clock_simulated_;
 	streamer_libc.poll = poll_simulated_;
 	expect_finish_("finish 0 ends", 2, 0, "");
+	expect_finish_("finish 1 ends", 2, 1, "");
 	stream_does_("stuck");
 	expect_finish_("finish 0 ends", 1, 0, NOT_DONE("default"));
 	expect_finish_("finish 0", 0, 0, NOT_DONE("default"));
@@ -1632,6 +1635,7 @@ START_TEST(test_streamer_finished)
 	expect_finish_("finish 0 ends", 3, 0, NOT_DONE("second"));
 	ck_assert_int_eq(setenv(SECOND_ENV, "exit 5", 1), 0);
 	expect_finish_("finish 0 ends", 4, 5, "");
+	expect_finish_("finish 1 ends", 4, 5, "");
 
 	num_streams = 1;
 	stream_does_("exit 0");
@@ -2502,6 +2506,7 @@ enum event {
 	EVENT_LET_GO,
 	EVENT_SIGNAL,
 	EVENT_FINISHED,
+	EVENT_GIVES_UP,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
 	EVENT_SECOND_ENDS,
@@ -2557,6 +2562,7 @@ struct model_programme {
 	int		 num_processes;
 	int		 is_late;
 	int		 is_over;
+	int		 has_given_up;
 	long		 finished_s;
 	int		 num_kinds;
 	int		 num_asked[NUM_PROGRAMS];
@@ -2850,9 +2856,12 @@ model_do_(int numbered)
 		model.is_waiting[who] = 1;
 		break;
 	case EVENT_FINISHED:
+	case EVENT_GIVES_UP:
 		if (!has_intake)
 			break;
-		model_order_(p->first, "finish");
+		p->has_given_up = EVENT_GIVES_UP == event;
+		model_order_(p->first, p->has_given_up ? "finish 1" :
+		    "finish 0");
 		model_wait_for_reply_();
 		p->finished_s = model.now_s;
 		break;
@@ -3136,7 +3145,7 @@ model_end_programs_(void)
 static int
 model_is_right_(int ret, const char *logged)
 {
-	int	i;
+	int	i, status = 0;
 
 	if (model.all_killed)
 		return (1);
@@ -3149,9 +3158,10 @@ model_is_right_(int ret, const char *logged)
 	for (i = 0; i < model.num_programmes; i++) {
 		if (model_is_running_(&model.programmes[i]))
 			return (0);
+		status |= model.programmes[i].has_given_up;
 	}
 
-	return (0 == model.num_failures && 0 == ret &&
+	return (0 == model.num_failures && status == ret &&
 	    0 == strcmp(model.warnings, logged));
 }
 

@@ -807,7 +807,7 @@ output for the present moment.
 .Pp
 If the decoder ends before its input does, or if no encoder works,
 .Nm
-exits with an error.
+ends these streams, and exits with an error once all others have ended, too.
 .Sh SCRIPTING
 The
 .Nm

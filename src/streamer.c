@@ -92,7 +92,7 @@ struct streamer_programme {
 	size_t			 num_let_go;
 	struct progress 	 progress;
 	int			 is_over;
-	int			 status;
+	int			 has_failed;
 	struct timespec 	 over_since;
 	int			 is_due;
 	struct pollfd		*fds;
@@ -163,9 +163,10 @@ static void	streamer_collect_all_(struct streamer_worker *);
 static int	streamer_ms_left_(const struct streamer_programme *);
 static int	streamer_sooner_(int, int);
 static int	streamer_timeout_(const struct streamer_worker *);
-static int	streamer_give_up_(struct streamer_programme *);
-static int	streamer_end_late_(struct streamer_worker *);
+static void	streamer_give_up_(struct streamer_programme *);
+static void	streamer_end_late_(struct streamer_worker *);
 static int	streamer_is_running_(const struct streamer_worker *);
+static int	streamer_has_failed_(const struct streamer_worker *);
 static int	streamer_receive_(struct streamer_programme *);
 static void	streamer_check_progress_(struct streamer_worker *);
 static int	streamer_react_(struct streamer_worker *);
@@ -711,7 +712,7 @@ static int
 streamer_note_finish_(struct streamer_programme *p, struct imsg *msg)
 {
 	p->is_over = 1;
-	p->status = 0 != imsg_get_id(msg);
+	p->has_failed = 0 != imsg_get_id(msg);
 	(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC, &p->over_since);
 
 	return (1);
@@ -858,7 +859,7 @@ streamer_timeout_(const struct streamer_worker *w)
 	return (timeout);
 }
 
-static int
+static void
 streamer_give_up_(struct streamer_programme *p)
 {
 	size_t	i;
@@ -869,29 +870,24 @@ streamer_give_up_(struct streamer_programme *p)
 			    p->streams[i], STREAMER_LAG_S);
 	}
 	streamer_kill_(p);
-
-	return (p->status);
 }
 
 /*
  * After SIGSTOP and SIGCONT, there may be unread messages although the time is
  * up.
  */
-static int
+static void
 streamer_end_late_(struct streamer_worker *w)
 {
 	struct streamer_programme	*p;
 	size_t				 i;
-	int				 status = 0;
 
-	for (i = 0; i < w->num && 0 == status; i++) {
+	for (i = 0; i < w->num; i++) {
 		p = &w->programmes[i];
 		if (p->is_due)
-			status = streamer_give_up_(p);
+			streamer_give_up_(p);
 		p->is_due = 0 == streamer_ms_left_(p);
 	}
-
-	return (status);
 }
 
 static int
@@ -901,6 +897,19 @@ streamer_is_running_(const struct streamer_worker *w)
 
 	for (i = 0; i < w->num; i++) {
 		if (0 < w->programmes[i].num_left)
+			return (1);
+	}
+
+	return (0);
+}
+
+static int
+streamer_has_failed_(const struct streamer_worker *w)
+{
+	size_t	i;
+
+	for (i = 0; i < w->num; i++) {
+		if (w->programmes[i].has_failed)
 			return (1);
 	}
 
@@ -976,10 +985,10 @@ streamer_wait_(struct streamer_worker *w)
 		if (0 < ret)
 			status = streamer_react_(w);
 		if (0 == status)
-			status = streamer_end_late_(w);
+			streamer_end_late_(w);
 	}
 
-	return (status);
+	return (0 == status ? streamer_has_failed_(w) : status);
 }
 
 static int

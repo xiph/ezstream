@@ -2622,6 +2622,35 @@ scenarios:
         expect:
           notes: "as in playlist-program-hangs. The job still runs 2 s after the
             first intake is over, and is gone once ezstream has ended"
+      - id: gives-up
+        config: "as playlist-program-hangs, but the playlist program prints
+          nothing when it runs again"
+        run: "without TERM"
+        expect:
+          exit: 1
+          log_count: {"prog.sh: nothing to stream; giving up": 1}
+          notes: "as in playlist-program-hangs"
+      - id: playlist-missing
+        config: "as playlist-program-hangs, but the first intake has a playlist
+          that doesn't exist"
+        run: "without TERM"
+        expect:
+          exit: 1
+          log_count: {"none.m3u: No such file or directory": 1}
+          server: "the first receives nothing; the second one as in
+            playlist-program-hangs"
+      - id: live-decoder-ends
+        config: "the first intake is <type>stdin</type>, with a decoder that ends
+          after the first second of it; the second one plays {media:tone4.ogg}
+          and {media:A.ogg}"
+        run: {stdin: "{media:tone60.ogg}, as fast as it plays, through a pipe"}
+        expect:
+          exit: 1
+          duration: "at most 20 s"
+          log_count: {"decoder exited with code 0 before the end of standard input: ": 1}
+          server: "the first receives the beginning of {media:tone60.ogg}, the
+            second one exactly its own intake's tracks"
+          processes_left: none
       - id: decoder-reads-stdin
         config: "stream two has no encoder, and Other is
           <type>stdin</type>; the first intake's decoder counts what it reads
