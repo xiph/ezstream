@@ -778,12 +778,18 @@ act_as_worker_(const char *what)
 }
 
 static void
-answer_(size_t i, uint32_t type, size_t len)
+answer_with_(size_t i, uint32_t type, uint32_t id, size_t len)
 {
 	streams[i].is_stuck = 0;
-	script_int_eq(imsg_compose(&streams[i].peer, type, 0, 0, -1,
+	script_int_eq(imsg_compose(&streams[i].peer, type, id, 0, -1,
 	    &streams[i].due, len), 1);
 	script_int_eq(imsgbuf_flush(&streams[i].peer), 0);
+}
+
+static void
+answer_(size_t i, uint32_t type, size_t len)
+{
+	answer_with_(i, type, 0, len);
 }
 
 static void
@@ -869,6 +875,9 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strncmp(what, "ended at ", 9)) {
 		streams[i].due = CLOCK_MS + atol(&what[9]);
 		answer_(i, SENDER_ENDED, sizeof(streams[i].due));
+	} else if (0 == strcmp(what, "ended, played")) {
+		streams[i].due = 0;
+		answer_with_(i, SENDER_ENDED, 1, sizeof(streams[i].due));
 	} else if (0 == strcmp(what, "ended empty") ||
 	    0 == strcmp(what, "refused empty")) {
 		streams[i].due = 0;
@@ -7443,7 +7452,7 @@ START_TEST(test_intake_live_no_encoder_works)
 		{ "0", "connected" },
 		{ "8000", "encoder works" },
 		{ "20000", "stuck" },
-		{ "40000", "ended empty" },
+		{ "40000", "ended, played" },
 		{ "41000", "encoder ends" },
 		{ "41000", "ended empty" },
 		{ "45000", "hang-up" },
@@ -7485,6 +7494,139 @@ START_TEST(test_intake_live_no_encoder_works)
 	run_through_(in_time);
 	expect_nowhere_(NONE_WORKS);
 	run_through_(then_away);
+	expect_nowhere_(NONE_WORKS);
+}
+END_TEST
+
+START_TEST(test_intake_live_encoders_write_nothing)
+{
+	const struct script_step	one[] = {
+		{ "0", "connected" },
+		{ "3000", "encoder ends" },
+		{ "3000", "ended empty" },
+		{ "6000", "encoder ends" },
+		{ "6000", "ended empty" },
+		{ "14000", "encoder ends" },
+		{ "14000", "ended empty" },
+		{ "end", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	last_one_runs[] = {
+		{ "0", "connected" },
+		{ "3000", "encoder ends" },
+		{ "3000", "ended empty" },
+		{ "6000", "encoder ends" },
+		{ "6000", "ended empty" },
+		{ "60000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	last_one_starts_late[] = {
+		{ "0", "connected" },
+		{ "3000", "encoder ends" },
+		{ "3000", "ended empty" },
+		{ "6000", "encoder ends" },
+		{ "6000", "ended empty" },
+		{ "11050", "stopped" },
+		{ "16000", "continues" },
+		{ "60000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	one_has_played[] = {
+		{ "0", "connected" },
+		{ "3000", "encoder ends" },
+		{ "3000", "ended empty" },
+		{ "6000", "encoder ends" },
+		{ "6000", "ended empty" },
+		{ "13000", "encoder ends" },
+		{ "13000", "ended, played" },
+		{ "18000", "encoder ends" },
+		{ "18000", "ended empty" },
+		{ "22000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	two[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "3000", "encoder ends" },
+		{ "3000", "ended empty" },
+		{ "4000", "2 encoder ends" },
+		{ "4000", "2 ended empty" },
+		{ "6000", "encoder ends" },
+		{ "6000", "ended empty" },
+		{ "7000", "2 encoder ends" },
+		{ "7000", "2 ended empty" },
+		{ "14000", "encoder ends" },
+		{ "14000", "ended empty" },
+		{ "15000", "2 encoder ends" },
+		{ "15000", "2 ended empty" },
+		{ "end 2", "hang-up" },
+		{ "0", "2 hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	other_plays[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "3000", "2 encoder ends" },
+		{ "3000", "2 ended empty" },
+		{ "6000", "2 encoder ends" },
+		{ "6000", "2 ended empty" },
+		{ "14000", "2 encoder ends" },
+		{ "14000", "2 ended empty" },
+		{ "30000", "hang-up" },
+		{ "30000", "2 hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_live_("f");
+	hides_raw_audio = 1;
+	encoder_status = system("exit 3");
+	ck_assert_int_eq(run_(one), 1);
+	expect_part_("\n14000" NONE_WORKS "14000 encoder input ends\n"
+	    GOODBYE(14000));
+	ck_assert_int_eq(count_("encoder exited with code 3"), 3);
+	ck_assert_int_eq(count_(NONE_WORKS), 1);
+	run_through_(last_one_runs);
+	expect_nowhere_(NONE_WORKS);
+	run_through_(last_one_starts_late);
+	expect_part_("\n16000 > continues\n16000 encode -\n");
+	expect_nowhere_(NONE_WORKS);
+	run_through_(one_has_played);
+	expect_nowhere_(NONE_WORKS);
+
+	use_live_("ff");
+	ck_assert_int_eq(run_(two), 1);
+	expect_part_("\n15000" NONE_WORKS "15000 2 encoder input ends\n"
+	    "15000 < end\n15000 2 < end\n");
+	ck_assert_int_eq(count_(NONE_WORKS), 1);
+	run_through_(other_plays);
+	expect_nowhere_(NONE_WORKS);
+}
+END_TEST
+
+START_TEST(test_intake_live_fails_then_full)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "1000", "encoder ends" },
+		{ "1000", "ended empty" },
+		{ "5000", "encoder ends" },
+		{ "5000", "ended empty" },
+		{ "10000", "encoder stops" },
+		{ "10000", "decoder writes 831" },
+		{ "10100", "decoder writes 1" },
+		{ "10200", "decoder writes 1" },
+		{ "12000", "ended empty" },
+		{ "12000", "encoder reads" },
+		{ "20000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_live_("f");
+	hides_raw_audio = 1;
+	relay_libc.read = read_step_;
+	relay_libc.write = write_much_;
+	run_through_(steps);
+	ck_assert_int_eq(count_("too far behind the input"), 1);
 	expect_nowhere_(NONE_WORKS);
 }
 END_TEST
@@ -9080,10 +9222,13 @@ live_log_(int priority, const char *fmt, va_list ap)
 static void
 live_end_track_(size_t i, uint32_t answer)
 {
+	const int	has_played = SENDER_ENDED == answer &&
+			    1000 <= script_now() - live.streams[i].served_at;
+
 	live.streams[i].has_input = live.streams[i].is_left_out = 0;
 	live.streams[i].is_served = 0;
 	streams[i].due = 0;
-	answer_(i, answer, sizeof(streams[i].due));
+	answer_with_(i, answer, (uint32_t)has_played, sizeof(streams[i].due));
 }
 
 static void
@@ -9508,6 +9653,8 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_live_encoder_fails);
 	tcase_add_test(tc_intake, test_intake_live_no_encoder_works);
 	tcase_add_test(tc_intake, test_intake_live_no_encoder_works_for_two);
+	tcase_add_test(tc_intake, test_intake_live_encoders_write_nothing);
+	tcase_add_test(tc_intake, test_intake_live_fails_then_full);
 	tcase_add_test(tc_intake, test_intake_live_ends_too_early);
 	tcase_add_test(tc_intake, test_intake_live_fails);
 	tcase_add_test(tc_intake, test_intake_live_metadata);

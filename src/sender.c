@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -52,6 +52,7 @@
 
 /* The two clocks aren't read at the same instant. */
 #define SENDER_BLUR_MS		10
+#define SENDER_PLAYED_MS	1000
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -73,6 +74,7 @@ struct sender {
 	/* The track, unless input is -1. */
 	int		 input;
 	int		 is_live;
+	long long	 live_since;
 	char		*filename;
 	char		*ring;
 	size_t		 size;
@@ -253,6 +255,8 @@ sender_forget_(struct sender *s)
 static void
 sender_end_track_(struct sender *s, enum sender_msg answer)
 {
+	const int	has_played = 0 != s->live_since &&
+			    SENDER_PLAYED_MS <= s->active_at - s->live_since;
 	long long	due = s->begun != s->due ? s->due : 0;
 
 	if (s->at_end && 0 == s->len) {
@@ -271,7 +275,9 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 	s->len = 0;
 	s->at_end = 0;
 	s->is_asked = 0;
-	child_send(s->channel, answer, 0, -1, &due, sizeof(due));
+	s->live_since = 0;
+	child_send(s->channel, answer, (uint32_t)has_played, -1, &due,
+	    sizeof(due));
 }
 
 /* With no other stream, a track starts when it is due anyway. */
@@ -607,6 +613,8 @@ sender_send_piece_(struct sender *s)
 	s->is_within_matroska = s->is_matroska;
 	if (!s->is_live)
 		sender_ask_(s);
+	else if (0 == s->live_since)
+		s->live_since = s->active_at;
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 		status_sent(&s->status, len, &now);

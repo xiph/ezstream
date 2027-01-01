@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -467,6 +467,8 @@ note_answer_(struct imsg *msg)
 
 	if (0 == imsg_get_id(msg))
 		script_note("< %s", answer);
+	else if (SENDER_ENDED == imsg_get_type(msg))
+		script_note("< %s, played", answer);
 	else
 		script_note("< %s for %u", answer,
 		    (unsigned int)imsg_get_id(msg));
@@ -790,8 +792,41 @@ START_TEST(test_sender_at_once_stuck)
 	expect_(script, 0, CONNECTED "0 > live 8192\n0 send 4096 a\n"
 	    "0 send 4096 a\n1000 > ask\n2000 > more 8192\n7000 goes on\n"
 	    "7000 send 4096 a\n7000 send 4096 a\n7000 < short\n"
-	    "7000 > cut\n7000 < ended\n7000 > hang-up\n7000 close\n"
-	    "7000 log 6: exiting\n");
+	    "7000 > cut\n7000 < ended, played\n7000 > hang-up\n"
+	    "7000 close\n7000 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_at_once_played)
+{
+	const struct script_step	script[] = {
+		{ "connected", "live 4096" },
+		{ "999", "more 4096" },
+		{ "999", "cut" },
+		{ "ended", "live 4096" },
+		{ "1999", "more 4096" },
+		{ "1999", "cut" },
+		{ "ended", "live 0" },
+		{ "5000", "cut" },
+		{ "ended", "live 4196" },
+		{ "9000", "cut" },
+		{ "ended", "live 100" },
+		{ "15000", "cut" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	is_at_once = 1;
+	tags[0] = tags[1] = NULL;
+	expect_(script, 0, CONNECTED "0 > live 4096\n0 send 4096 a\n"
+	    "999 > more 4096\n999 > cut\n999 send 4096 a\n999 < ended\n"
+	    "999 > live 4096\n999 send 4096 b\n1999 > more 4096\n"
+	    "1999 > cut\n1999 send 4096 b\n1999 < ended, played\n"
+	    "1999 > live 0\n5000 > cut\n5000 < ended\n5000 > live 4196\n"
+	    "5000 send 4096 d\n9000 > cut\n9000 send 100 d\n"
+	    "9000 < ended, played\n9000 > live 100\n15000 > cut\n"
+	    "15000 send 100 e\n15000 < ended\n15000 > hang-up\n"
+	    "15000 close\n15000 log 6: exiting\n");
 }
 END_TEST
 
@@ -2386,6 +2421,7 @@ static struct {
 	long		 begun;
 	size_t		 sent;		/* since then */
 	long		 sent_at;
+	long		 first_sent_at;
 	long		 hung_up_at;	/* or -1 */
 	const char	*mistake;
 } model;
@@ -2522,8 +2558,15 @@ model_is_late_(void)
 	    script_now() - model.begun));
 }
 
+static int
+model_has_played_(void)
+{
+	return (is_at_once && 0 < model.taken &&
+	    1000 <= model.active_at - model.first_sent_at);
+}
+
 static void
-model_answer_(uint32_t answer)
+model_answer_(uint32_t answer, int has_played)
 {
 	if (SENDER_CONNECTED == answer) {
 		model_expect_(0 < model.num_unreported_opens--,
@@ -2547,6 +2590,9 @@ model_answer_(uint32_t answer)
 	if (SENDER_ENDED == answer && !model.must_skip)
 		model_expect_(model.has_ended && model.given == model.taken,
 		    "a track ended early");
+	if (SENDER_ENDED == answer)
+		model_expect_(has_played == model_has_played_(),
+		    "it doesn't know whether it has played");
 	if (SENDER_ENDED == answer && 0 < model.taken) {
 		model.is_webm_cut = starts_over && model.given > model.taken;
 		model.may_be_cut = starts_over && model.must_skip;
@@ -2578,7 +2624,8 @@ model_look_(void)
 		while (1 == imsgbuf_get(&peer, &msg)) {
 			script_note("< %s", answers[imsg_get_type(&msg)]);
 			read_due_(&msg);
-			model_answer_(imsg_get_type(&msg));
+			model_answer_(imsg_get_type(&msg),
+			    0 != imsg_get_id(&msg));
 			imsg_free(&msg);
 		}
 	}
@@ -2756,6 +2803,8 @@ model_set_metadata_(shout_t *shout, shout_metadata_t *md)
 static int
 model_send_(shout_t *shout, const unsigned char *data, size_t len)
 {
+	const int	is_first = 0 == model.taken;
+
 	model_expect_(model.has_input && !model.must_skip &&
 	    'a' + num_tracks - 1 == data[0], "data of an old track");
 	model_expect_(!model.must_describe, "the metadata waits");
@@ -2779,6 +2828,8 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 		model_call_();
 		model.is_sending = 0;
 		model.active_at = script_now();
+		if (is_first)
+			model.first_sent_at = model.active_at;
 		return (SHOUTERR_SUCCESS);
 	}
 	model.loses = 0;
@@ -2915,6 +2966,7 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_live);
 	tcase_add_test(tc_sender, test_sender_at_once);
 	tcase_add_test(tc_sender, test_sender_at_once_stuck);
+	tcase_add_test(tc_sender, test_sender_at_once_played);
 	tcase_add_test(tc_sender, test_sender_at_once_reconnect);
 	tcase_add_test(tc_sender, test_sender_at_once_silent);
 	tcase_add_test(tc_sender, test_sender_at_once_metadata);

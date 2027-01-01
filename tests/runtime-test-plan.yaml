@@ -428,6 +428,23 @@ scenarios:
           log_count: {"no encoder works; giving up": 1}
           server: "neither receives anything"
           duration_s: "between 10 and 13"
+      - id: none-writes
+        config: "both encoders end with status 1 after 1.6 s, without having
+          written anything"
+        run: {stdin: "25 s"}
+        expect:
+          exit: 1
+          log_count: {"no encoder works; giving up": 1, "encoder exited with code 1 before the end of standard input: ": 6}
+          server: "neither receives anything"
+          duration_s: "between 10 and 15"
+      - id: none-writes-one-stream
+        config: "only the first stream, whose encoder does the same"
+        run: {stdin: "25 s"}
+        expect:
+          exit: 1
+          log_count: {"no encoder works; giving up": 1, "encoder exited with code 1 before the end of standard input: ": 3}
+          server: "it receives nothing"
+          duration_s: "between 10 and 15"
 
   - id: live-signals
     title: Only USR2 and the signals that end ezstream act on a live input

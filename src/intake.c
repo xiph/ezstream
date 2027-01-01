@@ -133,7 +133,7 @@ struct intake_stream {
 
 	long long	 away_since;
 	long long	 may_join_at;
-	long long	 joined_at;
+	int		 has_begun;
 	long long	 failed_since;
 
 	struct intake_stream_track	 track;
@@ -247,7 +247,7 @@ static int	intake_can_join_(const struct intake *,
 		    struct intake_stream *, long long);
 static void	intake_start_late_(struct intake *, struct intake_stream *);
 static int	intake_awaits_cause_(struct intake *, size_t, long long);
-static int	intake_no_encoder_works_(struct intake *);
+static int	intake_no_encoder_works_(const struct intake *);
 static void	intake_join_(struct intake *, size_t, long long);
 static void	intake_move_join_on_(struct intake *, size_t);
 static enum intake_result
@@ -580,6 +580,8 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	case SENDER_ENDED:
 		s->stdin_ended = s->copies_stdin;
 		stream->track.has_played_all = !stream->is_skipped;
+		if (stream->is_skipped || 0 != imsg_get_id(msg))
+			stream->failed_since = 0;
 		if (s->is_live && !stream->is_skipped)
 			intake_note_failure_(s, stream);
 		break;
@@ -1047,25 +1049,22 @@ intake_awaits_cause_(struct intake *s, size_t i, long long now)
 }
 
 static int
-intake_no_encoder_works_(struct intake *s)
+intake_no_encoder_works_(const struct intake *s)
 {
-	const long long 	 now = intake_now_();
-	struct intake_stream	*stream;
-	long long		 since = 0;
-	size_t			 i, num = 0;
+	const struct intake_stream	*stream;
+	long long			 since = 0;
+	size_t				 i, num = 0;
 
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		if (stream->has_track &&
-		    INTAKE_AT_ONCE_MS <= now - stream->joined_at)
-			stream->failed_since = 0;
 		num += 0 != stream->failed_since && !stream->has_track &&
 		    !stream->track.is_joining;
 		if (since < stream->failed_since)
 			since = stream->failed_since;
 	}
 
-	return (num == s->num_streams && INTAKE_FAILING_MS <= now - since);
+	return (num == s->num_streams &&
+	    INTAKE_FAILING_MS <= intake_now_() - since);
 }
 
 static void
@@ -1091,9 +1090,9 @@ intake_move_join_on_(struct intake *s, size_t i)
 	    intake_awaits_cause_(s, i, now) || now < stream->may_join_at ||
 	    program_is_asking(&s->programs))
 		return;
-	if (!s->is_live || 0 != stream->joined_at)
+	if (!s->is_live || stream->has_begun)
 		stream->may_join_at = now + INTAKE_PAUSE_MS;
-	stream->joined_at = now;
+	stream->has_begun = 1;
 	if (NULL == stream->encoder) {
 		intake_open_copy_(s, stream, mdata_get_filename(s->track.md));
 		if (0 <= stream->track.fd)
