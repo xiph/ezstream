@@ -344,7 +344,8 @@ scenarios:
         receives the first 4 KiB of the input, and then what is new, from a
         multiple of 10,080 bytes further on to the end. libshout drops what is
         left of an MP3 frame whose beginning is missing"
-      duration_s: "about 11: the input doesn't wait"
+      duration_s: "about 11"
+      notes: "no write to ezstream's standard input takes as long as 1 s"
     variants:
       - id: one-stream
         config: "without the second stream"
@@ -362,7 +363,8 @@ scenarios:
       log_count: {"stream: two: too far behind the input": 1, "stream: two: up after .* seconds": 1, "late; going on": 0}
       server: "the first receives exactly the input, the second one a part of it,
         and its end"
-      duration_s: "about 18: the input doesn't wait"
+      duration_s: "about 18"
+      notes: "no write to ezstream's standard input takes as long as 1 s"
     variants:
       - id: one-stream
         config: "without the second stream"
@@ -377,6 +379,12 @@ scenarios:
       exit: 0
       log_count: {"stream: two: too far behind the input": 1}
       server: "the first receives exactly the input, the second one its end"
+      notes: "no write to ezstream's standard input takes as long as 1 s"
+    variants:
+      - id: one-stream
+        config: "without the second stream; the first encoder takes nothing for
+          4 s"
+        expect: {log_count: {"stream: default: too far behind the input": 1}}
 
   - id: live-decoder-ends-early
     title: If the decoder ends before a live input does, ezstream ends with an error
