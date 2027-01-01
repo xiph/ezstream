@@ -2737,6 +2737,35 @@ scenarios:
             Control, watcher, worker and intake process never read one, nor
             does a program."
 
+  - id: credentials
+    title: A server gets only its own stream's login and certificate
+    refs: ["multi-output story 16, part 16a"]
+    status: expected
+    config: "two streams to two HTTPS servers, each with a user, password,
+      client_cert, tls_cipher_suite and CA of its own (ca_file, ca_dir). A
+      playlist program, a metadata program with a new title every second, a
+      decoder and two encoders, which write down their environment and
+      arguments"
+    files: {list.m3u: ["{media:tone8.ogg}", "{media:tone60.ogg}"]}
+    run: "{ezstream} -vvv -c {dir}/ezstream.xml; both servers close their
+      connections during the first track. TERM once both streams are back and
+      have sent a title"
+    expect:
+      exit: 0
+      notes: "each server gets its stream's login, certificate and cipher with
+        the first connection, with every title and when the stream is back, and
+        nothing of the other stream. No password is in the log, in standard
+        output, or in what the programs write down"
+    variants:
+      - id: same-server
+        config: "both streams go to one server, with the same differences"
+        expect: {notes: "the same for each mountpoint"}
+      - id: files
+        run: "one short track, under strace, which records what every process
+          opens"
+        expect: {notes: "only a stream's own process opens its client_cert and
+          its CA"}
+
   - id: tags
     title: A process of its own reads the tags of each media file
     refs: ["multi-output story 12, part 12b"]
