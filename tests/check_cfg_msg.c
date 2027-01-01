@@ -291,6 +291,35 @@ START_TEST(test_cfg_msg_intake)
 }
 END_TEST
 
+START_TEST(test_cfg_msg_live)
+{
+	const char		*const names[] = { "one", "two" };
+	cfg_decoder_list_t	 decoders;
+	cfg_stream_t		 s;
+
+	configure_();
+	decoders = cfg_get_decoders();
+	ck_assert_int_eq(cfg_intake_set_type(cfg_intake_list_find(
+	    cfg_get_intakes(), "A"), cfg_get_intakes(), "stdin", NULL), 0);
+	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(decoders,
+	    "live"), decoders, "cat", NULL), 0);
+	if (0 == _i) {
+		cfg_msg_compose_intake(&from, names, 2);
+		ck_assert_int_eq(receive_all_(), 1);
+		ck_assert_uint_eq(cfg_decoder_list_nentries(
+		    cfg_get_decoders()), 1);
+		s = cfg_stream_list_find(cfg_get_streams(), "one");
+		ck_assert_int_ne(cfg_is_live(s), 0);
+	} else {
+		ck_assert_int_eq(hooks_exchange_settings(), 1);
+		cfg_msg_compose_stream(&from, "one");
+		ck_assert_int_eq(receive_all_(), 1);
+		ck_assert_uint_eq(cfg_decoder_list_nentries(
+		    cfg_get_decoders()), 0);
+	}
+}
+END_TEST
+
 START_TEST(test_cfg_msg_stream)
 {
 	cfg_encoder_t	e;
@@ -672,6 +701,7 @@ cfg_msg_suite(void)
 	tcase_add_test(tc_msg, test_cfg_msg_nothing_set);
 	tcase_add_test(tc_msg, test_cfg_msg_program);
 	tcase_add_test(tc_msg, test_cfg_msg_intake);
+	tcase_add_loop_test(tc_msg, test_cfg_msg_live, 0, 2);
 	tcase_add_test(tc_msg, test_cfg_msg_stream);
 	tcase_add_test(tc_msg, test_cfg_msg_stream_defaults);
 	tcase_add_test(tc_msg, test_cfg_msg_passwords);

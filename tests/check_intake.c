@@ -7155,11 +7155,20 @@ START_TEST(test_intake_streams_join_at_start)
 END_TEST
 
 static void
+use_stdin_decoder_(void)
+{
+	cfg_decoder_list_t	decoders = cfg_get_decoders();
+
+	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(decoders,
+	    "live"), decoders, "cat", NULL), 0);
+}
+
+static void
 use_live_(const char *kinds)
 {
 	size_t	i;
 
-	(void)cfg_decoder_list_get(cfg_get_decoders(), "live");
+	use_stdin_decoder_();
 	use_("stdin", "ignored", "no");
 	use_kinds_(kinds);
 	is_live = is_lasting = 1;
@@ -7228,6 +7237,21 @@ START_TEST(test_intake_live)
 	    "10000 encoder input ends\n10000 2 encoder input ends\n"
 	    "10100 > 2 ended empty\n12000 > ended empty\n");
 	ck_assert_int_eq(finished_status, 0);
+}
+END_TEST
+
+START_TEST(test_intake_stdin_copied)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	use_stdin_decoder_();
+	use_("stdin", "ignored", "no");
+	expect_(steps, 0, START "0 log 5: streaming: standard input\n"
+	    "0 < track [] - s\n0 > ended\n");
 }
 END_TEST
 
@@ -9477,6 +9501,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_streams_join_both);
 	tcase_add_test(tc_intake, test_intake_streams_join_at_start);
 	tcase_add_test(tc_intake, test_intake_live);
+	tcase_add_test(tc_intake, test_intake_stdin_copied);
 	tcase_add_test(tc_intake, test_intake_live_returns);
 	tcase_add_test(tc_intake, test_intake_live_stuck);
 	tcase_add_test(tc_intake, test_intake_live_full);

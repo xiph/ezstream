@@ -329,7 +329,8 @@ A configuration file may contain multiple named stream configurations.
 All of them are started, each for its own server or mountpoint.
 Streams with the same intake stream the same tracks at the same time.
 .Pp
-Only one stream can use standard input.
+Streams can only share standard input if they reencode it, see
+.Sx LIVE INPUT .
 Any other one with the same intake is ignored with a warning.
 .Pp
 The main stream is the one with the name
@@ -536,8 +537,9 @@ See
 .Xr SCRIPTING
 for more information.
 .It Ar stdin
-The input is read from standard input and streamed as-is without any
-reencoding.
+The input is read from standard input.
+It is streamed as-is without any reencoding, unless a decoder reads it, see
+.Sx LIVE INPUT .
 .El
 .It Sy \&<filename\ /\&>
 The input media file name; mandatory for all but the
@@ -686,6 +688,11 @@ The canonical format should be the same for all configured decoders, e.g. RAW
 audio with a specific signedness, bitrate, and samplerate that can be
 consumed by encoders.
 .Pp
+A decoder without
+.Sy \&<file_ext\ /\&>
+elements reads standard input instead, see
+.Sx LIVE INPUT .
+.Pp
 If several streams share an intake, it must be the same for all of them.
 When a stream returns within a track, ezstream finds the place by how many
 bytes a second the decoders write.
@@ -697,7 +704,6 @@ For exotic use cases, metadata placeholders may be used here.
 Example:
 .Dl \&<program\&>oggdec -R -o - -- @T@\&</program\&>
 .It Sy \&<file_ext\ /\&>
-.Pq Mandatory.
 Set a filename extension to be associated with this decoder.
 .Pp
 It is possible to specify more than one
@@ -765,8 +771,6 @@ as soon as its server is slow for a moment.
 With x264,
 .Fl tune Cm zerolatency
 shortens the gap between two tracks.
-See
-.Pa !!EXAMPLES_DIR!!/ezstream-video.xml .
 .It Sy \&<file_ext\ /\&>
 Set a filename extension of media files that this encoder reads itself,
 without a decoder.
@@ -777,6 +781,29 @@ It is possible to specify more than one
 element per encoder to associate more than one file extension to the same
 encoder.
 .El
+.Sh LIVE INPUT
+With a decoder that has no
+.Sy \&<file_ext\ /\&>
+elements, standard input is decoded once and reencoded for each stream that has
+an encoder.
+There can be only one such decoder.
+.Pp
+The input must arrive as fast as it plays, and
+.Nm
+never makes it wait.
+A stream is
+.Dq too far behind the input
+if its server or encoder is too slow, or if the input arrives too fast.
+It loses what it has missed, and returns at the present moment.
+.Pp
+How much later than the input a stream plays depends on its encoder.
+.Pp
+For video, the decoder should write NUT or Matroska.
+Raw video stays damaged after a stream has returned.
+.Pp
+If the decoder ends before its input does, or if no encoder works,
+.Nm
+exits with an error.
 .Sh SCRIPTING
 The
 .Nm
@@ -798,7 +825,7 @@ and must not be writable by others
 The program must write one line to standard output and exit with status 0.
 .It
 Standard input is not available to the program, unless it is an encoder that
-gets the output of a decoder.
+gets the output of a decoder, or the decoder of a live input.
 .It
 A decoder, encoder or metadata program that is still running two seconds after
 its track has ended may overlap with the next one.
@@ -892,10 +919,10 @@ for
 which could also take it for an address.
 Empty when streaming from standard input.
 Required in
-.Li /ezstream/decoders/decoder/program ,
-and in
+.Li /ezstream/decoders/decoder/program
+and
 .Li /ezstream/encoders/encoder/program
-of encoders with
+of decoders and encoders with
 .Sy \&<file_ext\ /\&>
 elements.
 Available in

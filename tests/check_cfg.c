@@ -237,14 +237,33 @@ END_TEST
 START_TEST(test_is_live)
 {
 	cfg_intake_list_t	intakes = cfg_get_intakes();
-	cfg_intake_t		i = cfg_intake_list_get(intakes, CFG_DEFAULT);
+	cfg_stream_list_t	streams = cfg_get_streams();
+	cfg_stream_t		s = cfg_stream_list_get(streams, "s");
+	cfg_intake_t		i;
 
+	ck_assert_int_eq(cfg_stream_set_encoder(s, streams, "E", NULL), 0);
+	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(
+	    cfg_get_decoders(), "live"), cfg_get_decoders(), "cat", NULL), 0);
+	ck_assert_int_eq(cfg_is_live(s), 0);
+	i = cfg_intake_list_get(intakes, CFG_DEFAULT);
 	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "stdin", NULL), 0);
-	ck_assert_int_eq(cfg_is_live(i), 0);
-	(void)cfg_decoder_list_get(cfg_get_decoders(), "live");
-	ck_assert_int_ne(cfg_is_live(i), 0);
+	ck_assert_int_ne(cfg_is_live(s), 0);
+
+	ck_assert_int_eq(cfg_stream_set_intake(s, streams, "I", NULL), 0);
+	ck_assert_int_eq(cfg_is_live(s), 0);
+	i = cfg_intake_list_get(intakes, "I");
 	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "playlist", NULL), 0);
-	ck_assert_int_eq(cfg_is_live(i), 0);
+	ck_assert_int_eq(cfg_is_live(s), 0);
+	ck_assert_int_eq(cfg_intake_set_type(i, intakes, "stdin", NULL), 0);
+	ck_assert_int_ne(cfg_is_live(s), 0);
+
+	ck_assert_int_eq(cfg_stream_set_encoder(s, streams, NULL, NULL), 0);
+	ck_assert_int_eq(cfg_is_live(s), 0);
+	ck_assert_int_eq(cfg_stream_set_encoder(s, streams, "E", NULL), 0);
+	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(
+	    cfg_get_decoders(), "live"), cfg_get_decoders(), "cat @T@", NULL),
+	    0);
+	ck_assert_int_eq(cfg_is_live(s), 0);
 }
 END_TEST
 

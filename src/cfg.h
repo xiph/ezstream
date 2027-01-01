@@ -59,7 +59,7 @@ cfg_server_list_t
 cfg_stream_list_t
 	cfg_get_streams(void);
 
-int	cfg_is_live(cfg_intake_t);
+int	cfg_is_live(cfg_stream_t);
 
 int	cfg_set_program_name(const char *, const char **);
 int	cfg_set_program_config_type(enum cfg_config_type, const char **);

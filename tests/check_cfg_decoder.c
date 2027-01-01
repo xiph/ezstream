@@ -97,18 +97,25 @@ END_TEST
 
 START_TEST(test_decoder_find_stdin)
 {
-	cfg_decoder_t	files, live;
+	cfg_decoder_t	files, live, other;
 
 	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
 	files = cfg_decoder_list_get(decoders, "files");
+	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
+	ck_assert_int_eq(cfg_decoder_set_program(files, decoders, "cat @T@",
+	    NULL), 0);
 	ck_assert_int_eq(cfg_decoder_add_match(files, decoders, ".test", NULL),
 	    0);
 	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
-	live = cfg_decoder_list_get(decoders, "live");
-	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), live);
-	ck_assert_int_eq(cfg_decoder_add_match(live, decoders, ".live", NULL),
+	other = cfg_decoder_list_get(decoders, "other");
+	ck_assert_int_eq(cfg_decoder_add_match(other, decoders, ".test", NULL),
 	    0);
+	ck_assert_int_eq(cfg_decoder_extsupport(files, ".test"), 0);
 	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), NULL);
+	live = cfg_decoder_list_get(decoders, "live");
+	ck_assert_int_eq(cfg_decoder_set_program(live, decoders, "cat", NULL),
+	    0);
+	ck_assert_ptr_eq(cfg_decoder_list_findstdin(decoders), live);
 }
 END_TEST
 
@@ -118,13 +125,14 @@ START_TEST(test_decoder_validate)
 	const char	*errstr;
 
 	errstr = NULL;
-	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), -1);
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
 	ck_assert_str_eq(errstr, "program not set");
 
-	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "@T@", NULL),
 	    0);
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
 	ck_assert_str_eq(errstr, "no file extensions registered");
 
 	ck_assert_int_eq(cfg_decoder_add_match(dec, decoders, ".test", NULL),
@@ -132,22 +140,23 @@ START_TEST(test_decoder_validate)
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    PLACEHOLDER_STRING, NULL), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
 	errstr = NULL;
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "prohibited placeholder " PLACEHOLDER_STRING);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "sed 's@a@b@' @T@", NULL), 0);
-	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
 	errstr = NULL;
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
 	ck_assert_str_eq(errstr, "overlapping placeholders");
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "@T@ @a@s@", NULL), 0);
 	errstr = NULL;
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
 	ck_assert_str_eq(errstr, "overlapping placeholders");
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
@@ -156,18 +165,48 @@ START_TEST(test_decoder_validate)
 	    PLACEHOLDER_ARTIST PLACEHOLDER_ARTIST
 	    PLACEHOLDER_TITLE PLACEHOLDER_TITLE
 	    PLACEHOLDER_ALBUM PLACEHOLDER_ALBUM, NULL), 0);
-	ck_assert_int_eq(cfg_decoder_validate(dec, NULL), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), 0);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    "test", NULL), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
 	errstr = NULL;
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
 	ck_assert_str_eq(errstr,
 	    "missing placeholder " PLACEHOLDER_TRACK);
 
 	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
 	    PLACEHOLDER_TRACK, NULL), 0);
-	ck_assert_int_eq(cfg_decoder_validate(dec, &errstr), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), 0);
+}
+END_TEST
+
+START_TEST(test_decoder_validate_stdin)
+{
+	cfg_decoder_t	 dec = cfg_decoder_list_get(decoders, "a");
+	const char	*errstr = NULL;
+
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),
+	    0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), 0);
+
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
+	    PLACEHOLDER_STRING, NULL), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
+	ck_assert_str_eq(errstr,
+	    "prohibited placeholder " PLACEHOLDER_STRING);
+
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders,
+	    PLACEHOLDER_METADATA, NULL), 0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), 0);
+
+	dec = cfg_decoder_list_get(decoders, "b");
+	ck_assert_int_eq(cfg_decoder_set_program(dec, decoders, "test", NULL),
+	    0);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, NULL), -1);
+	ck_assert_int_eq(cfg_decoder_validate(dec, decoders, &errstr), -1);
+	ck_assert_str_eq(errstr,
+	    "another decoder already reads standard input");
 }
 END_TEST
 
@@ -188,6 +227,7 @@ cfg_suite(void)
 	tcase_add_test(tc_decoder, test_decoder_add_match);
 	tcase_add_test(tc_decoder, test_decoder_find_stdin);
 	tcase_add_test(tc_decoder, test_decoder_validate);
+	tcase_add_test(tc_decoder, test_decoder_validate_stdin);
 	suite_add_tcase(s, tc_decoder);
 
 	return (s);

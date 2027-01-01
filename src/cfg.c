@@ -221,9 +221,14 @@ cfg_get_streams(void)
 }
 
 int
-cfg_is_live(cfg_intake_t i)
+cfg_is_live(cfg_stream_t s)
 {
-	return (cfg_intake_reads_stdin(i) &&
+	const char		*const name = cfg_stream_get_intake(s);
+	const cfg_intake_t	 i = cfg_intake_list_find(cfg_get_intakes(),
+				     NULL != name ? name : CFG_DEFAULT);
+
+	return (NULL != cfg_stream_get_encoder(s) &&
+	    NULL != i && cfg_intake_reads_stdin(i) &&
 	    NULL != cfg_decoder_list_findstdin(cfg_get_decoders()));
 }
 

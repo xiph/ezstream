@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -426,7 +426,7 @@ cfgfile_xml_parse_decoder_(const char *file, xmlDocPtr doc, xmlNodePtr cur)
 			cfgfile_xml_unknown_element_(file, doc, cur);
 	}
 
-	if (0 > cfg_decoder_validate(d, &errstr)) {
+	if (0 > cfg_decoder_validate(d, dl, &errstr)) {
 		log_error("%s[%ld]: decoder (%s): %s", file, line_no,
 		    cfg_decoder_get_name(d), errstr);
 		return (-1);

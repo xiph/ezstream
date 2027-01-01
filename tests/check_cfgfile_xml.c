@@ -362,6 +362,11 @@ START_TEST(test_reload)
 	test_stream = stream_create(CFG_DEFAULT);
 	ck_assert_int_eq(stream_configure(test_stream), 0);
 	stream_destroy(&test_stream);
+	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-live.xml");
+	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-live.xml"), 0);
+	test_stream = stream_create("radios");
+	ck_assert_int_eq(stream_configure(test_stream), 0);
+	stream_destroy(&test_stream);
 	test_cfgfile_rw_(EXAMPLESDIR "/ezstream-video.xml");
 	ck_assert_int_eq(reload_file_(EXAMPLESDIR "/ezstream-video.xml"), 0);
 	test_stream = stream_create("high");
@@ -623,6 +628,24 @@ START_TEST(test_sole_unnamed)
 	ck_assert_int_eq(reload_text_(xml), 0);
 	ck_assert_ptr_eq(hooks_logged(), NULL);
 	expect_printed_(xml);
+}
+END_TEST
+
+START_TEST(test_decoders_of_stdin)
+{
+	hooks_capture_log();
+	ck_assert_int_eq(reload_text_("<ezstream><decoders>\n"
+	    "<decoder><name>a</name><program>a</program></decoder>\n"
+	    "<decoder><name>b</name><program>b @T@</program>"
+	    "<file_ext>.b</file_ext></decoder>\n"
+	    "</decoders></ezstream>\n"), 0);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+	ck_assert_int_eq(reload_text_("<ezstream><decoders>\n"
+	    "<decoder><name>a</name><program>a</program></decoder>\n"
+	    "<decoder><name>b</name><program>b</program></decoder>\n"
+	    "</decoders></ezstream>\n"), -1);
+	ck_assert_str_eq(hooks_logged(), TEST_XML "[3]: decoder (b): "
+	    "another decoder already reads standard input");
 }
 END_TEST
 
@@ -1007,6 +1030,7 @@ cfgfile_xml_suite(void)
 	tcase_add_test(tc_xmlcfg, test_defaults);
 	tcase_add_test(tc_xmlcfg, test_default_first);
 	tcase_add_test(tc_xmlcfg, test_sole_unnamed);
+	tcase_add_test(tc_xmlcfg, test_decoders_of_stdin);
 	tcase_add_test(tc_xmlcfg, test_misplaced_block);
 	tcase_add_test(tc_xmlcfg, test_ambiguous_unnamed);
 	tcase_add_test(tc_xmlcfg, test_duplicate_names);

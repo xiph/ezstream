@@ -2408,9 +2408,9 @@ intake_max_own_files(size_t num_streams, size_t num_reencoded)
 int
 intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 {
-	const char		*name = cfg_stream_get_intake(
-				     cfg_stream_list_get(cfg_get_streams(),
-				     peers[0].stream));
+	const cfg_stream_t	 main_stream = cfg_stream_list_get(
+				     cfg_get_streams(), peers[0].stream);
+	const char		*name = cfg_stream_get_intake(main_stream);
 	struct intake		*s = xcalloc(1UL, sizeof(*s));
 	enum intake_result	 ret;
 	size_t			 i;
@@ -2423,7 +2423,7 @@ intake_run(struct streamer_peer *peers, int num, struct imsgbuf *worker)
 	relay_init(&s->relay, s->num_streams);
 	s->cfg = cfg_intake_list_get(cfg_get_intakes(),
 	    NULL != name ? name : CFG_DEFAULT);
-	s->is_live = cfg_is_live(s->cfg);
+	s->is_live = cfg_is_live(main_stream);
 	s->copies_stdin = cfg_intake_reads_stdin(s->cfg) && !s->is_live;
 	s->is_refreshed = NULL != cfg_get_metadata_program() &&
 	    !cfg_get_metadata_no_updates();

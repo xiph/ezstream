@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -449,8 +449,12 @@ cfg_msg_compose_intake(struct imsgbuf *buf, const char *const *streams,
 
 	for (i = 0; i < num; i++) {
 		s = cfg_stream_list_find(cfg_get_streams(), streams[i]);
-		if (NULL != s)
-			cfg_msg_send_own_(buf, s);
+		if (NULL == s)
+			continue;
+		cfg_msg_send_own_(buf, s);
+		if (cfg_is_live(s))
+			cfg_msg_send_decoder_(cfg_decoder_list_findstdin(
+			    cfg_get_decoders()), buf);
 	}
 	cfg_msg_send_end_(buf);
 }

@@ -49,7 +49,7 @@ int	cfg_decoder_set_program(cfg_decoder_t, cfg_decoder_list_t,
 int	cfg_decoder_add_match(cfg_decoder_t, cfg_decoder_list_t, const char *,
 	    const char **);
 
-int	cfg_decoder_validate(cfg_decoder_t, const char **);
+int	cfg_decoder_validate(cfg_decoder_t, cfg_decoder_list_t, const char **);
 
 int	cfg_decoder_extsupport(cfg_decoder_t, const char *);
 void	cfg_decoder_ext_foreach(cfg_decoder_t, void (*)(const char *, void *),

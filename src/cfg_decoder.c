@@ -119,7 +119,8 @@ cfg_decoder_list_findstdin(struct cfg_decoder_list *dl)
 	struct cfg_decoder	*d;
 
 	TAILQ_FOREACH(d, dl, entry) {
-		if (TAILQ_EMPTY(&d->exts))
+		if (NULL != d->program &&
+		    NULL == strstr(d->program, PLACEHOLDER_TRACK))
 			return (d);
 	}
 
@@ -274,7 +275,8 @@ cfg_decoder_add_match(struct cfg_decoder *d, struct cfg_decoder_list *dl,
 }
 
 int
-cfg_decoder_validate(struct cfg_decoder *d, const char **errstrp)
+cfg_decoder_validate(struct cfg_decoder *d, struct cfg_decoder_list *dl,
+    const char **errstrp)
 {
 	if (!d->program) {
 		if (errstrp)
@@ -282,15 +284,23 @@ cfg_decoder_validate(struct cfg_decoder *d, const char **errstrp)
 		return (-1);
 	}
 
-	if (TAILQ_EMPTY(&d->exts)) {
+	CHECKPH_OVERLAP(d->program);
+	CHECKPH_PROHIBITED(d->program, PLACEHOLDER_STRING);
+	if (!TAILQ_EMPTY(&d->exts)) {
+		CHECKPH_REQUIRED(d->program, PLACEHOLDER_TRACK);
+		return (0);
+	}
+
+	if (NULL != strstr(d->program, PLACEHOLDER_TRACK)) {
 		if (errstrp)
 			*errstrp = "no file extensions registered";
 		return (-1);
 	}
-
-	CHECKPH_OVERLAP(d->program);
-	CHECKPH_PROHIBITED(d->program, PLACEHOLDER_STRING);
-	CHECKPH_REQUIRED(d->program, PLACEHOLDER_TRACK);
+	if (d != cfg_decoder_list_findstdin(dl)) {
+		if (errstrp)
+			*errstrp = "another decoder already reads standard input";
+		return (-1);
+	}
 
 	return (0);
 }

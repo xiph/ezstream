@@ -203,7 +203,7 @@ scenarios:
         config: {intake: "<filename>stdin</filename>"}
 
   - id: stdin-ignores-encoder
-    title: A stdin intake streams as-is, so an unknown encoder name is not an error
+    title: A stdin intake that no decoder reads streams as-is, so an unknown encoder name is not an error
     refs: ["unknown encoder check, 2026-12-12"]
     status: expected
     config:
@@ -213,6 +213,7 @@ scenarios:
     expect:
       exit: 0
       log_absent: ["unconfigured encoder"]
+      log_count: {"stream: default: encoder not used: no decoder reads standard input": 1}
       server: {bytes: "equal to the input size"}
 
   - id: stdin-reconnect-continues
@@ -296,6 +297,175 @@ scenarios:
           notes: "fd 2 is /dev/null, so log output is discarded. Before, the
             syslog socket (glibc) or whatever was opened first took fd 2 and
             received the log lines"
+
+  # ------------------------------------------------------------ live input
+  #
+  # In these, two streams on two servers have <format>MP3</format>, and both
+  # reencode <type>stdin</type>. The decoder has no <file_ext>, and it and the
+  # encoders only copy, so each server gets what its stream has got of the
+  # input. The decoder begins after 0.5 s, so that nobody misses the beginning
+  # while it connects. The input is {media:noise30.mp3}, cut to the given
+  # length, through a pipe and as fast as it plays, 40,000 bytes a second.
+
+  - id: live-input
+    title: Standard input is decoded once, and reencoded for each stream
+    status: expected
+    run: {stdin: "3 s"}
+    expect:
+      exit: 0
+      log_count: {"streaming: standard input": 1, "running command: ": 3}
+      server: "both receive exactly the input"
+      duration_s: "about 3"
+    variants:
+      - id: one-stream
+        config: "without the second stream"
+        expect: {log_count: {"running command: ": 2}}
+      - id: legacy-form
+        config: {intake: "<filename>stdin</filename>"}
+      - id: example
+        config: "examples/ezstream-live.xml, with <port>{port}</port> added to
+          the server"
+        run: {stdin: "{media:tone4.opus}, within 4 s"}
+        expect:
+          exit: 0
+          server: "one connection for /live.ogg, which gets Ogg Vorbis, and one
+            for /live.mp3, which gets MP3; 44.1 kHz and 4 s each"
+
+  - id: live-server-lost
+    title: After an outage, a stream of a live input returns at the present moment
+    status: expected
+    run:
+      stdin: "11 s"
+      second_server: "goes away after 2 s, and comes back after 4 s"
+    expect:
+      exit: 0
+      log_count: {"stream: two: up after .* seconds": 1}
+      server: "the first receives exactly the input. The second's new connection
+        receives the first 4 KiB of the input, and then what is new, from a
+        multiple of 10,080 bytes further on to the end. libshout drops what is
+        left of an MP3 frame whose beginning is missing"
+      duration_s: "about 11: the input doesn't wait"
+    variants:
+      - id: one-stream
+        config: "without the second stream"
+        run: {server: "as the second one above"}
+
+  - id: live-server-stuck
+    title: A live input never waits for a server
+    status: expected
+    run:
+      stdin: "18 s"
+      second_server: "small_buffers; reads nothing from second 1 on, until the
+        log says that its stream is too far behind"
+    expect:
+      exit: 0
+      log_count: {"stream: two: too far behind the input": 1, "stream: two: up after .* seconds": 1, "late; going on": 0}
+      server: "the first receives exactly the input, the second one a part of it,
+        and its end"
+      duration_s: "about 18: the input doesn't wait"
+    variants:
+      - id: one-stream
+        config: "without the second stream"
+        run: {server: "as the second one above"}
+
+  - id: live-encoder-too-slow
+    title: An encoder that is too slow for a live input costs only its own stream
+    status: expected
+    config: "the second encoder takes nothing for 4 s"
+    run: {stdin: "{media:noise30.mp3} ten times, 12 MB within 4 s"}
+    expect:
+      exit: 0
+      log_count: {"stream: two: too far behind the input": 1}
+      server: "the first receives exactly the input, the second one its end"
+
+  - id: live-decoder-ends-early
+    title: If the decoder ends before a live input does, ezstream ends with an error
+    status: expected
+    config: "the decoder ends after 40,000 bytes"
+    run: {stdin: "10 s"}
+    expect:
+      exit: 1
+      log_count: {"decoder exited with code 0 before the end of standard input: ": 1}
+      server: "both receive exactly the first 40,000 bytes"
+      duration_s: "at most 4"
+    variants:
+      - id: with-error
+        config: "the same, with status 3"
+        expect: {log_count: {"decoder exited with code 3 before the end of standard input: ": 1}}
+
+  - id: live-encoder-fails
+    title: A failed encoder of a live input costs only its own stream, which comes back
+    status: expected
+    config: "the second encoder ends with status 1 after 20,000 bytes, but only
+      the first time"
+    run: {stdin: "5 s"}
+    expect:
+      exit: 0
+      log_count: {"encoder exited with code 1 before the end of standard input: ": 1}
+      server: "the first receives exactly the input, the second one its first
+        20,000 bytes, and its end"
+    variants:
+      - id: never-works
+        config: "the second encoder always ends with status 1 at once"
+        expect:
+          log_count: {"encoder exited with code 1 before the end of standard input: ": 2}
+          server: "the first receives exactly the input, the second one nothing"
+          notes: "the second attempt follows at once, the third one only after
+            8 s"
+      - id: none-works
+        config: "both encoders always end with status 1 at once"
+        run: {stdin: "25 s"}
+        expect:
+          exit: 1
+          log_count: {"no encoder works; giving up": 1}
+          server: "neither receives anything"
+          duration_s: "between 10 and 13"
+
+  - id: live-signals
+    title: Only USR2 and the signals that end ezstream act on a live input
+    status: expected
+    config: "a metadata program that prints the content of {dir}/song"
+    run:
+      stdin: "5 s"
+      signals: "USR1 and HUP, and USR2 after the content of {dir}/song has
+        changed"
+    expect:
+      exit: 0
+      log_count: {"USR1 signal received": 1, "HUP signal received": 1, "running command: .*/(dec|enc).sh": 3}
+      server: "both receive exactly the input, and both titles"
+
+  - id: live-mixed-streams
+    title: The main stream decides whether standard input is reencoded
+    status: expected
+    config: "the second stream has no encoder"
+    run: {stdin: "3 s"}
+    expect:
+      exit: 0
+      log_count: {"stream: two: not started: standard input can only be shared by streams that reencode it": 1, "running command: ": 2}
+      server: "the first receives exactly the input, the second has no
+        connection"
+      notes: "multi-output story 17 lets streams without an encoder share it"
+    variants:
+      - id: main-stream-copies
+        config: "the first stream has no encoder, but the second one has"
+        expect: {log_count: {"running command: ": 0}}
+
+  - id: live-config-refused
+    title: What a live input cannot work with is refused before anybody connects
+    status: expected
+    config: "a second decoder, E, without <file_ext> and @T@"
+    run: {stdin: "2 s"}
+    expect:
+      exit: 1
+      log_count: {"ezstream.xml\\[.*\\]: decoder \\(E\\): another decoder already reads standard input": 1}
+      server: "no connection"
+    variants:
+      - id: encoder-reads-files
+        config: "the second encoder has a <file_ext>"
+        expect: {log_count: {"stream: two: encoder \\(Files\\): reads files, not standard input": 1}}
+      - id: unknown-encoder
+        config: "the second stream's encoder isn't configured"
+        expect: {log_count: {"stream: two: referencing unconfigured encoder \\(Nope\\)": 1}}
 
   # ------------------------------------------------------------- metadata
 

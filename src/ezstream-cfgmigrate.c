@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2018 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2018 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -362,7 +362,7 @@ parse_ezconfig0_(EZCONFIG *ez)
 				ENTITY_SET(dec, dec_list, cfg_decoder_add_match,
 				    "<match>", ed->match);
 
-			if (0 > cfg_decoder_validate(dec, &err_str)) {
+			if (0 > cfg_decoder_validate(dec, dec_list, &err_str)) {
 				log_warning("%s: %s: %s", v0_cfgfile,
 				    "<encdec> (decoder)", err_str);
 				cfg_decoder_list_remove(dec_list, &dec);

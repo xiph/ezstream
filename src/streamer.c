@@ -77,6 +77,7 @@ static const struct {
 
 struct streamer_programme {
 	cfg_intake_t		 intake;
+	int			 is_live;
 	const char *const	*streams;
 	cfg_encoder_t		*encoders;
 	size_t			 num_streams;
@@ -131,7 +132,6 @@ static void	streamer_forget_password_(cfg_stream_t, void *);
 static int	streamer_introduce_(struct streamer_programme *);
 static int	streamer_drop_stdin_(void);
 static int	streamer_start_all_(struct streamer_worker *);
-static int	streamer_is_live_(const struct streamer_programme *);
 static int	streamer_encodes_(const struct streamer_programme *,
 		    struct imsg *);
 static int	streamer_build_codec_(const struct streamer_programme *,
@@ -211,6 +211,7 @@ streamer_find_intake_(struct streamer_programme *p)
 
 	p->intake = cfg_intake_list_find(cfg_get_intakes(),
 	    NULL != name ? name : CFG_DEFAULT);
+	p->is_live = NULL != s && cfg_is_live(s);
 }
 
 static void
@@ -482,12 +483,6 @@ streamer_start_all_(struct streamer_worker *w)
 }
 
 static int
-streamer_is_live_(const struct streamer_programme *p)
-{
-	return (NULL != p->intake && cfg_is_live(p->intake));
-}
-
-static int
 streamer_encodes_(const struct streamer_programme *p, struct imsg *msg)
 {
 	const int	is_decoder = STREAMER_DECODE == imsg_get_type(msg);
@@ -524,7 +519,7 @@ streamer_build_codec_(const struct streamer_programme *p, struct imsg *msg,
 	if (NULL == md)
 		return (-1);
 	filename = mdata_get_filename(md);
-	if (streamer_is_live_(p) == (NULL != filename)) {
+	if (p->is_live == (NULL != filename)) {
 		mdata_destroy(&md);
 		return (-1);
 	}
@@ -621,7 +616,7 @@ static int
 streamer_needs_input_(const struct streamer_programme *p, struct imsg *msg)
 {
 	if (STREAMER_DECODE == imsg_get_type(msg))
-		return (streamer_is_live_(p));
+		return (p->is_live);
 
 	return (STREAMER_ENCODE == imsg_get_type(msg) &&
 	    !cfg_encoder_reads_files(p->encoders[imsg_get_id(msg)]));

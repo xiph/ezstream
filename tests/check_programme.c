@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -35,8 +35,11 @@
 
 #include "hooks.h"
 
-#define ONLY_ONE(name)							\
-	"4: stream: " name ": not started: only one stream can use "	\
+#define NOT_SHARED(name)						\
+	"4: stream: " name ": not started: standard input can only be "	\
+	"shared by streams that reencode it\n"
+#define NOT_USED(name)							\
+	"4: stream: " name ": encoder not used: no decoder reads "	\
 	"standard input\n"
 #define TAKEN(name, mountpoint, by)					\
 	"3: stream: " name ": mountpoint: " mountpoint " is already "	\
@@ -59,6 +62,7 @@ static cfg_stream_t
 static void	set_intake_(cfg_stream_t, const char *);
 static void	set_encoder_(cfg_stream_t, const char *);
 static void	set_type_(const char *, const char *);
+static void	set_stdin_decoder_(void);
 static void	expect_(const char *, const char *);
 
 static char	logged[1024];
@@ -129,6 +133,15 @@ set_type_(const char *intake, const char *type)
 
 	ck_assert_int_eq(cfg_intake_set_type(cfg_intake_list_get(intakes,
 	    intake), intakes, type, NULL), 0);
+}
+
+static void
+set_stdin_decoder_(void)
+{
+	cfg_decoder_list_t	decoders = cfg_get_decoders();
+
+	ck_assert_int_eq(cfg_decoder_set_program(cfg_decoder_list_get(decoders,
+	    "live"), decoders, "cat", NULL), 0);
 }
 
 static void
@@ -223,17 +236,61 @@ START_TEST(test_programme_stdin)
 	set_type_(CFG_DEFAULT, "playlist");
 	expect_("a b ", "");
 	set_type_(CFG_DEFAULT, "stdin");
-	expect_("a ", ONLY_ONE("b"));
+	expect_("a ", NOT_SHARED("b") NOT_USED("a"));
 	set_intake_(stream_("c"), "I");
 	set_intake_(stream_("d"), "I");
-	expect_("a | c d ", ONLY_ONE("b"));
+	expect_("a | c d ", NOT_SHARED("b") NOT_USED("a"));
 	set_type_("I", "playlist");
 	set_type_("unused", "stdin");
-	expect_("a | c d ", ONLY_ONE("b"));
+	expect_("a | c d ", NOT_SHARED("b") NOT_USED("a"));
 	set_type_("I", "stdin");
-	expect_(NULL, ONLY_ONE("b") ONLY_ONE("d") STDIN_TAKEN("c", "a"));
+	expect_(NULL, NOT_SHARED("b") NOT_SHARED("d") NOT_USED("a")
+	    NOT_USED("c") STDIN_TAKEN("c", "a"));
 	set_type_(CFG_DEFAULT, "playlist");
-	expect_("a b | c ", ONLY_ONE("d"));
+	expect_("a b | c ", NOT_SHARED("d") NOT_USED("c"));
+	set_encoder_(stream_("c"), "unknown");
+	expect_("a b | c ", NOT_SHARED("d") NOT_USED("c"));
+	set_encoder_(stream_("c"), NULL);
+	expect_("a b | c ", NOT_SHARED("d"));
+}
+END_TEST
+
+START_TEST(test_programme_live)
+{
+	cfg_stream_t	a = stream_("a"), b = stream_("b");
+
+	set_stdin_decoder_();
+	expect_("a b ", "");
+	set_type_(CFG_DEFAULT, "stdin");
+	expect_("a b ", "");
+	(void)stream_("c");
+	set_encoder_(b, NULL);
+	expect_("a c ", NOT_SHARED("b"));
+	set_encoder_(a, NULL);
+	set_encoder_(b, "raw");
+	expect_("a ", NOT_SHARED("b") NOT_SHARED("c"));
+	set_encoder_(a, "RAW");
+	set_intake_(b, "I");
+	expect_("a c | b ", "");
+	set_type_("I", "stdin");
+	expect_(NULL, STDIN_TAKEN("b", "a"));
+}
+END_TEST
+
+START_TEST(test_programme_live_encoders)
+{
+	cfg_stream_t	a = stream_("a"), b = stream_("b");
+
+	set_stdin_decoder_();
+	set_encoder_(a, "file");
+	set_encoder_(b, "unknown");
+	expect_("a b ", "");
+	set_type_(CFG_DEFAULT, "stdin");
+	expect_(NULL, "3: stream: a: encoder (file): reads files, not standard "
+	    "input\n");
+	set_encoder_(a, "raw");
+	expect_(NULL, "3: stream: b: referencing unconfigured encoder "
+	    "(unknown)\n");
 }
 END_TEST
 
@@ -291,6 +348,8 @@ programme_suite(void)
 	tcase_add_test(tc_programme, test_programme_intakes);
 	tcase_add_test(tc_programme, test_programme_kinds);
 	tcase_add_test(tc_programme, test_programme_stdin);
+	tcase_add_test(tc_programme, test_programme_live);
+	tcase_add_test(tc_programme, test_programme_live_encoders);
 	tcase_add_test(tc_programme, test_programme_mountpoints);
 	tcase_add_test(tc_programme, test_programme_incomplete);
 	suite_add_tcase(s, tc_programme);

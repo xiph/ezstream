@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -39,9 +39,11 @@ static cfg_server_t
 		programme_server_(cfg_stream_t);
 static int	programme_reads_stdin_(cfg_stream_t);
 static size_t	programme_first_(const struct programme_search *, size_t);
+static int	programme_can_add_(const struct programme_search *);
 static void	programme_find_main_(cfg_stream_t, void *);
 static void	programme_add_(cfg_stream_t, void *);
 static int	programme_is_same_target_(cfg_stream_t, cfg_stream_t);
+static int	programme_check_encoder_(cfg_stream_t);
 static int	programme_check_(const struct programme_search *);
 static void	programme_fill_(struct programme *,
 		    const struct programme_search *, size_t);
@@ -86,6 +88,16 @@ programme_first_(const struct programme_search *p, size_t number)
 	return (i);
 }
 
+static int
+programme_can_add_(const struct programme_search *p)
+{
+	const size_t	first = programme_first_(p, p->num);
+
+	return (first == p->num || !programme_reads_stdin_(p->streams[first]) ||
+	    (cfg_is_live(p->streams[first]) &&
+	    cfg_is_live(p->streams[p->num])));
+}
+
 static void
 programme_find_main_(cfg_stream_t s, void *arg)
 {
@@ -103,11 +115,12 @@ programme_add_(cfg_stream_t s, void *arg)
 	if (s == p->streams[0])
 		return;
 	p->streams[p->num] = s;
-	if (programme_reads_stdin_(s) && programme_first_(p, p->num) < p->num)
-		log_warning("stream: %s: not started: only one stream can use "
-		    "standard input", cfg_stream_get_name(s));
-	else
+	if (programme_can_add_(p))
 		p->num++;
+	else
+		log_warning("stream: %s: not started: standard input can only "
+		    "be shared by streams that reencode it",
+		    cfg_stream_get_name(s));
 }
 
 static int
@@ -129,13 +142,44 @@ programme_is_same_target_(cfg_stream_t a, cfg_stream_t b)
 }
 
 static int
+programme_check_encoder_(cfg_stream_t s)
+{
+	const char	*name = cfg_stream_get_encoder(s);
+	cfg_encoder_t	 encoder;
+
+	if (NULL == name || !programme_reads_stdin_(s))
+		return (0);
+	if (!cfg_is_live(s)) {
+		log_warning("stream: %s: encoder not used: no decoder reads "
+		    "standard input", cfg_stream_get_name(s));
+		return (0);
+	}
+
+	encoder = cfg_encoder_list_find(cfg_get_encoders(), name);
+	if (NULL == encoder) {
+		log_error("stream: %s: referencing unconfigured encoder (%s)",
+		    cfg_stream_get_name(s), name);
+		return (-1);
+	}
+	if (cfg_encoder_reads_files(encoder)) {
+		log_error("stream: %s: encoder (%s): reads files, not standard "
+		    "input", cfg_stream_get_name(s), name);
+		return (-1);
+	}
+
+	return (0);
+}
+
+static int
 programme_check_(const struct programme_search *p)
 {
 	cfg_stream_t	a, b;
 	size_t		i, j;
 
-	for (i = 1; i < p->num; i++) {
+	for (i = 0; i < p->num; i++) {
 		a = p->streams[i];
+		if (NULL != a && 0 > programme_check_encoder_(a))
+			return (-1);
 		for (j = 0; j < i; j++) {
 			b = p->streams[j];
 			if (programme_is_same_target_(a, b)) {
@@ -147,7 +191,9 @@ programme_check_(const struct programme_search *p)
 				return (-1);
 			}
 			if (programme_reads_stdin_(a) &&
-			    programme_reads_stdin_(b)) {
+			    programme_reads_stdin_(b) &&
+			    0 != strcasecmp(programme_intake_(a),
+			    programme_intake_(b))) {
 				log_error("stream: %s: intake: standard input "
 				    "is already used by stream %s",
 				    cfg_stream_get_name(a),
