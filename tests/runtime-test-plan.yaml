@@ -350,6 +350,12 @@ scenarios:
       - id: one-stream
         config: "without the second stream"
         run: {server: "as the second one above"}
+      - id: from-the-beginning
+        config: "without the second stream"
+        run: {server: "is down at first, and comes back after 2 s"}
+        expect:
+          log_count: {"stream: default: up after .* seconds": 1}
+          server: "its only data connection receives what the new one does above"
 
   - id: live-server-stuck
     title: A live input never waits for a server
@@ -934,14 +940,14 @@ scenarios:
           a terminal does for Ctrl-C"}
       - id: connect-server-silent
         run: {server: {answer_delay: "longer than the run"}}
-        expect: {log_absent: ["initial server connection failed"]}
+        expect: {log_absent: ["reconnect failed: giving up"]}
       - id: connect-tcp-unanswered
         run: {server: "a listening socket whose queue is full, so that the
           connection is never established"}
       - id: connect-lookup-unanswered
         run: {environment: "getaddrinfo() takes 5 s, signals or not, then
           fails"}
-        expect: {log_absent: ["initial server connection failed"]}
+        expect: {log_absent: ["reconnect failed: giving up"]}
       - id: configuration-stalls
         setup: "mkfifo -m 0600 {dir}/fifo.xml; write only the start of the
           configuration into it and keep it open"
@@ -2515,24 +2521,25 @@ scenarios:
             in sync"
           notes: "libshout connects twice, so the start takes 3 s"
       - id: first-connection-fails-late
-        status: will-change
-        files: {list.m3u: "{media:tone60.ogg}\n"}
-        run: "the second server doesn't answer, and goes away once the first one
-          has data"
+        files: {list.m3u: "{media:tone10.ogg}\n{media:A.ogg}\n"}
+        run: "the second server doesn't answer, goes away once the first one has
+          data, and is back as soon as the log says that connecting has failed"
         expect:
-          exit: 1
-          log_contains: ["initial server connection failed"]
-          log_count: {"streaming: ": 1}
-          processes_left: none
-          notes: "multi-output story 16 lets the others continue"
+          exit: 0
+          log_count: {"streaming: ": 2,
+            "stream: two: not connected; starting without it": 1,
+            "stream: two: up after .* seconds": 1}
+          server: "as in first-connection-late"
       - id: first-connection-fails
-        status: will-change
+        files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
         run: "the second server is down"
         expect:
-          exit: 1
-          log_count: {"streaming: ": 0}
-          server: "the first one receives no data"
-          notes: "multi-output story 16 lets the others continue"
+          exit: 0
+          log_count: {"streaming: ": 2, "stream: two: connect: ": 1,
+            "stream: two: not connected; starting without it": 1,
+            "stream: two: up after .* seconds": 0}
+          server: "the first one receives exactly both tracks"
+          processes_left: none
       - id: stream-gives-up
         status: will-change
         config: {more_servers: "as above, with
@@ -3031,7 +3038,8 @@ scenarios:
     title: Variables and links lead a confined stream to certificates
     refs: ["multi-output story 12, part 12d"]
     status: expected
-    config: {server: "HTTPS, tls Required, with a certificate of its own"}
+    config: {server: "HTTPS, tls Required, with a certificate of its own, and
+      one attempt to connect"}
     run: "$SSL_CERT_FILE names the certificate"
     expect: {exit: 0, data: "A.ogg, whole", notes: "as in 1.1.0"}
     variants:
@@ -3791,6 +3799,22 @@ scenarios:
           duration_s: "about 15 s more than the failure: the connection has
             lasted less than 5 s, so the first attempt comes 5 s later, and the
             second one after 10 s more"
+      - id: first-connection-fails
+        files: {list.m3u: "{media:A.ogg}\n"}
+        config:
+          server_extra: "<reconnect_attempts>2</reconnect_attempts>"
+          intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
+        run:
+          server: "not listening"
+          actions:
+            - {after_log: "connect: .*Couldn't connect", start_server: "on the same port"}
+        expect:
+          exit: 0
+          log_count: {"streaming: ": 1,
+            "stream: default: connect: .*Couldn't connect": 1,
+            "stream: default: up after .* seconds": 1}
+          duration_s: "the second attempt comes 5 s after the first one"
+          server: "its only data connection receives exactly {media:A.ogg}"
       - id: server-returns
         files: {list.m3u: "{media:tone10.ogg}\n{media:A.ogg}\n"}
         config:
@@ -4263,7 +4287,13 @@ scenarios:
           notes: "a sed command with @ as its delimiter; before, @b@ was
             silently replaced with the album"
       - id: no-server
-        config: {intake: "<filename>{dir}/list.m3u</filename>"}
+        config:
+          server_extra: "<reconnect_attempts>1</reconnect_attempts>"
+          intake: "<filename>{dir}/list.m3u</filename>"
         files: {list.m3u: "{media:A.ogg}\n"}
         run: {server: "not listening"}
-        expect: {exit: 1, log_contains: ["initial server connection failed"]}
+        expect:
+          exit: 1
+          log_count: {"stream: default: connect: .*Couldn't connect": 1,
+            "reconnect failed: giving up": 1}
+          duration_s: "less than 3: the first connection is the only attempt"

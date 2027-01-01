@@ -568,6 +568,9 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	case SENDER_CONNECTED:
 		stream->is_connected = 1;
 		return (0);
+	case SENDER_NOT_CONNECTED:
+		intake_note_absence_(stream);
+		return (0);
 	case SENDER_ON_TIME:
 		stream->asked_at = 0;
 		return (0);

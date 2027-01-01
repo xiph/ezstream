@@ -78,8 +78,8 @@ static void	model_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 
 static const char *const	 answers[] = {
-	"?", "?", "?", "?", "?", "?", "connected", "ended", "refused", "lost",
-	"on time", "short"
+	"?", "?", "?", "?", "?", "?", "connected", "not connected",
+	"ended", "refused", "lost", "on time", "short"
 };
 static struct sender_libc	 saved_sender;
 static struct stream_libshout	 saved_libshout;
@@ -463,7 +463,7 @@ read_due_(struct imsg *msg)
 {
 	long long	ms;
 
-	if (SENDER_CONNECTED == imsg_get_type(msg) ||
+	if (SENDER_NOT_CONNECTED >= imsg_get_type(msg) ||
 	    SENDER_ON_TIME <= imsg_get_type(msg)) {
 		ck_assert_uint_eq(imsg_get_len(msg), 0);
 		return;
@@ -1978,14 +1978,65 @@ START_TEST(test_sender_cut_file)
 }
 END_TEST
 
+#define FIRST_FAILS	"0 open fails\n0 log 4: stream: default: connect:" \
+			    " [localhost]:8000\n"
+
 START_TEST(test_sender_never_connects)
 {
 	const struct script_step	script[] = { { NULL, NULL } };
+	cfg_server_list_t		servers = cfg_get_servers();
+	cfg_server_t			server = cfg_server_list_get(servers,
+					    CFG_DEFAULT);
 
-	first_failure = last_failure = 1;
-	expect_(script, 1, "0 open fails\n"
-	    "0 log 4: stream: default: connect: [localhost]:8000\n"
-	    "0 log 3: initial server connection failed\n");
+	first_failure = 1;
+	last_failure = 3;
+	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server, servers,
+	    "1", NULL), 0);
+	expect_(script, 1, FIRST_FAILS
+	    "0 log 4: reconnect failed: giving up\n");
+
+	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server, servers,
+	    "3", NULL), 0);
+	expect_(script, 1, FIRST_FAILS "0 < not connected\n"
+	    "5000 close\n5000 open fails\n15000 close\n15000 open fails\n"
+	    "15000 log 4: reconnect failed: giving up\n15000 close\n"
+	    "15000 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_connects_late)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	gone[] = {
+		{ "3000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	first_failure = 1;
+	last_failure = 14;
+	expect_(script, 0, FIRST_FAILS "0 < not connected\n"
+	    "5000 close\n5000 open fails\n15000 close\n15000 open fails\n"
+	    "35000 close\n35000 open fails\n75000 close\n75000 open fails\n"
+	    "135000 close\n135000 open fails\n"
+	    "195000 close\n195000 open fails\n"
+	    "255000 close\n255000 open fails\n"
+	    "315000 close\n315000 open fails\n"
+	    "375000 close\n375000 open fails\n"
+	    "435000 close\n435000 open fails\n"
+	    "495000 close\n495000 open fails\n"
+	    "555000 close\n555000 open fails\n"
+	    "615000 close\n615000 open fails\n"
+	    "615000 log 5: stream: default: still down after 10 minutes and 14 "
+	    "attempts\n675000 close\n675000 open\n675000 < connected\n"
+	    "675000 > play 4096\n675000 send 4096 a\n675000 < ended\n"
+	    "675000 > hang-up\n675000 close\n675000 log 6: exiting\n");
+
+	expect_(gone, 0, FIRST_FAILS "0 < not connected\n3000 > hang-up\n"
+	    "3000 close\n3000 log 6: exiting\n");
 }
 END_TEST
 
@@ -3124,6 +3175,7 @@ sender_suite(void)
 	tcase_add_loop_test(tc_sender, test_sender_cut_file, 0,
 	    NUM_CONTAINERS);
 	tcase_add_test(tc_sender, test_sender_never_connects);
+	tcase_add_test(tc_sender, test_sender_connects_late);
 	tcase_add_test(tc_sender, test_sender_long_names);
 	tcase_add_test(tc_sender, test_sender_invalid);
 	tcase_add_test(tc_sender, test_sender_track_lost);

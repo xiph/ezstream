@@ -871,6 +871,8 @@ act_as_stream_(size_t i, const char *what)
 
 	if (0 == strcmp(what, "connected"))
 		answer_(i, SENDER_CONNECTED, 0);
+	else if (0 == strcmp(what, "not connected"))
+		answer_(i, SENDER_NOT_CONNECTED, 0);
 	else if (0 == strcmp(what, "ended"))
 		send_(i, SENDER_ENDED);
 	else if (0 == strncmp(what, "ended at ", 9)) {
@@ -1659,6 +1661,22 @@ START_TEST(test_intake_playlist_program)
 	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
 	    "0 pick\n0 log 3: /some/pick: output read error: EOF\n"
 	    "0 log 3: /some/pick: nothing to stream; giving up\n" GOODBYE(0));
+}
+END_TEST
+
+START_TEST(test_intake_first_connection_fails)
+{
+	const struct script_step	steps[] = {
+		{ "100", "not connected" },
+		{ "5100", "connected" },
+		{ "track", "ended" },
+		{ NULL, NULL }
+	};
+
+	write_list_("a");
+	expect_(steps, 0, "100 > not connected\n5100 > connected\n"
+	    UNTAGGED(5100, "a") UP(5100, "5.0") NAMED(5100, "a")
+	    "5100 < track [   1/1   ] " PREFIX "a a\n5100 > ended\n");
 }
 END_TEST
 
@@ -3631,6 +3649,14 @@ START_TEST(test_intake_streams_start)
 		{ "track 2", "hang-up" },
 		{ NULL, NULL }
 	};
+	const struct script_step	fails[] = {
+		{ "0", "connected" },
+		{ "0", "2 not connected" },
+		{ "15000", "2 connected" },
+		{ "16000", "ended at 16000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
 	const struct script_step	in_time[] = {
 		{ "5000", "2 connected" },
 		{ "12999", "connected" },
@@ -3666,6 +3692,12 @@ START_TEST(test_intake_streams_start)
 	    CODEC(12000, PREFIX "b") FED(12000) ENCODE2(12000, PREFIX "b")
 	    GETS2(12000, "raw") FED2(12000) "12000" BACK("4.0")
 	    PLAYS2(12000, "   2/2   ", "b", 12000) "12000 > hang-up\n");
+	ck_assert_int_eq(run_(fails), 0);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n8000" MISSING("second")
+	    UNTAGGED(8000, "a")), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(), "\n16000" BACK("16.0")
+	    PLAYS2(16000, "   2/2   ", "b", 16000) "16000 > hang-up\n"),
+	    NULL);
 	expect_(in_time, 0, "5000 > 2 connected\n12999 > connected\n"
 	    TRACK2(12999, "   1/2   ", "a", 12999) "12999 > hang-up\n");
 	ck_assert_int_eq(finished_status, -1);
@@ -7219,6 +7251,13 @@ START_TEST(test_intake_live)
 		{ "12000", "ended empty" },
 		{ NULL, NULL }
 	};
+	const struct script_step	late[] = {
+		{ "0", "not connected" },
+		{ "1000", "decoder writes" },
+		{ "5000", "connected" },
+		{ "track", "hang-up" },
+		{ NULL, NULL }
+	};
 	const struct script_step	never_connected[] = {
 		{ "1000", "decoder writes" },
 		{ "20000", "decoder writes" },
@@ -7235,6 +7274,11 @@ START_TEST(test_intake_live)
 	    "2000 encoder input ends\n2050 > encoder ends\n"
 	    "2100 > ended empty\n");
 	ck_assert_int_eq(finished_status, 0);
+
+	expect_(late, 0, "0 > not connected\n" LISTENS "1000 > decoder writes\n"
+	    "5000 > connected\n" ENCODE_LIVE(5000, "", "-") UP(5000, "5.0")
+	    "5000 encoder gets aa\n5000 < live - e\n5000 > hang-up\n"
+	    "5000 encoder input ends\n");
 
 	expect_(never_connected, 0, LISTENS "1000 > decoder writes\n"
 	    "20000 > decoder writes\n30000 > input ends\n"
@@ -9507,6 +9551,7 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_rel_to_list);
 	tcase_add_test(tc_intake, test_intake_nothing_to_play);
 	tcase_add_test(tc_intake, test_intake_playlist_program);
+	tcase_add_test(tc_intake, test_intake_first_connection_fails);
 	tcase_add_test(tc_intake, test_intake_playlist_program_lost);
 	tcase_add_test(tc_intake, test_intake_encoder);
 	tcase_add_test(tc_intake, test_intake_encoder_reads_files);

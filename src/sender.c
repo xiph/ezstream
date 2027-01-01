@@ -150,6 +150,7 @@ static void	sender_even_out_(struct sender *);
 static void	sender_begin_(struct sender *);
 static void	sender_send_piece_(struct sender *);
 static void	sender_note_connection_(struct sender *);
+static int	sender_gives_up_(const struct sender *);
 static int	sender_connect_(struct sender *);
 static int	sender_next_pause_(const struct sender *);
 static void	sender_remind_(struct sender *);
@@ -673,15 +674,33 @@ sender_note_connection_(struct sender *s)
 }
 
 static int
+sender_gives_up_(const struct sender *s)
+{
+	const unsigned int	most = cfg_server_get_reconnect_attempts(
+				    stream_get_cfg_server(s->stream));
+
+	if (0 == most || s->attempts < most)
+		return (0);
+	log_warning("reconnect failed: giving up");
+
+	return (1);
+}
+
+static int
 sender_connect_(struct sender *s)
 {
 	sender_report_(s, 0, "server ", s->server);
-	if (0 > stream_connect(s->stream)) {
-		log_error("initial server connection failed");
-		return (-1);
+	if (0 == stream_connect(s->stream)) {
+		log_notice("connected: %s", s->server);
+		sender_note_connection_(s);
+		return (0);
 	}
-	log_notice("connected: %s", s->server);
-	sender_note_connection_(s);
+	s->lost_at = sender_now_();
+	s->attempts = 1;
+	if (sender_gives_up_(s))
+		return (-1);
+	child_send(s->channel, SENDER_NOT_CONNECTED, 0, -1, NULL, 0);
+	sender_put_off_attempt_(s, SENDER_RETRY_S);
 
 	return (0);
 }
@@ -731,10 +750,8 @@ sender_reconnect_(struct sender *s)
 		sender_note_connection_(s);
 		return (1);
 	}
-	if (0 < most && s->attempts >= most) {
-		log_warning("reconnect failed: giving up");
+	if (sender_gives_up_(s))
 		return (-1);
-	}
 	if (0 <= s->input) {
 		s->due = 0;
 		sender_end_track_(s, SENDER_LOST);
