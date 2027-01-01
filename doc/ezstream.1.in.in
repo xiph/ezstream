@@ -799,7 +799,8 @@ It loses what it has missed, and returns at the present moment.
 How much later than the input a stream plays depends on its encoder.
 .Pp
 For video, the decoder should write NUT or Matroska.
-Raw video stays damaged after a stream has returned.
+Raw video stays damaged if a stream starts or returns in the middle of a
+picture.
 .Pp
 If the decoder ends before its input does, or if no encoder works,
 .Nm
