@@ -768,9 +768,6 @@ For video, encoders should read the files themselves, one encoder for each
 bitrate.
 The output of a video decoder is so much data that a stream would fall behind
 as soon as its server is slow for a moment.
-With x264,
-.Fl tune Cm zerolatency
-shortens the gap between two tracks.
 .It Sy \&<file_ext\ /\&>
 Set a filename extension of media files that this encoder reads itself,
 without a decoder.
@@ -798,9 +795,9 @@ It loses what it has missed, and returns at the present moment.
 .Pp
 How much later than the input a stream plays depends on its encoder.
 .Pp
-For video, the decoder should write NUT or Matroska.
-Raw video stays damaged if a stream starts or returns in the middle of a
-picture.
+A stream can start or return in the middle of the decoder's output.
+Its encoder then reads the first 4 KiB, which may contain a header, before the
+output for the present moment.
 .Pp
 If the decoder ends before its input does, or if no encoder works,
 .Nm
