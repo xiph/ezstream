@@ -8343,18 +8343,27 @@ static const struct {
 	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 0, 0, 2 },
-	{ "playlist", LIST, 1, NULL, "ff", 15, 9000, 0, 0, 0, 0, 2 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 9000, 0, 0, 0, 0, 3 },
 	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 1, 0, 0, 0, 3 },
 	{ "playlist", LIST, 1, NULL, "ff", 16, 0, 0, 1, 0, 0, 3 },
 	{ "playlist", LIST, 1, NULL, "cf", 16, 0, 0, 1, 0, 0, 1 },
 	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
-	{ "program", "/some/pick", 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 4 },
+	{ "program", "/some/pick", 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 1 },
 	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 4 },
 	{ "playlist", LIST, 1, NULL, "fc", 15, 0, 0, 0, 0, 0, 4 },
 	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200, 1 }
 };
 
+static const struct {
+	int	 is_queried;
+	int	 part;
+} live_setups[] = {
+	{ 0, 2 },
+	{ 1, 4 }
+};
+
 #define NUM_SETUPS	((int)(sizeof(setups) / sizeof(setups[0])))
+#define NUM_LIVE_SETUPS	((int)(sizeof(live_setups) / sizeof(live_setups[0])))
 #define NUM_MOMENTS	9
 #define NUM_LATE	6
 #define MOMENT_MS	500
@@ -9307,6 +9316,10 @@ START_TEST(test_intake_every_setup_has_a_part)
 		ck_assert_int_ge(setups[i].part, 1);
 		ck_assert_int_le(setups[i].part, NUM_PARTS);
 	}
+	for (i = 0; i < NUM_LIVE_SETUPS; i++) {
+		ck_assert_int_ge(live_setups[i].part, 1);
+		ck_assert_int_le(live_setups[i].part, NUM_PARTS);
+	}
 }
 END_TEST
 
@@ -9736,7 +9749,7 @@ START_TEST(test_intake_live_event_pairs)
 	int		first, second, num_fds = open_fds_();
 
 	use_live_("ff");
-	if (0 < _i)
+	if (live_setups[_i].is_queried)
 		use_queries_(NULL, 1000);
 	raw_ms = 600;
 	relay_libc.read = live_read_;
@@ -9941,9 +9954,10 @@ intake_suite(void)
 	tcase_set_timeout(tc_intake, TEST_TIMEOUT_S);
 	if (1 == PART)
 		add_others_(tc_intake);
-	if (2 == PART)
-		tcase_add_loop_test(tc_intake, test_intake_live_event_pairs,
-		    0, 2);
+	for (i = 0; i < NUM_LIVE_SETUPS; i++)
+		if (PART == live_setups[i].part)
+			tcase_add_loop_test(tc_intake,
+			    test_intake_live_event_pairs, i, i + 1);
 	for (i = 0; i < NUM_SETUPS; i++)
 		if (PART == setups[i].part)
 			tcase_add_loop_test(tc_intake, test_intake_event_pairs,
