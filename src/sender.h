@@ -31,8 +31,8 @@ struct imsgbuf;
  * by CLOCK_MONOTONIC, or 0 if unknown.
  *
  * SENDER_LIVE is a SENDER_TRACK without a schedule: whatever arrives is sent at
- * once, and the answer is always 0. The ID of SENDER_ENDED is 1 if that has
- * gone on for at least a second.
+ * once, and the answer is always 0. The ID of SENDER_ENDED is 1 if something
+ * new still arrived at least a second after the beginning.
  *
  * The ID of both limits how many ms a stream may have been silent when the
  * track starts. After more, it connects anew, because libshout doesn't notice

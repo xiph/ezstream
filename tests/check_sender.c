@@ -129,6 +129,7 @@ static size_t			 read_most;
 static ssize_t			 last_read;
 static size_t			 num_read;
 static size_t			 num_read_first;
+static long			 first_read_at, last_read_at;
 static size_t			 num_made;
 static size_t			 most_held;
 
@@ -583,8 +584,12 @@ read_fake_(int fd, void *data, size_t len)
 		num_made -= len;
 		last_read = (ssize_t)len;
 	}
-	if (0 < last_read)
+	if (0 < last_read) {
 		num_read += (size_t)last_read;
+		last_read_at = script_now();
+		if (0 > first_read_at)
+			first_read_at = last_read_at;
+	}
 
 	return (last_read);
 }
@@ -808,9 +813,10 @@ START_TEST(test_sender_at_once_played)
 		{ "1999", "cut" },
 		{ "ended", "live 0" },
 		{ "5000", "cut" },
-		{ "ended", "live 4196" },
+		{ "ended", "live 4097" },
 		{ "9000", "cut" },
 		{ "ended", "live 100" },
+		{ "10000", "more 1" },
 		{ "15000", "cut" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
@@ -822,10 +828,10 @@ START_TEST(test_sender_at_once_played)
 	    "999 > more 4096\n999 > cut\n999 send 4096 a\n999 < ended\n"
 	    "999 > live 4096\n999 send 4096 b\n1999 > more 4096\n"
 	    "1999 > cut\n1999 send 4096 b\n1999 < ended, played\n"
-	    "1999 > live 0\n5000 > cut\n5000 < ended\n5000 > live 4196\n"
-	    "5000 send 4096 d\n9000 > cut\n9000 send 100 d\n"
-	    "9000 < ended, played\n9000 > live 100\n15000 > cut\n"
-	    "15000 send 100 e\n15000 < ended\n15000 > hang-up\n"
+	    "1999 > live 0\n5000 > cut\n5000 < ended\n5000 > live 4097\n"
+	    "5000 send 4096 d\n9000 > cut\n9000 send 1 d\n9000 < ended\n"
+	    "9000 > live 100\n10000 > more 1\n15000 > cut\n"
+	    "15000 send 101 e\n15000 < ended, played\n15000 > hang-up\n"
 	    "15000 close\n15000 log 6: exiting\n");
 }
 END_TEST
@@ -2421,7 +2427,6 @@ static struct {
 	long		 begun;
 	size_t		 sent;		/* since then */
 	long		 sent_at;
-	long		 first_sent_at;
 	long		 hung_up_at;	/* or -1 */
 	const char	*mistake;
 } model;
@@ -2529,6 +2534,7 @@ model_play_(void)
 	    (model.is_webm_cut || SILENCE_MS <= model_silence_());
 	play_(is_live ? 0 : TRACK_SIZE, is_live);
 	script_int_eq(imsgbuf_flush(&peer), 0);
+	first_read_at = -1;
 	model.has_input = 1;
 	model.has_ended = !is_live;
 	model.must_skip = 0;
@@ -2561,8 +2567,8 @@ model_is_late_(void)
 static int
 model_has_played_(void)
 {
-	return (is_at_once && 0 < model.taken &&
-	    1000 <= model.active_at - model.first_sent_at);
+	return (is_at_once && 0 <= first_read_at &&
+	    1000 <= last_read_at - first_read_at);
 }
 
 static void
@@ -2803,8 +2809,6 @@ model_set_metadata_(shout_t *shout, shout_metadata_t *md)
 static int
 model_send_(shout_t *shout, const unsigned char *data, size_t len)
 {
-	const int	is_first = 0 == model.taken;
-
 	model_expect_(model.has_input && !model.must_skip &&
 	    'a' + num_tracks - 1 == data[0], "data of an old track");
 	model_expect_(!model.must_describe, "the metadata waits");
@@ -2828,8 +2832,6 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 		model_call_();
 		model.is_sending = 0;
 		model.active_at = script_now();
-		if (is_first)
-			model.first_sent_at = model.active_at;
 		return (SHOUTERR_SUCCESS);
 	}
 	model.loses = 0;

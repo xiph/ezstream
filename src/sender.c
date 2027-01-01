@@ -52,7 +52,7 @@
 
 /* The two clocks aren't read at the same instant. */
 #define SENDER_BLUR_MS		10
-#define SENDER_PLAYED_MS	1000
+#define SENDER_LASTING_MS	1000
 
 #ifndef EZ_TEST_HOOKS
 static const
@@ -75,6 +75,7 @@ struct sender {
 	int		 input;
 	int		 is_live;
 	long long	 live_since;
+	int		 has_lasted;
 	char		*filename;
 	char		*ring;
 	size_t		 size;
@@ -128,6 +129,7 @@ static int	sender_receive_track_(struct sender *, struct imsg *);
 static int	sender_receive_metadata_(struct sender *, struct imsg *);
 static int	sender_obey_(struct sender *, struct imsg *);
 static int	sender_receive_(struct sender *);
+static void	sender_note_arrival_(struct sender *);
 static void	sender_read_(struct sender *);
 static void	sender_send_metadata_(struct sender *);
 static long long
@@ -255,8 +257,6 @@ sender_forget_(struct sender *s)
 static void
 sender_end_track_(struct sender *s, enum sender_msg answer)
 {
-	const int	has_played = 0 != s->live_since &&
-			    SENDER_PLAYED_MS <= s->active_at - s->live_since;
 	long long	due = s->begun != s->due ? s->due : 0;
 
 	if (s->at_end && 0 == s->len) {
@@ -275,9 +275,10 @@ sender_end_track_(struct sender *s, enum sender_msg answer)
 	s->len = 0;
 	s->at_end = 0;
 	s->is_asked = 0;
-	s->live_since = 0;
-	child_send(s->channel, answer, (uint32_t)has_played, -1, &due,
+	child_send(s->channel, answer, (uint32_t)s->has_lasted, -1, &due,
 	    sizeof(due));
+	s->live_since = 0;
+	s->has_lasted = 0;
 }
 
 /* With no other stream, a track starts when it is due anyway. */
@@ -474,6 +475,16 @@ sender_receive_(struct sender *s)
 }
 
 static void
+sender_note_arrival_(struct sender *s)
+{
+	const long long now = sender_now_();
+
+	if (0 == s->live_since)
+		s->live_since = now;
+	s->has_lasted = SENDER_LASTING_MS <= now - s->live_since;
+}
+
+static void
 sender_read_(struct sender *s)
 {
 	const size_t	end = (s->first + s->len) % s->size;
@@ -487,6 +498,8 @@ sender_read_(struct sender *s)
 	s->has_told_wait = 0;
 	if (0 < n) {
 		s->len += (size_t)n;
+		if (s->is_live)
+			sender_note_arrival_(s);
 		return;
 	}
 
@@ -613,8 +626,6 @@ sender_send_piece_(struct sender *s)
 	s->is_within_matroska = s->is_matroska;
 	if (!s->is_live)
 		sender_ask_(s);
-	else if (0 == s->live_since)
-		s->live_since = s->active_at;
 	if (cfg_get_program_rtstatus_output()) {
 		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &now);
 		status_sent(&s->status, len, &now);

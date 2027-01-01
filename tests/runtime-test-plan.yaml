@@ -445,6 +445,15 @@ scenarios:
           log_count: {"no encoder works; giving up": 1, "encoder exited with code 1 before the end of standard input: ": 3}
           server: "it receives nothing"
           duration_s: "between 10 and 15"
+      - id: only-a-beginning
+        config: "only the first stream, whose encoder writes 5,000 bytes at once,
+          nothing more, and ends with status 1 after 1.6 s"
+        run: {stdin: "25 s"}
+        expect:
+          exit: 1
+          log_count: {"no encoder works; giving up": 1, "encoder exited with code 1 before the end of standard input: ": 3}
+          server: "it receives these bytes three times"
+          duration_s: "between 10 and 15"
 
   - id: live-signals
     title: Only USR2 and the signals that end ezstream act on a live input
