@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <imsg.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -46,6 +47,8 @@
 
 #define SENDER_PIECE_SIZE	4096
 #define SENDER_RETRY_S		5
+#define SENDER_RETRY_MAX_S	60
+#define SENDER_REMIND_MIN	10
 #define SENDER_STEP_MS		100
 #define SENDER_REPEAT_MS	1000
 #define SENDER_FATAL		(-2)
@@ -92,8 +95,12 @@ struct sender {
 
 	/* Without a connection, there is no track. */
 	int		 connected;
+	long long	 connected_at;
+	long long	 lost_at;
 	unsigned int	 attempts;
+	int		 pause;
 	struct timespec  next_attempt;
+	long long	 num_reminders;
 	long long	 active_at;
 	int		 is_within_matroska;
 
@@ -122,6 +129,8 @@ static void	sender_end_track_(struct sender *, enum sender_msg);
 static void	sender_move_(struct sender *, long long);
 static long long
 		sender_silence_(const struct sender *, long long);
+static void	sender_put_off_attempt_(struct sender *, int);
+static void	sender_disconnect_(struct sender *, int);
 static void	sender_connect_anew_(struct sender *, long long);
 static void	sender_start_track_(struct sender *, const char *, mdata_t);
 static void	sender_log_lost_(mdata_t);
@@ -140,7 +149,10 @@ static void	sender_ask_(struct sender *);
 static void	sender_even_out_(struct sender *);
 static void	sender_begin_(struct sender *);
 static void	sender_send_piece_(struct sender *);
+static void	sender_note_connection_(struct sender *);
 static int	sender_connect_(struct sender *);
+static int	sender_next_pause_(const struct sender *);
+static void	sender_remind_(struct sender *);
 static int	sender_reconnect_(struct sender *);
 static int	sender_until_attempt_(struct sender *);
 static int	sender_is_reading_(const struct sender *);
@@ -148,6 +160,7 @@ static int	sender_has_piece_(const struct sender *);
 static int	sender_timeout_(struct sender *);
 static int	sender_is_on_time_(struct pollfd *, int);
 static void	sender_answer_(struct sender *, int);
+static void	sender_report_call_(struct sender *);
 static int	sender_act_(struct sender *);
 static int	sender_wait_(struct sender *, struct pollfd *, int);
 static int	sender_loop_(struct sender *);
@@ -303,7 +316,26 @@ sender_silence_(const struct sender *s, long long start)
 	return ((now < start ? start : now) - since);
 }
 
+static void
+sender_put_off_attempt_(struct sender *s, int pause)
+{
+	s->pause = pause;
+	(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &s->next_attempt);
+	s->next_attempt.tv_sec += pause;
+}
+
 /* libshout's time starts over with every connection. */
+static void
+sender_disconnect_(struct sender *s, int pause)
+{
+	s->connected = 0;
+	s->begun = 0;
+	s->lost_at = sender_now_();
+	s->attempts = 0;
+	s->num_reminders = 0;
+	sender_put_off_attempt_(s, pause);
+}
+
 static void
 sender_connect_anew_(struct sender *s, long long start)
 {
@@ -313,9 +345,7 @@ sender_connect_anew_(struct sender *s, long long start)
 	else
 		log_notice("nothing to send for %.1f seconds; connecting anew: %s",
 		    (double)sender_silence_(s, start) / 1000, s->server);
-	s->connected = 0;
-	s->attempts = 0;
-	s->begun = 0;
+	sender_disconnect_(s, 0);
 	s->due = start;
 }
 
@@ -612,13 +642,10 @@ sender_send_piece_(struct sender *s)
 			sender_begin_(s);
 	}
 	if (0 > stream_send(s->stream, &s->ring[s->first], len)) {
-		s->connected = 0;
-		s->begun = 0;
+		sender_disconnect_(s, SENDER_RETRY_S * 1000 >
+		    sender_now_() - s->connected_at ? SENDER_RETRY_S : 0);
 		s->due = 0;
 		sender_end_track_(s, SENDER_LOST);
-		s->attempts = 0;
-		(void)sender_libc.clock_gettime(CLOCK_MONOTONIC,
-		    &s->next_attempt);
 		return;
 	}
 
@@ -636,6 +663,15 @@ sender_send_piece_(struct sender *s)
 		sender_end_track_(s, SENDER_ENDED);
 }
 
+static void
+sender_note_connection_(struct sender *s)
+{
+	s->connected = 1;
+	s->connected_at = s->active_at = sender_now_();
+	s->is_within_matroska = 0;
+	child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
+}
+
 static int
 sender_connect_(struct sender *s)
 {
@@ -645,11 +681,32 @@ sender_connect_(struct sender *s)
 		return (-1);
 	}
 	log_notice("connected: %s", s->server);
-	s->connected = 1;
-	s->active_at = sender_now_();
-	child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
+	sender_note_connection_(s);
 
 	return (0);
+}
+
+static int
+sender_next_pause_(const struct sender *s)
+{
+	if (0 == s->pause)
+		return (SENDER_RETRY_S);
+
+	return (SENDER_RETRY_MAX_S < 2 * s->pause ? SENDER_RETRY_MAX_S :
+	    2 * s->pause);
+}
+
+static void
+sender_remind_(struct sender *s)
+{
+	const long long minutes = (sender_now_() - s->lost_at) / 60000;
+
+	if (minutes / SENDER_REMIND_MIN <= s->num_reminders)
+		return;
+	s->num_reminders = minutes / SENDER_REMIND_MIN;
+	log_notice("stream: %s: still down after %lld minutes and %u attempts",
+	    cfg_stream_get_name(stream_get_cfg_stream(s->stream)), minutes,
+	    s->attempts);
 }
 
 static int
@@ -662,19 +719,16 @@ sender_reconnect_(struct sender *s)
 
 	s->attempts++;
 	if (0 < most)
-		log_notice("reconnect: %s: attempt #%u/%u ...", host,
+		log_debug("reconnect: %s: attempt #%u/%u ...", host,
 		    s->attempts, most);
 	else
-		log_notice("reconnect: %s: attempt #%u ...", host,
+		log_debug("reconnect: %s: attempt #%u ...", host,
 		    s->attempts);
 
 	stream_disconnect(s->stream);
 	if (0 == stream_connect(s->stream)) {
-		log_notice("reconnect: %s: success", host);
-		s->connected = 1;
-		s->active_at = sender_now_();
-		s->is_within_matroska = 0;
-		child_send(s->channel, SENDER_CONNECTED, 0, -1, NULL, 0);
+		log_debug("reconnect: %s: success", host);
+		sender_note_connection_(s);
 		return (1);
 	}
 	if (0 < most && s->attempts >= most) {
@@ -685,8 +739,8 @@ sender_reconnect_(struct sender *s)
 		s->due = 0;
 		sender_end_track_(s, SENDER_LOST);
 	}
-	(void)sender_libc.clock_gettime(CLOCK_MONOTONIC, &s->next_attempt);
-	s->next_attempt.tv_sec += SENDER_RETRY_S;
+	sender_remind_(s);
+	sender_put_off_attempt_(s, sender_next_pause_(s));
 
 	return (1);
 }
@@ -753,10 +807,22 @@ sender_answer_(struct sender *s, int timeout)
 		child_send(s->channel, SENDER_ON_TIME, 0, -1, NULL, 0);
 }
 
+static void
+sender_report_call_(struct sender *s)
+{
+	const int	is_known_to_be_away = !s->connected &&
+			    0 < s->attempts;
+
+	if (is_known_to_be_away)
+		sender_report_(s, INT_MAX, "server ", s->server);
+	else
+		sender_report_server_(s);
+}
+
 static int
 sender_act_(struct sender *s)
 {
-	sender_report_server_(s);
+	sender_report_call_(s);
 	if (!s->connected)
 		return (sender_reconnect_(s));
 	if (NULL != s->metadata)

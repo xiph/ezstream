@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -25,6 +25,7 @@ struct stream_libshout {
 	int	(*shout_set_metadata)(shout_t *, shout_metadata_t *);
 	int	(*shout_send)(shout_t *, const unsigned char *, size_t);
 	int	(*shout_delay)(shout_t *);
+	int	(*shout_get_errno)(shout_t *);
 };
 
 #ifdef EZ_TEST_HOOKS

@@ -64,14 +64,11 @@
 #define WAITS(ms)	#ms " waits for [decoder or encoder of /dir/file.ogg]\n"
 #define ANEW(ms, s)	#ms " log 5: nothing to send for " s " seconds;" \
 			    " connecting anew: http://localhost:8000/m\n" \
-			    RECONNECT(ms, "1")
+			    #ms " close\n"
 #define AFTER_CUT(ms)	#ms " log 5: the last file was cut in the middle;" \
 			    " connecting anew: http://localhost:8000/m\n" \
-			    RECONNECT(ms, "1")
-#define NO_TIME(ms)	#ms " log 4: /dir/file.ogg: no playing time found\n"
-#define RECONNECT(ms, n) \
-			#ms " log 5: reconnect: localhost: attempt #" n " ...\n" \
 			    #ms " close\n"
+#define NO_TIME(ms)	#ms " log 4: /dir/file.ogg: no playing time found\n"
 
 Suite * sender_suite(void);
 void	setup_checked(void);
@@ -118,9 +115,13 @@ static size_t			 num_sends;
 static int			 num_titles;
 static size_t			 stall_at;
 static size_t			 fail_at;
+static size_t			 fail_again_at;
 static int			 num_opens;
 static int			 first_failure;
 static int			 last_failure;
+static int			 other_failure;
+static int			 open_has_failed;
+static int			 cause;
 static int			 metadata_error;
 static int			 read_errors;
 static int			 poll_errors;
@@ -210,11 +211,14 @@ static int
 open_fake_(shout_t *shout)
 {
 	(void)shout;
-	expect_report_(0, SERVER);
+	expect_report_(open_has_failed ? INT_MAX : 0, SERVER);
 	num_opens++;
-	if (first_failure <= num_opens && num_opens <= last_failure) {
+	open_has_failed = other_failure == num_opens ||
+	    (first_failure <= num_opens && num_opens <= last_failure);
+	if (open_has_failed) {
 		script_note("open fails");
-		return (SHOUTERR_NOCONNECT);
+		cause = SHOUTERR_NOCONNECT;
+		return (cause);
 	}
 	script_note("open");
 	begun = 0;
@@ -224,10 +228,19 @@ open_fake_(shout_t *shout)
 }
 
 static int
+errno_fake_(shout_t *shout)
+{
+	(void)shout;
+
+	return (cause);
+}
+
+static int
 close_fake_(shout_t *shout)
 {
 	(void)shout;
-	expect_report_(0, SERVER);
+	if (!open_has_failed)
+		expect_report_(0, SERVER);
 	script_note("close");
 
 	return (SHOUTERR_SUCCESS);
@@ -516,12 +529,15 @@ poll_fake_(struct pollfd *fds, nfds_t num, int timeout)
 static int
 send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 {
+	int	fails;
+
 	(void)shout;
 	expect_report_(0, SERVER);
 	if (1 == ++num_sends)
 		num_read_first = num_read;
-	script_note("send%s %u %c", num_sends == fail_at ? " fails" : "",
-	    (unsigned int)len, data[0]);
+	fails = num_sends == fail_at || num_sends == fail_again_at;
+	script_note("send%s %u %c", fails ? " fails" : "", (unsigned int)len,
+	    data[0]);
 	script_int_eq(memcmp(data, &data[1], len - 1), 0);
 	if (0 == begun)
 		begun = script_now() + wall;
@@ -535,7 +551,11 @@ send_fake_(shout_t *shout, const unsigned char *data, size_t len)
 		script_note("goes on");
 	}
 
-	return (num_sends == fail_at ? SHOUTERR_SOCKET : SHOUTERR_SUCCESS);
+	if (!fails)
+		return (SHOUTERR_SUCCESS);
+	cause = SHOUTERR_SOCKET;
+
+	return (cause);
 }
 
 /*
@@ -639,6 +659,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 	num_sends = 0;
 	num_titles = 0;
 	num_opens = 0;
+	open_has_failed = 0;
 	num_read = 0;
 	start = 0;
 	most_silent = 0;
@@ -841,9 +862,9 @@ START_TEST(test_sender_at_once_reconnect)
 	const struct script_step	script[] = {
 		{ "connected", "live 8192" },
 		{ "lost", "cut" },
-		{ "1000", "live 8192" },
-		{ "1500", "more 4096" },
-		{ "1500", "cut" },
+		{ "6000", "live 8192" },
+		{ "6500", "more 4096" },
+		{ "6500", "cut" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -854,11 +875,11 @@ START_TEST(test_sender_at_once_reconnect)
 	fail_at = 2;
 	expect_(script, 0, CONNECTED "0 > live 8192\n0 send 4096 a\n"
 	    "0 send fails 4096 a\n0 log 4: stream: default: send: localhost\n"
-	    "0 close\n0 < lost\n0 > cut\n" RECONNECT(0, "1") "0 open\n"
-	    "0 log 5: reconnect: localhost: success\n0 < connected\n"
-	    "1000 > live 8192\n1000 send 4096 b\n1000 send 4096 b\n"
-	    "1500 > more 4096\n1500 > cut\n1500 send 4096 b\n1500 < ended\n"
-	    "1500 > hang-up\n1500 close\n1500 log 6: exiting\n");
+	    "0 close\n0 < lost\n0 > cut\n5000 close\n5000 open\n"
+	    "5000 < connected\n"
+	    "6000 > live 8192\n6000 send 4096 b\n6000 send 4096 b\n"
+	    "6500 > more 4096\n6500 > cut\n6500 send 4096 b\n6500 < ended\n"
+	    "6500 > hang-up\n6500 close\n6500 log 6: exiting\n");
 }
 END_TEST
 
@@ -880,7 +901,7 @@ START_TEST(test_sender_at_once_silent)
 	    "0 send 4096 a\n0 < ended\n1999 > play 4096\n"
 	    "1999 send 4096 b\n1999 < ended\n3999 > play 100\n"
 	    ANEW(3999, "2.0") "3999 open\n"
-	    "3999 log 5: reconnect: localhost: success\n3999 < connected\n"
+	    "3999 < connected\n"
 	    "3999 send 100 c\n3999 < ended\n3999 > hang-up\n3999 close\n"
 	    "3999 log 6: exiting\n");
 }
@@ -1011,8 +1032,7 @@ START_TEST(test_sender_stuck)
 	expect_(lost, 0, CONNECTED "0 > play 10000\n0 send 4096 a\n"
 	    "1000 send fails 4096 a\n3000 > update x\n4000 > skip\n"
 	    "8000 goes on\n8000 log 4: stream: default: send: localhost\n"
-	    "8000 close\n8000 < lost\n" RECONNECT(8000, "1")
-	    "8000 open\n8000 log 5: reconnect: localhost: success\n"
+	    "8000 close\n8000 < lost\n8000 close\n8000 open\n"
 	    "8000 < connected\n8000 > play 100\n8000 send 100 b\n"
 	    "8000 < ended\n8000 > hang-up\n8000 close\n"
 	    "8000 log 6: exiting\n");
@@ -1234,11 +1254,10 @@ START_TEST(test_sender_clock_steps)
 	expect_(lost, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
 	    "500 > step 5000\n1000 send 4096 a\n2000 send fails 4096 a\n"
 	    "2000 log 4: stream: default: send: localhost\n2000 close\n"
-	    "2000 < lost\n" RECONNECT(2000, "1") "2000 open\n"
-	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
-	    "2000 > play 8192\n2000 send 4096 b\n3000 send 4096 b\n"
-	    "3000 < ended\n3000 > hang-up\n3000 close\n"
-	    "3000 log 6: exiting\n");
+	    "2000 < lost\n7000 close\n7000 open\n7000 < connected\n"
+	    "7000 > play 8192\n7000 send 4096 b\n8000 send 4096 b\n"
+	    "8000 < ended\n8000 > hang-up\n8000 close\n"
+	    "8000 log 6: exiting\n");
 }
 END_TEST
 
@@ -1321,12 +1340,11 @@ START_TEST(test_sender_time_starts_over)
 	expect_(lost, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
 	    "1000 send 4096 a\n2000 send fails 4096 a\n"
 	    "2000 log 4: stream: default: send: localhost\n2000 close\n"
-	    "2000 < lost\n" RECONNECT(2000, "1") "2000 open\n"
-	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
-	    "2000 > play 12288\n2000 send 4096 b\n3000 send 4096 b\n"
-	    "4000 send 4096 b\n4000 < ended\n4000 > play 8192\n"
-	    "5000 send 4096 c\n6000 send 4096 c\n6000 < ended\n"
-	    "6000 > hang-up\n6000 close\n6000 log 6: exiting\n");
+	    "2000 < lost\n7000 close\n7000 open\n7000 < connected\n"
+	    "7000 > play 12288\n7000 send 4096 b\n8000 send 4096 b\n"
+	    "9000 send 4096 b\n9000 < ended\n9000 > play 8192\n"
+	    "10000 send 4096 c\n11000 send 4096 c\n11000 < ended\n"
+	    "11000 > hang-up\n11000 close\n11000 log 6: exiting\n");
 }
 END_TEST
 
@@ -1416,7 +1434,7 @@ START_TEST(test_sender_start)
 	};
 	const struct script_step	lost[] = {
 		{ "connected", "play 12288" },
-		{ "connected", "start 1500" },
+		{ "connected", "start 6500" },
 		{ "1000", "play 8192" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
@@ -1457,11 +1475,11 @@ START_TEST(test_sender_start)
 	expect_(lost, 0, CONNECTED "0 > play 12288\n0 send 4096 a\n"
 	    "1000 send fails 4096 a\n"
 	    "1000 log 4: stream: default: send: localhost\n1000 close\n"
-	    "1000 < lost\n1000 due 0\n" RECONNECT(1000, "1") "1000 open\n"
-	    "1000 log 5: reconnect: localhost: success\n1000 < connected\n"
-	    "1000 > start 1500\n1000 > play 8192\n1500 send 4096 b\n"
-	    "2500 send 4096 b\n2500 < ended\n2500 due 3500\n"
-	    "2500 > hang-up\n2500 close\n2500 log 6: exiting\n");
+	    "1000 < lost\n1000 due 0\n6000 close\n6000 open\n"
+	    "6000 < connected\n"
+	    "6000 > start 6500\n6000 > play 8192\n6500 send 4096 b\n"
+	    "7500 send 4096 b\n7500 < ended\n7500 due 8500\n"
+	    "7500 > hang-up\n7500 close\n7500 log 6: exiting\n");
 }
 END_TEST
 
@@ -1573,34 +1591,104 @@ START_TEST(test_sender_reconnect)
 	};
 	const struct script_step	gone[] = {
 		{ "connected", "play 9000" },
-		{ "3000", "hang-up" },
+		{ "17000", "hang-up" },
 		{ NULL, NULL }
 	};
 	const char		lost[] = CONNECTED "0 > play 9000\n"
 	    "0 send 4096 a\n1000 send fails 4096 a\n"
 	    "1000 log 4: stream: default: send: localhost\n1000 close\n"
-	    "1000 < lost\n" RECONNECT(1000, "1") "1000 open fails\n"
-	    "1000 log 4: stream: default: connect: [localhost]:8000\n";
+	    "1000 < lost\n";
+	const char		failed[] = "6000 close\n6000 open fails\n"
+	    "6000 log 4: stream: default: connect: [localhost]:8000\n"
+	    "16000 close\n16000 open fails\n";
 	char			expected[4096];
 
 	fail_at = 2;
 	first_failure = 2;
 	last_failure = 3;
-	(void)snprintf(expected, sizeof(expected), "%s%s", lost,
-	    "3400 > skip\n4700 > update x\n" RECONNECT(6000, "2")
-	    "6000 open fails\n"
-	    "6000 log 4: stream: default: connect: [localhost]:8000\n"
-	    RECONNECT(11000, "3") "11000 open\n"
-	    "11000 log 5: reconnect: localhost: success\n11000 < connected\n"
-	    "11000 > play 5000\n11000 send 4096 b\n12000 send 904 b\n"
-	    "12000 < ended\n12000 > hang-up\n12000 close\n"
-	    "12000 log 6: exiting\n");
+	(void)snprintf(expected, sizeof(expected), "%s%s%s%s", lost,
+	    "3400 > skip\n4700 > update x\n", failed,
+	    "36000 close\n36000 open\n36000 < connected\n"
+	    "36000 > play 5000\n36000 send 4096 b\n37000 send 904 b\n"
+	    "37000 < ended\n37000 > hang-up\n37000 close\n"
+	    "37000 log 6: exiting\n");
 	expect_(script, 0, expected);
 
-	(void)snprintf(expected, sizeof(expected), "%s%s", lost,
-	    "3000 > hang-up\n3000 close\n"
-	    "3000 log 6: exiting\n");
+	(void)snprintf(expected, sizeof(expected), "%s%s%s", lost, failed,
+	    "17000 > hang-up\n17000 close\n17000 log 6: exiting\n");
 	expect_(gone, 0, expected);
+}
+END_TEST
+
+START_TEST(test_sender_back_off)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 4096" },
+		{ "5000", "play 4096" },
+		{ "connected", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+	const long			waits[] = { 0, 5, 10, 20, 40, 60 };
+	char				expected[8192];
+	size_t				len;
+	long				at = 5000;
+	int				i;
+
+	fail_at = 2;
+	first_failure = 2;
+	last_failure = 25;
+	len = (size_t)snprintf(expected, sizeof(expected), "%s",
+	    CONNECTED "0 > play 4096\n0 send 4096 a\n0 < ended\n"
+	    "5000 > play 4096\n5000 send fails 4096 b\n"
+	    "5000 log 4: stream: default: send: localhost\n5000 close\n"
+	    "5000 < lost\n");
+	for (i = 1; i <= 24; i++) {
+		at += 1000 * waits[6 < i ? 5 : i - 1];
+		len += (size_t)snprintf(expected + len, sizeof(expected) - len,
+		    "%ld close\n%ld open fails\n%s", at, at, 1 == i ?
+		    "5000 log 4: stream: default: connect: [localhost]:8000\n" :
+		    14 == i ? "620000 log 5: stream: default: still down after "
+		    "10 minutes and 14 attempts\n" :
+		    24 == i ? "1220000 log 5: stream: default: still down after "
+		    "20 minutes and 24 attempts\n" : "");
+	}
+	(void)snprintf(expected + len, sizeof(expected) - len, "%s",
+	    "1280000 close\n1280000 open\n1280000 < connected\n"
+	    "1280000 > play 4096\n1280000 send 4096 c\n1280000 < ended\n"
+	    "1280000 > hang-up\n1280000 close\n1280000 log 6: exiting\n");
+	expect_(script, 0, expected);
+}
+END_TEST
+
+START_TEST(test_sender_backs_off_anew)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 4096" },
+		{ "connected", "play 4096" },
+		{ "19999", "play 4096" },
+		{ "connected", "play 4096" },
+		{ "ended", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	fail_at = 1;
+	fail_again_at = 3;
+	first_failure = last_failure = 2;
+	other_failure = 4;
+	expect_(script, 0, CONNECTED "0 > play 4096\n0 send fails 4096 a\n"
+	    "0 log 4: stream: default: send: localhost\n0 close\n0 < lost\n"
+	    "5000 close\n5000 open fails\n"
+	    "5000 log 4: stream: default: connect: [localhost]:8000\n"
+	    "15000 close\n15000 open\n15000 < connected\n"
+	    "15000 > play 4096\n15000 send 4096 b\n15000 < ended\n"
+	    "19999 > play 4096\n19999 send fails 4096 c\n"
+	    "19999 log 4: stream: default: send: localhost\n19999 close\n"
+	    "19999 < lost\n24999 close\n24999 open fails\n"
+	    "24999 log 4: stream: default: connect: [localhost]:8000\n"
+	    "34999 close\n34999 open\n34999 < connected\n"
+	    "34999 > play 4096\n34999 send 4096 d\n34999 < ended\n"
+	    "34999 > hang-up\n34999 close\n34999 log 6: exiting\n");
 }
 END_TEST
 
@@ -1620,12 +1708,40 @@ START_TEST(test_sender_gives_up)
 	last_failure = 3;
 	expect_(script, 1, CONNECTED "0 > play 9000\n0 send fails 4096 a\n"
 	    "0 log 4: stream: default: send: localhost\n0 close\n0 < lost\n"
-	    RECONNECT(0, "1/2") "0 open fails\n"
-	    "0 log 4: stream: default: connect: [localhost]:8000\n"
-	    RECONNECT(5000, "2/2") "5000 open fails\n"
+	    "5000 close\n5000 open fails\n"
 	    "5000 log 4: stream: default: connect: [localhost]:8000\n"
-	    "5000 log 4: reconnect failed: giving up\n5000 close\n"
-	    "5000 log 6: exiting\n");
+	    "15000 close\n15000 open fails\n"
+	    "15000 log 4: reconnect failed: giving up\n15000 close\n"
+	    "15000 log 6: exiting\n");
+}
+END_TEST
+
+START_TEST(test_sender_tells_attempts)
+{
+	const struct script_step	script[] = {
+		{ "connected", "play 4096" },
+		{ "connected", "hang-up" },
+		{ NULL, NULL }
+	};
+	cfg_server_t		server = cfg_server_list_get(cfg_get_servers(),
+				    CFG_DEFAULT);
+
+	log_set_verbosity(3);
+	fail_at = 1;
+	first_failure = last_failure = 2;
+	ck_assert_int_eq(run_with_(&other_end, script), 0);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n5000 log 7: reconnect: localhost: attempt #1 ...\n"), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n15000 log 7: reconnect: localhost: attempt #2 ...\n"), NULL);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n15000 log 7: reconnect: localhost: success\n"), NULL);
+
+	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server,
+	    cfg_get_servers(), "2", NULL), 0);
+	ck_assert_int_eq(run_with_(&other_end, script), 0);
+	ck_assert_ptr_ne(strstr(script_trace(),
+	    "\n15000 log 7: reconnect: localhost: attempt #2/2 ...\n"), NULL);
 }
 END_TEST
 
@@ -1656,8 +1772,8 @@ START_TEST(test_sender_silent)
 	const struct script_step	lost[] = {
 		{ "connected", "limit 6000" },
 		{ "0", "play 100" },
-		{ "10999", "play 100" },
-		{ "16999", "play 100" },
+		{ "20999", "play 100" },
+		{ "26999", "play 100" },
 		{ "ended", "hang-up" },
 		{ NULL, NULL }
 	};
@@ -1668,13 +1784,13 @@ START_TEST(test_sender_silent)
 	    "4998 > play 4096\n4998 send 4096 b\n4998 < ended\n"
 	    "4998 due 3999\n6998 > start 5000\n6998 > play 12288\n"
 	    ANEW(6998, "2.0") "6998 open\n"
-	    "6998 log 5: reconnect: localhost: success\n6998 < connected\n"
+	    "6998 < connected\n"
 	    "6998 send 4096 c\n6998 send 4096 c\n7000 send 4096 c\n"
 	    "7000 < ended\n7000 due 8000\n7000 > hang-up\n7000 close\n"
 	    "7000 log 6: exiting\n");
 	expect_(at_first, 0, CONNECTED "0 > limit 2000\n2000 > play 100\n"
 	    ANEW(2000, "2.0") "2000 open\n"
-	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 < connected\n"
 	    "2000 send 100 a\n2000 < ended\n2000 due 2024\n"
 	    "2000 > hang-up\n2000 close\n2000 log 6: exiting\n");
 	expect_(alone, 0, CONNECTED "0 > play 100\n0 send 100 a\n"
@@ -1685,15 +1801,13 @@ START_TEST(test_sender_silent)
 	first_failure = last_failure = 2;
 	expect_(lost, 0, CONNECTED "0 > limit 6000\n0 > play 100\n"
 	    "0 send fails 100 a\n0 log 4: stream: default: send: localhost\n"
-	    "0 close\n0 < lost\n0 due 0\n" RECONNECT(0, "1")
-	    "0 open fails\n"
-	    "0 log 4: stream: default: connect: [localhost]:8000\n"
-	    RECONNECT(5000, "2") "5000 open\n"
-	    "5000 log 5: reconnect: localhost: success\n5000 < connected\n"
-	    "10999 > play 100\n10999 send 100 b\n10999 < ended\n"
-	    "10999 due 11023\n16999 > play 100\n"
-	    "16999 send 100 c\n16999 < ended\n16999 due 11047\n"
-	    "16999 > hang-up\n16999 close\n16999 log 6: exiting\n");
+	    "0 close\n0 < lost\n0 due 0\n5000 close\n5000 open fails\n"
+	    "5000 log 4: stream: default: connect: [localhost]:8000\n"
+	    "15000 close\n15000 open\n15000 < connected\n"
+	    "20999 > play 100\n20999 send 100 b\n20999 < ended\n"
+	    "20999 due 21023\n26999 > play 100\n"
+	    "26999 send 100 c\n26999 < ended\n26999 due 21047\n"
+	    "26999 > hang-up\n26999 close\n26999 log 6: exiting\n");
 }
 END_TEST
 
@@ -1725,10 +1839,10 @@ START_TEST(test_sender_silent_until_due)
 	    "4998 log 6: exiting\n");
 	expect_(too_late, 0, CONNECTED "0 > limit 2000\n500 > start 2000\n"
 	    "500 > play 4096\n" ANEW(500, "2.0") "500 open\n"
-	    "500 log 5: reconnect: localhost: success\n500 < connected\n"
+	    "500 < connected\n"
 	    "2000 send 4096 a\n2000 < ended\n2000 > start 5000\n"
 	    "2000 > play 4096\n" ANEW(2000, "2.0") "2000 open\n"
-	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 < connected\n"
 	    "5000 send 4096 b\n5000 < ended\n5000 > hang-up\n5000 close\n"
 	    "5000 log 6: exiting\n");
 }
@@ -1757,8 +1871,7 @@ START_TEST(test_sender_silent_in_vain)
 	first_failure = last_failure = 2;
 	(void)snprintf(all, sizeof(all), "%s%s", expected,
 	    "2000 < lost\n2000 due 0\n3000 > update x\n"
-	    RECONNECT(7000, "2") "7000 open\n"
-	    "7000 log 5: reconnect: localhost: success\n7000 < connected\n"
+	    "7000 close\n7000 open\n7000 < connected\n"
 	    "7000 > play 100\n7000 send 100 b\n7000 < ended\n"
 	    "7000 due 1924\n7000 > hang-up\n7000 close\n"
 	    "7000 log 6: exiting\n");
@@ -1785,7 +1898,7 @@ START_TEST(test_sender_silent_metadata)
 	use_format_("mp3");
 	expect_(script, 0, CONNECTED "0 > limit 2000\n2000 > play 100\n"
 	    ANEW(2000, "2.0") "2000 open\n"
-	    "2000 log 5: reconnect: localhost: success\n2000 < connected\n"
+	    "2000 < connected\n"
 	    "2000 log 6: stream metadata: artist=\"Artist\" title=\"Title\"\n"
 	    "2000 metadata\n2000 send 100 a\n2000 < ended\n2000 > hang-up\n"
 	    "2000 close\n2000 log 6: exiting\n");
@@ -1848,7 +1961,6 @@ START_TEST(test_sender_cut_file)
 	if (containers[_i].has_sizes)
 		ck_assert_ptr_ne(strstr(script_trace(), "\n500 < ended\n"
 		    "500 due 0\n500 > play 5000\n" AFTER_CUT(500) "500 open\n"
-		    "500 log 5: reconnect: localhost: success\n"
 		    "500 < connected\n500 send 4096 b\n"), NULL);
 	else
 		ck_assert_ptr_ne(strstr(script_trace(), "\n500 < ended\n"
@@ -2423,6 +2535,8 @@ static struct {
 	long		 busy_until;
 	long		 down_until;
 	long		 next_open;	/* or -1 */
+	long		 pause;
+	long		 connected_at;
 	int		 is_sending;
 	long		 begun;
 	size_t		 sent;		/* since then */
@@ -2481,7 +2595,7 @@ static const struct {
 #define RETRY_MS	5000
 #define SILENCE_MS	300
 #define SETTLE_MS	4000
-#define RECONNECT_MS	15000
+#define RECONNECT_MS	20000
 #define FEED_MS 	250
 #define TRACK_SIZE	(3 * BYTES_PER_S)
 #define MAX_STEPS	8
@@ -2762,6 +2876,13 @@ model_call_(void)
 		script_pass(model.busy_until - script_now());
 }
 
+static void
+model_put_off_open_(long ms)
+{
+	model.pause = ms;
+	model.next_open = script_now() + ms;
+}
+
 static int
 model_open_(shout_t *shout)
 {
@@ -2781,9 +2902,15 @@ model_open_(shout_t *shout)
 	model.must_open = model.is_webm_cut = model.may_be_cut = 0;
 	model.sent = 0;
 	model.active_at = script_now();
-	model.num_unreported_opens += SHOUTERR_SUCCESS == ret;
-	model.next_open = SHOUTERR_SUCCESS == ret ? -1 :
-	    script_now() + RETRY_MS;
+	if (SHOUTERR_SUCCESS != ret) {
+		model_put_off_open_(0 < model.pause ? 2 * model.pause :
+		    RETRY_MS);
+		return (ret);
+	}
+	model.num_unreported_opens++;
+	model.pause = 0;
+	model.next_open = -1;
+	model.connected_at = script_now();
 
 	return (ret);
 }
@@ -2837,9 +2964,11 @@ model_send_(shout_t *shout, const unsigned char *data, size_t len)
 	model.loses = 0;
 	model.sent = 0;
 	model.down_until = script_now() + DOWN_MS;
-	model.next_open = script_now();
+	model_put_off_open_(
+	    RETRY_MS > script_now() - model.connected_at ? RETRY_MS : 0);
+	cause = SHOUTERR_SOCKET;
 
-	return (SHOUTERR_SOCKET);
+	return (cause);
 }
 
 static int
@@ -2984,7 +3113,10 @@ sender_suite(void)
 	tcase_add_test(tc_sender, test_sender_metadata);
 	tcase_add_test(tc_sender, test_sender_stdin);
 	tcase_add_test(tc_sender, test_sender_reconnect);
+	tcase_add_test(tc_sender, test_sender_back_off);
+	tcase_add_test(tc_sender, test_sender_backs_off_anew);
 	tcase_add_test(tc_sender, test_sender_gives_up);
+	tcase_add_test(tc_sender, test_sender_tells_attempts);
 	tcase_add_test(tc_sender, test_sender_silent);
 	tcase_add_test(tc_sender, test_sender_silent_until_due);
 	tcase_add_test(tc_sender, test_sender_silent_in_vain);
@@ -3051,6 +3183,7 @@ setup_checked(void)
 	stream_libshout.shout_set_metadata = set_metadata_fake_;
 	stream_libshout.shout_send = send_fake_;
 	stream_libshout.shout_delay = delay_fake_;
+	stream_libshout.shout_get_errno = errno_fake_;
 
 	memcpy(tags, names, sizeof(tags));
 	position = "";
@@ -3059,14 +3192,14 @@ setup_checked(void)
 	deaf = 0;
 	is_heard = 1;
 	is_encoded = is_at_once = 0;
-	stall_at = fail_at = 0;
+	stall_at = fail_at = fail_again_at = 0;
 	num_silent = 0;
 	starts_over = 0;
 	tells_due = 0;
 	tells_reports = 0;
 	first_time = 0;
 	told = NULL;
-	first_failure = last_failure = 0;
+	first_failure = last_failure = other_failure = 0;
 	metadata_error = SHOUTERR_SUCCESS;
 	read_errors = poll_errors = 0;
 	poll_error = EINTR;

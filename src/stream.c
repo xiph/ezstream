@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2015 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -45,6 +45,7 @@ struct stream {
 	char			*name;
 	shout_t			*shout;
 	struct stream_md	 md_sent;
+	int			 last_error;
 };
 
 #ifndef EZ_TEST_HOOKS
@@ -55,7 +56,8 @@ struct stream_libshout	 stream_libshout = {
 	shout_close,
 	shout_set_metadata,
 	shout_send,
-	shout_delay
+	shout_delay,
+	shout_get_errno
 };
 
 static int	stream_cfg_server_(struct stream *, cfg_server_t);
@@ -641,17 +643,21 @@ stream_get_cfg_server(struct stream *s)
 int
 stream_connect(struct stream *s)
 {
-	int	ret;
+	int	error;
 
-	ret = stream_libshout.shout_open(s->shout);
-	if (ret == SHOUTERR_SUCCESS) {
+	if (SHOUTERR_SUCCESS == stream_libshout.shout_open(s->shout)) {
 		stream_forget_metadata(s);
+		s->last_error = SHOUTERR_SUCCESS;
 		return (0);
 	}
 
-	log_warning("stream: %s: connect: [%s]:%d: error %d: %s", s->name,
-	    shout_get_host(s->shout), shout_get_port(s->shout),
-	    shout_get_errno(s->shout), shout_get_error(s->shout));
+	error = stream_libshout.shout_get_errno(s->shout);
+	if (error != s->last_error)
+		log_warning("stream: %s: connect: [%s]:%d: error %d: %s",
+		    s->name, shout_get_host(s->shout),
+		    shout_get_port(s->shout), error,
+		    shout_get_error(s->shout));
+	s->last_error = error;
 
 	return (-1);
 }
@@ -682,8 +688,9 @@ stream_send(struct stream *s, const char *data, size_t len)
 	    (const unsigned char *)data, len))
 		return (0);
 
+	s->last_error = stream_libshout.shout_get_errno(s->shout);
 	log_warning("stream: %s: send: %s: error %d: %s", s->name,
-	    shout_get_host(s->shout), shout_get_errno(s->shout),
+	    shout_get_host(s->shout), s->last_error,
 	    shout_get_error(s->shout));
 
 	stream_disconnect(s);

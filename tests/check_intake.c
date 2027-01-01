@@ -81,6 +81,7 @@
 #define NO_TAGS(ms, f, cause) \
 			#ms " log 4: " PREFIX f ".raw: failed to read tags: " \
 			    cause "\n"
+#define UP(ms, s)	#ms " log 4: stream: default: up after " s " seconds\n"
 #define ENDED(ms)	#ms " > ended\n"
 #define START		"0 > connected\n"
 #define GOODBYE(ms)	#ms " < end\n" #ms " > hang-up\n"
@@ -1675,8 +1676,9 @@ START_TEST(test_intake_playlist_program_lost)
 	use_("program", "/some/pick", "no");
 	picks = "ab";
 	expect_(steps, 0, START "0 pick\n" TRACK(0, "pick", "a") "0 > lost\n"
-	    "5000 > connected\n5000 pick\n" TRACK(5000, "pick", "b")
-	    "5000 > hang-up\n");
+	    "5000 > connected\n5000 pick\n" UNTAGGED(5000, "b")
+	    UP(5000, "5.0") NAMED(5000, "b")
+	    "5000 < track [pick] " PREFIX "b b\n5000 > hang-up\n");
 }
 END_TEST
 
@@ -1702,7 +1704,7 @@ START_TEST(test_intake_encoder)
 	    UNTAGGED(700, "b") CODEC(700, PREFIX "b")
 	    NAMED(700, "b") FED(700) "700 < track [   2/3   ] " PREFIX "b e\n"
 	    "700 > lost\n6000 > connected\n"
-	    UNTAGGED(6000, "c") CODEC(6000, PREFIX "c")
+	    UNTAGGED(6000, "c") CODEC(6000, PREFIX "c") UP(6000, "5.3")
 	    NAMED(6000, "c") FED(6000) "6000 < track [   3/3   ] " PREFIX
 	    "c e\n"
 	    "6000 > ended\n");
@@ -1777,7 +1779,7 @@ START_TEST(test_intake_encoder_reads_files_fails)
 		    NAMED(2000, "c") "2000 < track [   3/4   ] " PREFIX
 		    "c e\n3000 > lost\n3000 > connected\n"
 		    UNTAGGED(3000, "d") ENCODE(3000, PREFIX "d")
-		    NAMED(3000, "d") "3000 < track [   4/4   ] " PREFIX
+		    UP(3000, "0.0") NAMED(3000, "d") "3000 < track [   4/4   ] " PREFIX
 		    "d e\n5000 > ended\n5000 log 4: encoder ", how[i],
 		    ": " PREFIX "d.raw: encoder\n");
 		expect_(steps, 0, expected);
@@ -2031,7 +2033,8 @@ START_TEST(test_intake_usr1)
 	    "600 > USR1\n600" NO_TRACK "900 > ended\n"
 	    TRACK(900, "   2/3   ", "b") "900 > lost\n2000 > USR1\n"
 	    "2000" NO_TRACK "3000 > connected\n"
-	    TRACK(3000, "   3/3   ", "c") ENDED(3000));
+	    UNTAGGED(3000, "c") UP(3000, "2.1") NAMED(3000, "c")
+	    "3000 < track [   3/3   ] " PREFIX "c c\n" ENDED(3000));
 }
 END_TEST
 
@@ -2404,8 +2407,8 @@ START_TEST(test_intake_stdin)
 	(void)snprintf(expected, sizeof(expected), START "0%s"
 	    "0 < track [] - s\n0 > nothing\n500 > USR1\n500%s"
 	    "500 < track [] - same input \n500 > lost\n5500 > connected\n"
-	    "5500%s5500 < track [] - t\n5500 > ended\n", streaming, streaming,
-	    streaming);
+	    UP(5500, "5.0") "5500%s5500 < track [] - t\n5500 > ended\n",
+	    streaming, streaming, streaming);
 	expect_(steps, 0, expected);
 
 	(void)snprintf(expected, sizeof(expected), START "0%s"
@@ -2454,7 +2457,8 @@ START_TEST(test_intake_stdin_lost_meanwhile)
 	expect_(steps, 0, START "0 query\n"
 	    "1000 log 5: streaming: S1 (stdin)\n1000 < track [] T1 s\n"
 	    "1500 > USR1\n1500 query\n2000 > lost\n7000 > connected\n"
-	    "7000 query\n8000 log 5: streaming: S3 (stdin)\n"
+	    "7000 query\n" UP(8000, "6.0")
+	    "8000 log 5: streaming: S3 (stdin)\n"
 	    "8000 < track [] T3 t\n8500 > ended\n");
 }
 END_TEST

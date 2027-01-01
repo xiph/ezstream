@@ -201,8 +201,8 @@ static int	intake_leaves_late_out_(const struct intake *);
 static int	intake_is_left_out_(const struct intake_stream *);
 static int	intake_can_play_(const struct intake_stream *);
 static void	intake_skip_(struct intake_stream *);
-static void	intake_note_absence_(struct intake *, struct intake_stream *);
-static void	intake_note_failure_(struct intake *, struct intake_stream *);
+static void	intake_note_absence_(struct intake_stream *);
+static void	intake_note_failure_(struct intake_stream *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
@@ -440,18 +440,18 @@ intake_skip_(struct intake_stream *stream)
 }
 
 static void
-intake_note_absence_(struct intake *s, struct intake_stream *stream)
+intake_note_absence_(struct intake_stream *stream)
 {
-	if (intake_leaves_late_out_(s) && 0 == stream->away_since)
+	if (0 == stream->away_since)
 		stream->away_since = intake_now_();
 }
 
 static void
-intake_note_failure_(struct intake *s, struct intake_stream *stream)
+intake_note_failure_(struct intake_stream *stream)
 {
 	if (0 == stream->failed_since)
 		stream->failed_since = intake_now_();
-	intake_note_absence_(s, stream);
+	intake_note_absence_(stream);
 }
 
 static void
@@ -583,7 +583,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		if (stream->is_skipped || 0 != imsg_get_id(msg))
 			stream->failed_since = 0;
 		if (s->is_live && !stream->is_skipped)
-			intake_note_failure_(s, stream);
+			intake_note_failure_(stream);
 		break;
 	case SENDER_REFUSED:
 		s->track.has_failed = 1;
@@ -593,7 +593,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		stream->track.needs_raw_audio = 0;
 		stream->track.was_lost = 1;
 		stream->failed_since = 0;
-		intake_note_absence_(s, stream);
+		intake_note_absence_(stream);
 		break;
 	default:
 		return (-1);
@@ -801,7 +801,7 @@ intake_go_on_without_(struct intake *s, size_t i)
 		    s->streams[i].name);
 	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
 	s->streams[i].track.ends_at = INTAKE_END_UNKNOWN;
-	intake_note_absence_(s, &s->streams[i]);
+	intake_note_absence_(&s->streams[i]);
 	intake_stop_waiting_for_(s, i);
 }
 
@@ -1084,7 +1084,7 @@ intake_move_join_on_(struct intake *s, size_t i)
 	}
 	if (s->is_live && stream->track.has_no_encoder) {
 		stream->track.has_no_encoder = 0;
-		intake_note_failure_(s, stream);
+		intake_note_failure_(stream);
 	}
 	if (!intake_can_join_(s, stream, now) ||
 	    intake_awaits_cause_(s, i, now) || now < stream->may_join_at ||
@@ -1618,7 +1618,7 @@ intake_open_(struct intake *s, const char *filename)
 
 	for (i = 0; i < s->num_streams; i++) {
 		if (!intake_can_play_(&s->streams[i]))
-			intake_note_absence_(s, &s->streams[i]);
+			intake_note_absence_(&s->streams[i]);
 		else
 			needs_decoder |= intake_gets_raw_audio_(&s->streams[i]);
 	}

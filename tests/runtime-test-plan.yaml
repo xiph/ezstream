@@ -226,7 +226,7 @@ scenarios:
       server: {drop_after_bytes: 16000}
     expect:
       exit: 0
-      log_contains: ["send: .*error -4", "reconnect: .*success"]
+      log_contains: ["send: .*error -4", "stream: default: up after "]
       log_count: {"streaming: ": 2}
       server: {bytes: "the second data connection receives the rest of the
         input minus what was in flight when the first was dropped (> 0)"}
@@ -947,11 +947,11 @@ scenarios:
           configuration into it and keep it open"
         run: {command: "{ezstream} -vv -c {dir}/fifo.xml"}
       - id: between-reconnects
-        run: {server: "stops at 2 s; signal 0.5 s after the failed attempt #1"}
-        expect: {log_absent: ["attempt #3"]}
+        run: {server: "stops at 2 s; signal 0.5 s after the first attempt has
+          failed"}
       - id: reconnect-server-silent
         run: {server: {drop_after_bytes: 4000, answer_delay_after_drop: "longer than the run"}}
-        expect: {log_contains: ["attempt #1"]}
+        expect: {log_contains: ["send: .*error -4"]}
       - id: metadata-unanswered
         config: {format: MP3, intake: "<filename>{media:a44.mp3}</filename>"}
         run: {server: {metadata_delay: "longer than the run"}}
@@ -1735,7 +1735,7 @@ scenarios:
           enc.sh: "as pass-through-skipped"
         run: {server: {drop_after_bytes: 4000}}
         expect:
-          log_contains: ["reconnect: .*success"]
+          log_contains: ["stream: default: up after "]
           server: "the first data connection receives only the start of
             {dir}/long.ogg, the second exactly {media:A.ogg}"
 
@@ -1932,11 +1932,11 @@ scenarios:
         config:
           format: "MP3, for all streams and encoders"
           blocks: "as above for .mp3 files"
-        files: {list.m3u: "{media:noise3.mp3}, three times"}
+        files: {list.m3u: "{media:noise14.mp3}\n{media:noise3.mp3}\n{media:noise3.mp3}\n"}
         run: {second_server: {drop_after_bytes: 40000}}
         expect:
           exit: 0
-          log_count: {"streaming: ": 3, "reconnect: .*success": 1}
+          log_count: {"streaming: ": 3, "stream: two: up after ": 1}
           server: "the first receives exactly all three tracks on one
             connection, and the first one on schedule; the second one's second
             connection receives exactly the last two, in sync with the first"
@@ -1952,7 +1952,7 @@ scenarios:
             answer_delay_after_drop: "longer than the run"}
         expect:
           exit: 0
-          log_count: {"streaming: ": 3, "reconnect: .*success": 0,
+          log_count: {"streaming: ": 3, "stream: two: up after ": 0,
             "stream: two: not done after 8 seconds; ending without it": 1}
           server: "the first receives exactly all three tracks on each of its
             two connections. A control run at the same time loses no
@@ -1962,7 +1962,7 @@ scenarios:
           processes_left: none
       - id: silent-source-dropped
         files:
-          list.m3u: "{media:tone14.ogg}\n{media:tone4.ogg}\n"
+          list.m3u: "{media:tone20.ogg}\n{media:tone4.ogg}\n"
           dec.sh: "prints its argument, and then as much data as raw video has,
             8 MB for each second of the track"
           enc.sh: |
@@ -2003,14 +2003,16 @@ scenarios:
           "0.3 for the first, 1.25 for the second"}}
         expect:
           exit: 0
-          log_count: {"streaming: ": 3, "reconnect: .*success": 2}
+          log_count: {"streaming: ": 3, "stream: default: up after ": 1,
+            "stream: two: up after ": 1}
           server: "each one's first connection receives only the start of
             {media:tone10.ogg}. The second connection receives exactly the other
             two tracks at the first server, and only the last one, in sync with
             it, at the second"
           notes: "nothing plays until the first server is back, and then the
             next track does. The second server is back during that track.
-            libshout connects three times, so that takes 1 and 4 s"
+            Both streams wait for 5 s first. libshout connects three times,
+            so the rest takes 1 and 4 s"
       - id: all-connections-lost-single-file
         config: {intake: "<filename>{media:tone10.ogg}</filename>"}
         run:
@@ -2023,8 +2025,8 @@ scenarios:
           notes: "the file starts over"
       - id: all-connections-lost-stream-once
         config: {intake: "<filename>{media:tone10.ogg}</filename><stream_once>Yes</stream_once>"}
-        run: "both servers go away once they have data, and are back 1 s after
-          both streams have tried to reconnect"
+        run: "-vvv; both servers go away once they have data, and are back 1 s
+          after both streams have tried to reconnect"
         expect:
           exit: 0
           log_count: {"streaming: ": 1}
@@ -2039,7 +2041,7 @@ scenarios:
           5"}
         expect:
           exit: 0
-          log_count: {"streaming: ": 3, "reconnect: ": 0}
+          log_count: {"streaming: ": 3, "stream: two: up after ": 0}
           server: "both receive exactly all three tracks on each connection,
             and the first one's compare with a control run as in
             connection-lost-for-good"
@@ -2116,7 +2118,6 @@ scenarios:
           server: "the first compares with a control run as in
             server-stops-reading"
       - id: server-keeps-lagging
-        status: will-change
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise14.mp3}\n{media:noise30.mp3}\n"}
         run: {second_server: "small_buffers; reads 20000 bytes a second from the
@@ -2129,9 +2130,7 @@ scenarios:
           server: "the first compares with a control run as in
             connection-lost-for-good. The second one is back at least twice, and
             at least 8 s lie between two returns"
-          notes: "multi-output story 15 logs all of it as one outage"
       - id: server-drops-everything
-        status: will-change
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise14.mp3}\n{media:noise30.mp3}\n"}
         run:
@@ -2142,8 +2141,7 @@ scenarios:
           exit: 0
           log_count: {"running command: .*/enc.sh two": 4,
             "stream: two: up after ": 2}
-          notes: "one for each track, one at once, and one 8 s later.
-            Multi-output story 15 logs all of it as one outage"
+          notes: "one for each track, one at once, and one 8 s later"
       - id: server-reads-again
         config: "as connection-lost-for-good"
         files: {list.m3u: "{media:noise3.mp3}, four times"}
@@ -3778,17 +3776,21 @@ scenarios:
     title: Reconnecting after the server is gone
     refs: ["coverage, 2026-12-11"]
     status: expected
-    files: {list.m3u: "{media:tone8.ogg}\n{media:tone8.ogg}\n"}
-    run: {actions: [{at_s: 2, stop_server: true}]}
     variants:
       - id: limited-attempts-give-up
+        files: {list.m3u: "{media:noise14.mp3}\n"}
+        run: {actions: [{at_s: 2, stop_server: true}]}
         config:
+          format: MP3
           server_extra: "<reconnect_attempts>2</reconnect_attempts>"
           intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
         expect:
           exit: 1
-          log_contains: ["attempt #1/2", "attempt #2/2", "reconnect failed: giving up"]
-          duration_s: "about 5 s more than the failure (one sleep(5) between attempts)"
+          log_contains: ["send: .*error -4", "reconnect failed: giving up"]
+          log_count: {"connect: .*Couldn't connect": 1}
+          duration_s: "about 15 s more than the failure: the connection has
+            lasted less than 5 s, so the first attempt comes 5 s later, and the
+            second one after 10 s more"
       - id: server-returns
         files: {list.m3u: "{media:tone10.ogg}\n{media:A.ogg}\n"}
         config:
@@ -3796,12 +3798,14 @@ scenarios:
           intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"
         run:
           actions:
-            - {at_s: 2, stop_server: true}
+            - {at_s: 6, stop_server: true}
             - {after_log: "connect: .*Couldn't connect", start_server: "on the same port"}
         expect:
           exit: 0
-          log_contains: ["attempt #2/3", "reconnect: .*success"]
+          log_contains: ["connect: .*Couldn't connect", "stream: default: up after "]
           log_absent: ["reconnect failed: giving up"]
+          duration_s: "the first attempt comes at once, and the second one 5 s
+            later"
           server: "a second data connection, after the reconnect, receives
             exactly {media:A.ogg}: the outage lasts longer than A plays, and
             no track is skipped meanwhile"
@@ -3817,7 +3821,7 @@ scenarios:
     status: expected
     config: {intake: "<filename>{dir}/list.m3u</filename><stream_once>Yes</stream_once>"}
     files: {list.m3u: "{media:tone10.ogg}\n{media:A.ogg}\n{media:B.ogg}\n"}
-    run: {server: {drop_after_bytes: 4000}}
+    run: {args: "-v", server: {drop_after_bytes: 4000}}
     expect:
       exit: 0
       log_contains: ["send: .*error -4", "reconnect: .*success"]
@@ -4035,7 +4039,7 @@ scenarios:
       exit: 0
       log_contains: ["USR1 signal received: no track to skip"]
       log_absent: ["skipping current track"]
-      notes: "the signal doesn't shorten the 5 s between two attempts"
+      notes: "the signal doesn't shorten the 10 s between two attempts"
     variants:
       - id: before-connection
         run:
@@ -4178,13 +4182,13 @@ scenarios:
     variants:
       - id: busy
         files:
-          prog.sh: "names the same track three times"
+          prog.sh: "names the same track four times"
           meta.sh: "#!/bin/sh\necho title\n"
         config:
           intake: "<type>program</type><filename>{dir}/prog.sh</filename><stream_once>Yes</stream_once>"
           blocks: "<metadata><program>{dir}/meta.sh</program></metadata>"
         run:
-          server: "closes a connection in the second track"
+          server: "closes a connection in the third track"
           signals: "USR2 in every track"
           limits: "as many open files as ezstream names"
         expect:

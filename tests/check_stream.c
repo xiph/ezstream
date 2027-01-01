@@ -43,6 +43,7 @@ cfg_intake_list_t	intakes;
 
 static struct stream_libshout	saved_libshout;
 static unsigned int		set_metadata_calls;
+static int			error;
 static int			set_metadata_ret;
 static stream_t 		md_stream;
 static mdata_t			md;
@@ -621,6 +622,77 @@ START_TEST(test_send_error)
 END_TEST
 
 static int
+open_as_told_(shout_t *shout)
+{
+	(void)shout;
+	return (error);
+}
+
+static int
+send_fail_(shout_t *shout, const unsigned char *data, size_t len)
+{
+	(void)shout;
+	(void)data;
+	(void)len;
+	return (error);
+}
+
+static int
+errno_as_told_(shout_t *shout)
+{
+	(void)shout;
+	return (error);
+}
+
+START_TEST(test_error_causes)
+{
+	static const struct {
+		int		 is_sending;
+		int		 error;
+		const char	*logged;
+	}			 calls[] = {
+		{ 0, SHOUTERR_NOCONNECT, "connect: [a.example.com]:8000" },
+		{ 0, SHOUTERR_NOCONNECT, NULL },
+		{ 0, SHOUTERR_NOLOGIN, "connect: [a.example.com]:8000" },
+		{ 0, SHOUTERR_NOCONNECT, "connect: [a.example.com]:8000" },
+		{ 0, SHOUTERR_SUCCESS, NULL },
+		{ 1, SHOUTERR_SOCKET, "send: a.example.com" },
+		{ 0, SHOUTERR_SOCKET, NULL },
+		{ 0, SHOUTERR_NOCONNECT, "connect: [a.example.com]:8000" },
+		{ 0, SHOUTERR_SUCCESS, NULL },
+		{ 0, SHOUTERR_NOCONNECT, "connect: [a.example.com]:8000" },
+		{ 0, SHOUTERR_SUCCESS, NULL },
+		{ 1, SHOUTERR_SOCKET, "send: a.example.com" },
+		{ 0, SHOUTERR_SUCCESS, NULL },
+		{ 1, SHOUTERR_SOCKET, "send: a.example.com" }
+	};
+	char			 expected[BUFSIZ];
+	size_t			 i;
+
+	ck_assert_int_eq(stream_configure(conf_stream), 0);
+	stream_libshout.shout_open = open_as_told_;
+	stream_libshout.shout_send = send_fail_;
+	stream_libshout.shout_get_errno = errno_as_told_;
+	for (i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+		hooks_restore();
+		hooks_capture_log();
+		error = calls[i].error;
+		ck_assert_int_eq(calls[i].is_sending ?
+		    stream_send(conf_stream, "data", 4) :
+		    stream_connect(conf_stream),
+		    SHOUTERR_SUCCESS == error ? 0 : -1);
+		if (NULL == calls[i].logged) {
+			ck_assert_ptr_eq(hooks_logged(), NULL);
+			continue;
+		}
+		(void)snprintf(expected, sizeof(expected), "%s: error %d: ",
+		    calls[i].logged, error);
+		expect_logged_prefix_(LOG_WARNING, expected);
+	}
+}
+END_TEST
+
+static int
 send_record_(shout_t *shout, const unsigned char *data, size_t len)
 {
 	(void)shout;
@@ -901,6 +973,7 @@ stream_suite(void)
 	tcase_add_test(tc_configure, test_connect_error);
 	tcase_add_test(tc_configure, test_disconnect);
 	tcase_add_test(tc_configure, test_send_error);
+	tcase_add_test(tc_configure, test_error_causes);
 	tcase_add_test(tc_configure, test_send);
 	tcase_add_test(tc_configure, test_delay);
 	suite_add_tcase(s, tc_configure);
