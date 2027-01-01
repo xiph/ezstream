@@ -200,6 +200,8 @@ static int	intake_encoder_ended_early_(const struct intake_stream *);
 static int	intake_leaves_late_out_(const struct intake *);
 static int	intake_is_left_out_(const struct intake_stream *);
 static int	intake_can_play_(const struct intake_stream *);
+static int	intake_may_connect_(const struct intake_stream *);
+static int	intake_has_stream_(const struct intake *);
 static void	intake_skip_(struct intake_stream *);
 static void	intake_note_absence_(struct intake_stream *);
 static void	intake_note_failure_(struct intake_stream *);
@@ -429,6 +431,25 @@ intake_can_play_(const struct intake_stream *stream)
 	return (stream->is_connected && !intake_is_left_out_(stream));
 }
 
+static int
+intake_may_connect_(const struct intake_stream *stream)
+{
+	return (!stream->is_connected && !stream->has_gone);
+}
+
+static int
+intake_has_stream_(const struct intake *s)
+{
+	size_t	i;
+
+	for (i = 0; i < s->num_streams; i++) {
+		if (!s->streams[i].has_gone)
+			return (1);
+	}
+
+	return (0);
+}
+
 static void
 intake_skip_(struct intake_stream *stream)
 {
@@ -612,17 +633,20 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	return (0);
 }
 
+/* A stream gives up only without a connection, so any other end is a fault. */
 static enum intake_result
 intake_receive_(struct intake *s, size_t i)
 {
-	struct imsgbuf	*const channel = s->streams[i].channel;
-	struct imsg	 msg;
-	int		 ret;
+	struct intake_stream	*const stream = &s->streams[i];
+	struct imsgbuf		*const channel = stream->channel;
+	struct imsg		 msg;
+	int			 ret;
 
 	ret = imsgbuf_read(channel);
 	if (0 == ret || (0 > ret && ECONNRESET == errno)) {
-		s->streams[i].has_gone = 1;
-		return (s->is_ending ? INTAKE_OK : INTAKE_PEER_GONE);
+		stream->has_gone = 1;
+		return (s->is_ending || (!stream->is_connected &&
+		    intake_has_stream_(s)) ? INTAKE_OK : INTAKE_PEER_GONE);
 	}
 	while (0 < ret && 1 == imsgbuf_get(channel, &msg)) {
 		if (0 > intake_note_answer_(s, i, &msg))
@@ -952,7 +976,7 @@ intake_awaits_return_(const struct intake *s)
 	size_t	i;
 
 	for (i = 0; i < s->num_streams; i++) {
-		if (0 != s->streams[i].away_since &&
+		if (0 != s->streams[i].away_since && !s->streams[i].has_gone &&
 		    NULL == intake_why_not_(s, &s->streams[i], intake_now_()))
 			return (1);
 	}
@@ -1060,8 +1084,8 @@ intake_no_encoder_works_(const struct intake *s)
 
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		num += 0 != stream->failed_since && !stream->has_track &&
-		    !stream->track.is_joining;
+		num += stream->has_gone || (0 != stream->failed_since &&
+		    !stream->has_track && !stream->track.is_joining);
 		if (since < stream->failed_since)
 			since = stream->failed_since;
 	}
@@ -1170,7 +1194,7 @@ intake_wait_for_connections_(struct intake *s)
 	    0 < (left = intake_ms_until_(&due)))
 		ret = intake_turn_(s, left);
 	for (i = 0; INTAKE_OK == ret && i < s->num_streams; i++) {
-		if (!s->streams[i].is_connected)
+		if (intake_may_connect_(&s->streams[i]))
 			log_warning("stream: %s: not connected; starting without it",
 			    s->streams[i].name);
 	}
@@ -1210,7 +1234,7 @@ intake_lacks_connection_(const struct intake *s)
 	size_t	i;
 
 	for (i = 0; i < s->num_streams; i++) {
-		if (!s->streams[i].is_connected)
+		if (intake_may_connect_(&s->streams[i]))
 			return (1);
 	}
 
