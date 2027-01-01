@@ -1012,21 +1012,6 @@ placeholders, external metadata programs and updates during runtime via
 .Sy SIGUSR2 .
 If things start to become just confusing, simplify.
 .Pp
-Metadata updates during runtime are done with a eccentric feature of libshout.
-Additional metadata information that is already present in the stream sent via
-.Nm
-is usually destroyed and replaced with the new data.
-It is not possible to properly discern between artist and title information,
-which means that anything set with the
-.Sy SIGUSR2
-feature will continue to end up entirely in the
-.Qq Em Title
-field of a stream.
-.Pp
-Additional limitations in Icecast may apply as well, where one historic
-example is that of all possible Ogg-based streams, only Ogg Vorbis can have
-its metadata manipulated.
-.Pp
 The ID3v1 tags
 .Pq relevant when streaming in MP3 format
 do not specify any character encoding, so
@@ -1039,14 +1024,6 @@ with via the
 environment variable, as
 .Nm
 assumes ID3v1 tags to be in the user's current locale.
-Note that, even though support for different locales is provided by
-.Nm ,
-Icecast itself and the listening clients also have a say in the matter.
-The only way to ensure consistent results with metadata in non-Ogg streams is
-to use only the characters available in the ISO-8859-1 codeset.
-.Pp
-External encoders may put additional, and possibly artificial, restrictions on
-valid characters in metadata.
 .Sh FILES
 .Bl -tag -width "!!EXAMPLES_DIR!!" -compact
 .It Pa !!EXAMPLES_DIR!!

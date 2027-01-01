@@ -163,6 +163,10 @@ These are also used in the example configuration files:
    as the encoder, `-vf 'select=gt(n\,0)'` leaves that picture out.
  - With a live input, opusenc is about 4 seconds behind, oggenc 1 second, and
    lame less than half a second.
+ - While a stream plays, Icecast can only change the metadata of MP3 and Ogg
+   Vorbis. MP3 streams have a single field for artist and title.
+ - Servers, players, and encoders may not support every character in metadata.
+   In streams other than Ogg, only those of ISO-8859-1 are safe.
 
 
 # Development
