@@ -151,7 +151,7 @@ static void	streamer_start_program_(struct streamer_programme *, size_t,
 		    const char *, int);
 static void	streamer_let_go_(struct streamer_programme *, size_t);
 static int	streamer_answer_(struct streamer_programme *, struct imsg *);
-static int	streamer_note_finish_(struct streamer_programme *,
+static int	streamer_note_finish_(struct streamer_programme *, size_t,
 		    struct imsg *);
 static int	streamer_obey_(struct streamer_programme *, size_t,
 		    struct imsg *);
@@ -709,10 +709,14 @@ streamer_answer_(struct streamer_programme *p, struct imsg *msg)
 }
 
 static int
-streamer_note_finish_(struct streamer_programme *p, struct imsg *msg)
+streamer_note_finish_(struct streamer_programme *p, size_t who,
+    struct imsg *msg)
 {
+	if (0 != imsg_get_id(msg))
+		p->has_failed = 1;
+	if (STREAMER_INTAKE != who)
+		return (1);
 	p->is_over = 1;
-	p->has_failed = 0 != imsg_get_id(msg);
 	(void)streamer_libc.clock_gettime(CLOCK_MONOTONIC, &p->over_since);
 
 	return (1);
@@ -724,10 +728,10 @@ streamer_obey_(struct streamer_programme *p, size_t who, struct imsg *msg)
 	if (STREAMER_WAITS == imsg_get_type(msg) ||
 	    STREAMER_MEANWHILE == imsg_get_type(msg))
 		return (progress_receive(&p->progress, who, msg));
+	if (STREAMER_FINISHED == imsg_get_type(msg))
+		return (streamer_note_finish_(p, who, msg));
 	if (STREAMER_INTAKE != who)
 		return (-1);
-	if (STREAMER_FINISHED == imsg_get_type(msg))
-		return (streamer_note_finish_(p, msg));
 	if (STREAMER_LET_GO == imsg_get_type(msg)) {
 		streamer_let_go_(p, STREAMER_QUERY);
 		return (1);
@@ -917,8 +921,8 @@ streamer_has_failed_(const struct streamer_worker *w)
 }
 
 /*
- * A process exits with 0 if it loses its peer, so the first other status is the
- * cause.
+ * A process exits with 0 if it loses its peer or gives up, so the first other
+ * status is the cause.
  */
 static int
 streamer_receive_(struct streamer_programme *p)

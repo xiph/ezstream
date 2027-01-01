@@ -260,6 +260,9 @@ Number of reconnect attempts in case of connection issues with the server,
 or 0
 .Pq zero
 for trying indefinitely.
+After the last one,
+.Nm
+ends this stream, and exits with an error once all others have ended, too.
 .Pp
 Default:
 .Ar 0

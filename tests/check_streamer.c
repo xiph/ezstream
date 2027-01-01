@@ -849,7 +849,7 @@ stream_stand_in_(const char *what)
 			(void)pause();
 	}
 	if (0 == strncmp(what, "finish ", 7))
-		(void)finishes_(&what[7]);
+		return (finishes_(&what[7]));
 	if (0 == strcmp(what, "noise") || 0 == strncmp(what, "request ", 8))
 		request_(0 == strcmp(what, "noise") ? what : &what[8]);
 	while (1 == imsgbuf_read(peer)) {
@@ -1640,9 +1640,8 @@ START_TEST(test_streamer_finished)
 	num_streams = 1;
 	stream_does_("exit 0");
 	expect_finish_("wait", 2, 0, "");
-	stream_does_("finish 0");
-	expect_finish_("wait", 2, 1,
-	    "worker: 3: stream process sent an invalid message\n");
+	stream_does_("finish 1 ends");
+	expect_finish_("wait", 2, 1, "");
 }
 END_TEST
 
@@ -2506,7 +2505,9 @@ enum event {
 	EVENT_LET_GO,
 	EVENT_SIGNAL,
 	EVENT_FINISHED,
-	EVENT_GIVES_UP,
+	EVENT_INTAKE_GIVES_UP,
+	EVENT_STREAM_GIVES_UP,
+	EVENT_SECOND_GIVES_UP,
 	EVENT_INTAKE_ENDS,
 	EVENT_STREAM_ENDS,
 	EVENT_SECOND_ENDS,
@@ -2856,14 +2857,23 @@ model_do_(int numbered)
 		model.is_waiting[who] = 1;
 		break;
 	case EVENT_FINISHED:
-	case EVENT_GIVES_UP:
 		if (!has_intake)
 			break;
-		p->has_given_up = EVENT_GIVES_UP == event;
-		model_order_(p->first, p->has_given_up ? "finish 1" :
-		    "finish 0");
+		model_order_(p->first, "finish 0");
 		model_wait_for_reply_();
 		p->finished_s = model.now_s;
+		break;
+	case EVENT_INTAKE_GIVES_UP:
+	case EVENT_STREAM_GIVES_UP:
+	case EVENT_SECOND_GIVES_UP:
+		who = p->first + (int)event - (int)EVENT_INTAKE_GIVES_UP;
+		if (!model.is_alive[who])
+			break;
+		model_order_(who, "finish 1");
+		model_wait_for_reply_();
+		p->has_given_up = 1;
+		if (EVENT_INTAKE_GIVES_UP == event)
+			p->finished_s = model.now_s;
 		break;
 	case EVENT_OLD_ENDS:
 		if (NUM_OLD >= model.num_pids - model.num_processes)
@@ -3299,7 +3309,8 @@ is_about_second_(int event)
 {
 	return (EVENT_SECOND_ENCODER == event ||
 	    EVENT_SECOND_ENCODER_ENDS == event ||
-	    EVENT_SECOND_WAITS == event || EVENT_SECOND_ENDS == event ||
+	    EVENT_SECOND_WAITS == event || EVENT_SECOND_GIVES_UP == event ||
+	    EVENT_SECOND_ENDS == event ||
 	    (EVENT_SECOND_FAILS <= event && EVENT_SECOND_ERRS >= event));
 }
 

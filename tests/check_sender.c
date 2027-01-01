@@ -68,6 +68,7 @@
 #define AFTER_CUT(ms)	#ms " log 5: the last file was cut in the middle;" \
 			    " connecting anew: http://localhost:8000/m\n" \
 			    #ms " close\n"
+#define GIVES_UP	"stream: default: reconnect failed: giving up"
 #define NO_TIME(ms)	#ms " log 4: /dir/file.ogg: no playing time found\n"
 
 Suite * sender_suite(void);
@@ -88,6 +89,7 @@ static struct imsgbuf		 listener;
 static int			 reporter;
 static int			 is_heard;
 static int			 num_reports;
+static int			 num_finishes;
 static char			 report[128];
 static int			 report_pause;
 static int			 tells_reports;
@@ -145,6 +147,12 @@ hear_reports_(void)
 
 	script_int_eq(imsgbuf_read(&listener), 1);
 	while (1 == imsgbuf_get(&listener, &msg)) {
+		if (STREAMER_FINISHED == imsg_get_type(&msg)) {
+			num_finishes++;
+			script_int_eq((int)imsg_get_id(&msg), 1);
+			imsg_free(&msg);
+			continue;
+		}
 		is_meanwhile = STREAMER_MEANWHILE == imsg_get_type(&msg);
 		script_int_eq(is_meanwhile ||
 		    STREAMER_WAITS == imsg_get_type(&msg), 1);
@@ -668,6 +676,7 @@ run_with_(const struct script *s, const struct script_step *steps)
 
 	script_start(s, steps);
 	num_reports = 0;
+	num_finishes = 0;
 	feed = -1;
 	num_tracks = 0;
 	num_sends = 0;
@@ -697,6 +706,8 @@ run_with_(const struct script *s, const struct script_step *steps)
 	stream_destroy(&stream);
 	stream_libshout.shout_close = close_fake_;
 	s->look();
+	if (is_heard)
+		hear_all_();
 	if (0 <= peer.fd)
 		hang_up_();
 	if (0 <= feed)
@@ -720,6 +731,7 @@ expect_(const struct script_step *steps, int expected_ret, const char *expected)
 
 	ck_assert_str_eq(script_trace(), expected);
 	ck_assert_int_eq(ret, expected_ret);
+	ck_assert_int_eq(num_finishes, NULL != strstr(expected, GIVES_UP));
 	ck_assert_int_eq(open_fds_(), num_fds);
 }
 
@@ -1721,12 +1733,12 @@ START_TEST(test_sender_gives_up)
 	fail_at = 1;
 	first_failure = 2;
 	last_failure = 3;
-	expect_(script, 1, CONNECTED "0 > play 9000\n0 send fails 4096 a\n"
+	expect_(script, 0, CONNECTED "0 > play 9000\n0 send fails 4096 a\n"
 	    "0 log 4: stream: default: send: localhost\n0 close\n0 < lost\n"
 	    "5000 close\n5000 open fails\n"
 	    "5000 log 4: stream: default: connect: [localhost]:8000\n"
 	    "15000 close\n15000 open fails\n"
-	    "15000 log 4: reconnect failed: giving up\n15000 close\n"
+	    "15000 log 4: " GIVES_UP "\n15000 close\n"
 	    "15000 log 6: exiting\n");
 }
 END_TEST
@@ -1894,10 +1906,10 @@ START_TEST(test_sender_silent_in_vain)
 
 	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server,
 	    cfg_get_servers(), "1", NULL), 0);
-	ck_assert_int_eq(run_with_(&other_end, script), 1);
-	ck_assert_ptr_ne(strstr(script_trace(),
-	    "2000 log 4: reconnect failed: giving up\n2000 close\n"
-	    "2000 log 6: exiting\n"), NULL);
+	(void)snprintf(all, sizeof(all), "%s%s", expected,
+	    "2000 log 4: " GIVES_UP "\n2000 close\n"
+	    "2000 log 6: exiting\n2000 < lost\n2000 due 0\n");
+	expect_(script, 0, all);
 }
 END_TEST
 
@@ -2007,14 +2019,13 @@ START_TEST(test_sender_never_connects)
 	last_failure = 3;
 	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server, servers,
 	    "1", NULL), 0);
-	expect_(script, 1, FIRST_FAILS
-	    "0 log 4: reconnect failed: giving up\n");
+	expect_(script, 0, FIRST_FAILS "0 log 4: " GIVES_UP "\n");
 
 	ck_assert_int_eq(cfg_server_set_reconnect_attempts(server, servers,
 	    "3", NULL), 0);
-	expect_(script, 1, FIRST_FAILS "0 < not connected\n"
+	expect_(script, 0, FIRST_FAILS "0 < not connected\n"
 	    "5000 close\n5000 open fails\n15000 close\n15000 open fails\n"
-	    "15000 log 4: reconnect failed: giving up\n15000 close\n"
+	    "15000 log 4: " GIVES_UP "\n15000 close\n"
 	    "15000 log 6: exiting\n");
 }
 END_TEST

@@ -47,7 +47,7 @@ enum streamer_kind {
 /*
  * The descriptor of a request becomes the program's standard input.
  * STREAMER_LET_GO kills a process that reads tags, but no program. The ID of
- * STREAMER_FINISHED is 1 if the intake has given up.
+ * STREAMER_FINISHED is 1 if the intake or the stream has given up.
  */
 enum streamer_msg {
 	STREAMER_PEER,

@@ -356,6 +356,14 @@ scenarios:
         expect:
           log_count: {"stream: default: up after .* seconds": 1}
           server: "its only data connection receives what the new one does above"
+      - id: gives-up
+        config: "the second server has
+          <reconnect_attempts>1</reconnect_attempts>"
+        run: {second_server: "goes away after 2 s"}
+        expect:
+          exit: 1
+          log_count: {"stream: two: reconnect failed: giving up": 1}
+          server: "the first receives exactly the input"
 
   - id: live-server-stuck
     title: A live input never waits for a server
@@ -2541,16 +2549,30 @@ scenarios:
           server: "the first one receives exactly both tracks"
           processes_left: none
       - id: stream-gives-up
-        status: will-change
-        config: {more_servers: "as above, with
-          <reconnect_attempts>1</reconnect_attempts>"}
-        files: {list.m3u: "{media:tone60.ogg}\n"}
-        run: "the second server goes away once both have data"
+        config: "as connection-lost-for-good, but the second server has
+          <reconnect_attempts>1</reconnect_attempts>"
+        files: {list.m3u: "{media:noise3.mp3}, four times"}
+        run: "the second server goes away once it has data"
         expect:
           exit: 1
-          log_contains: ["reconnect failed: giving up"]
+          log_count: {"streaming: ": 4,
+            "stream: two: reconnect failed: giving up": 1}
+          server: "the first compares with a control run as in
+            connection-lost-for-good"
           processes_left: none
-          notes: "multi-output story 16 lets the others continue"
+          notes: "the second stream's process ends when it gives up"
+      - id: stream-never-connects
+        config: {more_servers: "as above, with
+          <reconnect_attempts>1</reconnect_attempts>"}
+        files: {list.m3u: "{media:A.ogg}\n{media:B.ogg}\n"}
+        run: "the second server is down"
+        expect:
+          exit: 1
+          log_count: {"streaming: ": 2, "starting without it": 0,
+            "stream: two: reconnect failed: giving up": 1}
+          server: "the first one receives exactly both tracks. Its data begins
+            at most 2 s after the log says that it is connected"
+          processes_left: none
 
   - id: several-intakes
     title: Streams with different intakes are independent of each other
@@ -2712,16 +2734,35 @@ scenarios:
           exit: 0
           duration: "at most 1 s after TERM"
           processes_left: none
-      - id: one-gives-up
-        status: will-change
-        config: "both intakes play {media:tone60.ogg}; the second server has
+      - id: stream-gives-up
+        config: "as playlist-program-hangs, but the first intake plays
+          {media:tone60.ogg}, and the first server has
           <reconnect_attempts>1</reconnect_attempts>"
-        run: "the second server goes away once both have data"
+        run: "without TERM; the first server goes away once both have data"
         expect:
           exit: 1
-          log_count: {"reconnect failed: giving up": 1}
+          log_count: {"stream: default: reconnect failed: giving up": 1}
+          server: "the second one as in playlist-program-hangs"
           processes_left: none
-          notes: "multi-output story 16 lets the others continue"
+          notes: "the first intake's processes end when its stream gives up"
+      - id: all-streams-give-up
+        config: "both intakes play {media:tone60.ogg} again and again, and both
+          servers have <reconnect_attempts>1</reconnect_attempts>"
+        run: "both servers go away once they have data"
+        expect:
+          exit: 1
+          duration: "at most 1 s after the second stream has given up"
+          log_count: {"stream: default: reconnect failed: giving up": 1,
+            "stream: two: reconnect failed: giving up": 1}
+          processes_left: none
+      - id: ends-by-signal-after-giving-up
+        config: "as all-streams-give-up"
+        run: "the second server goes away once both have data; TERM after its
+          stream has given up"
+        expect:
+          exit: 0
+          log_count: {"stream: two: reconnect failed: giving up": 1}
+          processes_left: none
       - id: both-read-stdin
         config: "one intake has <type>stdin</type>, the other one
           <filename>stdin</filename>"

@@ -42,6 +42,7 @@
 #include "sender_private.h"
 #include "status.h"
 #include "stream.h"
+#include "streamer.h"
 #include "util.h"
 #include "xalloc.h"
 
@@ -683,7 +684,9 @@ sender_gives_up_(const struct sender *s)
 
 	if (0 == most || s->attempts < most)
 		return (0);
-	log_warning("reconnect failed: giving up");
+	log_warning("stream: %s: reconnect failed: giving up",
+	    cfg_stream_get_name(stream_get_cfg_stream(s->stream)));
+	child_send(s->worker, STREAMER_FINISHED, 1, -1, NULL, 0);
 
 	return (1);
 }
@@ -764,12 +767,12 @@ sender_reconnect_(struct sender *s)
 		sender_note_connection_(s);
 		return (1);
 	}
-	if (sender_gives_up_(s))
-		return (-1);
 	if (0 <= s->input) {
 		s->due = 0;
 		sender_end_track_(s, SENDER_LOST);
 	}
+	if (sender_gives_up_(s))
+		return (-1);
 	sender_remind_(s);
 	sender_put_off_attempt_(s, sender_next_pause_(s));
 
@@ -901,7 +904,7 @@ sender_loop_(struct sender *s)
 			continue;
 		if (0 == num || (0 == timeout && 0 == fds[0].revents)) {
 			if (0 > sender_act_(s))
-				return (1);
+				return (0);
 		} else if (0 == fds[0].revents)
 			sender_read_(s);
 		else
@@ -965,7 +968,7 @@ sender_run(stream_t stream, struct imsgbuf *channel, struct imsgbuf *worker)
 	const enum cfg_stream_format	format = cfg_stream_get_format(
 					    stream_get_cfg_stream(stream));
 	struct sender	*s = xcalloc(1UL, sizeof(*s));
-	int		 ret = 1;
+	int		 ret = 0;
 
 	s->stream = stream;
 	s->channel = channel;
