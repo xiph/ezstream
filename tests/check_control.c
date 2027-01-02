@@ -1,3 +1,7 @@
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif /* HAVE_CONFIG_H */
+
 #include <sys/types.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -8,6 +12,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -74,6 +79,7 @@ static int	run_(char *, const char *, const char *);
 static int	open_fds_(void);
 static int	left_nothing_(int);
 static void	hide_pid_(char *);
+static void	hide_numeric_arguments_(char *);
 static void	report_log_(int, const char *, va_list)
     ATTRIBUTE_FORMAT(printf, 2, 0);
 static void	ignore_log_(int, const char *, va_list)
@@ -97,6 +103,7 @@ static ssize_t	write_checked_(int, const void *, size_t);
 static int	wait_exit_(pid_t);
 static long	expect_ended_(const char *, int, int, const char *);
 static void	expect_logged_(const char *, int);
+static void	describe_start_(const char *);
 
 static const int	signals[] = {
 	SIGHUP, SIGUSR1, SIGUSR2, SIGTERM, SIGINT, SIGCHLD, SIGPIPE, SIGALRM
@@ -107,6 +114,8 @@ static struct worker_libc	saved_worker;
 static int		wait_for_end_ms;
 static int		asks_with;
 static void		(*logger)(int, const char *, va_list);
+static char		watcher_start[PATH_MAX + 128];
+static char		worker_start[2 * PATH_MAX + 256];
 static char		*self;
 
 /*
@@ -521,15 +530,33 @@ hide_pid_(char *message)
 }
 
 static void
+hide_numeric_arguments_(char *message)
+{
+	char	*number = message;
+	size_t	 len;
+
+	while (NULL != (number = strchr(number, '\''))) {
+		len = strspn(++number, "0123456789");
+		if (0 == len || '\'' != number[len])
+			continue;
+		*number++ = 'N';
+		memmove(number, &number[len - 1], strlen(&number[len - 1]) + 1);
+		number++;
+	}
+}
+
+static void
 report_log_(int priority, const char *format, va_list ap)
 {
-	char	message[128], line[256];
+	char	message[2 * PATH_MAX], line[2 * PATH_MAX + 64];
 
 	(void)vsnprintf(message, sizeof(message), format, ap);
 	hide_pid_(message);
+	hide_numeric_arguments_(message);
 	(void)snprintf(line, sizeof(line), "%s%s: %s\n",
-	    LOG_WARNING != priority && 0 == access(PIDFILE, F_OK) ?
-	    "pidfile still there, " : "",
+	    LOG_WARNING != priority && LOG_DEBUG != priority &&
+	    0 == access(PIDFILE, F_OK) ? "pidfile still there, " : "",
+	    LOG_DEBUG == priority ? "debug" :
 	    LOG_NOTICE == priority ? "notice" :
 	    LOG_INFO == priority ? "info" :
 	    LOG_WARNING == priority ? "warning" :
@@ -663,7 +690,7 @@ static long
 expect_ended_(const char *action, int number, int status,
     const char *expected)
 {
-	char		parameter[16], text[512];
+	char		parameter[16], text[4 * PATH_MAX];
 	int		fds[2], num_fds, ret;
 	pid_t		pid;
 	ssize_t 	n;
@@ -718,6 +745,19 @@ expect_logged_(const char *expected, int priority)
 	ck_assert_ptr_ne(hooks_logged(), NULL);
 	ck_assert_str_eq(hooks_logged(), expected);
 	ck_assert_int_eq(hooks_logged_priority(), priority);
+}
+
+static void
+describe_start_(const char *action)
+{
+	char	*path = util_shellquote(self);
+
+	(void)snprintf(watcher_start, sizeof(watcher_start),
+	    "debug: started watcher process N: %s '-L'\n", path);
+	(void)snprintf(worker_start, sizeof(worker_start),
+	    "debug: started worker process N: %s '-W' '" PACKAGE_VERSION
+	    "' %s 'N' 'N' '%s' 'N'\n", path, path, action);
+	free(path);
 }
 
 START_TEST(test_control_status)
@@ -908,6 +948,25 @@ START_TEST(test_control_asked_while_log_blocks)
 }
 END_TEST
 
+START_TEST(test_control_logs_starts)
+{
+	char	expected[sizeof(worker_start) + 3 * sizeof(watcher_start)];
+
+	log_set_verbosity(3);
+	worker_libc.write = write_checked_;
+	describe_start_("storm");
+	(void)snprintf(expected, sizeof(expected), "%s%s", watcher_start,
+	    worker_start);
+	expect_ended_("storm", 1, 0, expected);
+
+	describe_start_("end watcher");
+	(void)snprintf(expected, sizeof(expected), "%s%swarning: watcher"
+	    " process N ended or stopped; started a new one\n%s",
+	    watcher_start, worker_start, watcher_start);
+	expect_ended_("end watcher", SIGKILL, 0, expected);
+}
+END_TEST
+
 START_TEST(test_control_watcher_replaced)
 {
 	static const char	expected[] = "warning: watcher process N ended"
@@ -954,6 +1013,8 @@ START_TEST(test_control_asked_log_blocked)
 {
 	log_set_verbosity(1);
 	logger = block_log_;
+	expect_ended_("ask", SIGTERM, 0, "");
+	log_set_verbosity(3);
 	expect_ended_("ask", SIGTERM, 0, "");
 }
 END_TEST
@@ -1029,6 +1090,7 @@ control_suite(void)
 	tcase_add_test(tc_control, test_control_worker_stopped);
 	tcase_add_test(tc_control,
 	    test_control_worker_ends_while_log_blocks);
+	tcase_add_test(tc_control, test_control_logs_starts);
 	tcase_add_test(tc_control, test_control_watcher_replaced);
 	tcase_add_test(tc_control, test_control_watcher_not_replaced);
 	tcase_add_test(tc_control, test_control_signal_lost);

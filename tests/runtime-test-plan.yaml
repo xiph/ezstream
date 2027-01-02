@@ -3893,6 +3893,28 @@ scenarios:
       - id: control-without-q
         expect: {exit: 0, log_contains: ["decoder noise"]}
 
+  - id: option-verbose
+    title: With -vvv, the log has the command line of whatever ezstream starts
+    refs: ["multi-output story 16, part 16c"]
+    status: expected
+    config: "as in several-streams, with a playlist program and a metadata
+      program"
+    files: {list.m3u: ["{media:A.ogg}", "{media:B.ogg}"]}
+    run: "{ezstream} -vvv -c {dir}/ezstream.xml under strace, which records
+      what each of ezstream's processes executes"
+    expect:
+      exit: 0
+      notes: "each of them has a line, and there are no others: 'started ROLE
+        process PID: ' with the quoted path and arguments for ezstream's own
+        processes, 'running command: ' with what the shell gets for programs"
+    variants:
+      - id: tags
+        config: "without these two programs"
+        expect: {notes: "the same for the process that reads the tags"}
+      - id: less-verbose
+        run: "one track with -vv"
+        expect: {log_absent: ["started "], log_count: {"running command: ": 3}}
+
   - id: option-shuffle-file
     title: -s prints a shuffled file, or says why it can't
     refs: ["found 2026-12-21"]

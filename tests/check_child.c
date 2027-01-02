@@ -25,6 +25,7 @@
 #include "log.h"
 #include "log_private.h"
 #include "process.h"
+#include "util.h"
 
 #include "hooks.h"
 
@@ -53,6 +54,7 @@ static int	open_fds_(void);
 static void	start_(struct child *, const char *, const char *const []);
 static void	expect_message_(struct child *, const char *);
 static void	expect_logged_(const char *);
+static void	expect_start_logged_(const struct child *, const char *);
 static void	expect_end_(const char *, int, const char *);
 static void	expect_nothing_left_(void);
 static void	open_channel_(struct imsgbuf *, struct imsgbuf *);
@@ -243,7 +245,7 @@ expect_message_(struct child *c, const char *expected)
 static void
 expect_logged_(const char *expected)
 {
-	char	 text[1024];
+	char	 text[4096];
 	size_t	 len = 0;
 	FILE	*file = fopen(LOG, "r");
 
@@ -253,6 +255,19 @@ expect_logged_(const char *expected)
 	}
 	text[len] = '\0';
 	ck_assert_str_eq(text, expected);
+}
+
+static void
+expect_start_logged_(const struct child *c, const char *args)
+{
+	char	 expected[4096];
+	char	*path = util_shellquote(self);
+
+	(void)snprintf(expected, sizeof(expected),
+	    "parent: 7: started test process %ld: %s '-t' '" PACKAGE_VERSION
+	    "'%s\n", (long)c->pid, path, args);
+	free(path);
+	expect_logged_(expected);
 }
 
 static void
@@ -280,24 +295,27 @@ START_TEST(test_child_start)
 	const char	*const two[] = { "argument", "another", NULL };
 	struct child	 c;
 
+	log_set_verbosity(3);
 	start_(&c, "", one);
 	expect_message_(&c, "4, ezstream: test, -t, " PACKAGE_VERSION
 	    ", argument, , input, 1");
+	expect_start_logged_(&c, " 'argument'");
 	child_kill(&c);
 	expect_nothing_left_();
 
 	start_(&c, "", two);
 	expect_message_(&c, "5, ezstream: test, -t, " PACKAGE_VERSION
 	    ", argument, another, input, 1");
+	expect_start_logged_(&c, " 'argument' 'another'");
 	child_kill(&c);
 	expect_nothing_left_();
 
 	start_(&c, "", NULL);
 	expect_message_(&c, "3, ezstream: test, -t, " PACKAGE_VERSION
 	    ", , , input, 1");
+	expect_start_logged_(&c, "");
 	child_kill(&c);
 	expect_nothing_left_();
-	expect_logged_("");
 }
 END_TEST
 
@@ -306,6 +324,7 @@ START_TEST(test_child_start_fails)
 	struct child	c;
 	char		expected[256];
 
+	log_set_verbosity(3);
 	(void)unlink(LOG);
 	num_fds = open_fds_();
 	ck_assert_int_eq(child_start(&c, BUILDDIR "/check_child-missing",
@@ -665,6 +684,7 @@ teardown_checked(void)
 	child_libc = saved_libc;
 	(void)unlink(LOG);
 	hooks_restore();
+	log_set_verbosity(0);
 	log_exit();
 }
 

@@ -702,6 +702,36 @@ START_TEST(test_process_start_no_watcher)
 }
 END_TEST
 
+START_TEST(test_process_log_start)
+{
+	char		 title[] = "ezstream: test", option[] = "-t";
+	char		 value[] = "it's one", none[] = "";
+	char		*const argv[] = { title, option, value, none, NULL };
+	char		*const alone[] = { title, NULL };
+	struct process	 p;
+
+	memset(&p, 0, sizeof(p));
+	p.watcher = 34;
+	log_set_verbosity(2);
+	process_log_start("test", 12, "/a b/ezstream", argv);
+	process_log_watcher(&p, "/a b/ezstream");
+	ck_assert_ptr_eq(hooks_logged(), NULL);
+
+	log_set_verbosity(3);
+	process_log_start("test", 12, "/a b/ezstream", argv);
+	ck_assert_str_eq(hooks_logged(), "started test process 12:"
+	    " '/a b/ezstream' '-t' 'it'\\''s one' ''");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_DEBUG);
+	process_log_start("test", 12, "/a b/ezstream", alone);
+	ck_assert_str_eq(hooks_logged(),
+	    "started test process 12: '/a b/ezstream'");
+	process_log_watcher(&p, "/a b/ezstream");
+	ck_assert_str_eq(hooks_logged(),
+	    "started watcher process 34: '/a b/ezstream' '-L'");
+	ck_assert_int_eq(hooks_logged_priority(), LOG_DEBUG);
+}
+END_TEST
+
 START_TEST(test_process_is_watcher)
 {
 	char	 name[] = "ezstream", option[] = "-L", other[] = "-c";
@@ -1537,6 +1567,7 @@ process_suite(void)
 	tcase_add_test(tc_process, test_process_start_control_dies);
 	tcase_add_test(tc_process, test_process_start_watcher_dies);
 	tcase_add_test(tc_process, test_process_start_no_watcher);
+	tcase_add_test(tc_process, test_process_log_start);
 	tcase_add_test(tc_process, test_process_is_watcher);
 	tcase_add_test(tc_process, test_process_watch_nothing_to_end);
 	tcase_add_test(tc_process, test_process_watch_refused);
@@ -1585,6 +1616,7 @@ teardown_checked(void)
 	xfree(saved_path);
 	hooks_restore();
 	log_libc = saved_log;
+	log_set_verbosity(0);
 	log_exit();
 }
 

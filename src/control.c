@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -76,6 +76,8 @@ static void	control_after_log_(void);
 static void	control_pass_on_(int, int);
 static void	control_handle_signals_(int);
 static int	control_worker_ended_(int *);
+static void	control_log_start_(const struct process *, const char *,
+		    char *const []);
 static int	control_watcher_lost_(struct process *, const char *);
 static int	control_wait_(struct process *, const char *, int);
 static long	control_elapsed_ms_(const struct timespec *);
@@ -276,6 +278,16 @@ control_worker_ended_(int *status)
 	return (0);
 }
 
+static void
+control_log_start_(const struct process *worker, const char *path,
+    char *const args[])
+{
+	control_before_log_();
+	process_log_watcher(worker, path);
+	process_log_start("worker", worker->pid, path, args);
+	control_after_log_();
+}
+
 static int
 control_watcher_lost_(struct process *worker, const char *path)
 {
@@ -291,6 +303,7 @@ control_watcher_lost_(struct process *worker, const char *path)
 		control_before_log_();
 		log_warning("watcher process %ld ended or stopped; started a new one",
 		    (long)watcher);
+		process_log_watcher(worker, path);
 		control_after_log_();
 	}
 
@@ -438,12 +451,12 @@ control_run(char *argv[], int cfg_fd)
 	ret = process_start(&worker, path, path, args);
 	if (0 > ret)
 		log_syserr(ERROR, errno, path);
-	worker_argv_destroy(args);
 	(void)dup2(null, STDIN_FILENO);
 	(void)close(null);
 	(void)close(cfg_fd);
 	(void)close(signals[0]);
 	if (0 > ret) {
+		worker_argv_destroy(args);
 		xfree(path);
 		(void)close(signals[1]);
 		return (1);
@@ -452,6 +465,8 @@ control_run(char *argv[], int cfg_fd)
 
 	(void)sigfillset(&all);
 	(void)sigprocmask(SIG_SETMASK, &all, &previous);
+	control_log_start_(&worker, path, args);
+	worker_argv_destroy(args);
 	status = control_wait_(&worker, path, signals[1]);
 	control_status = control_exit_status_(status);
 	control_start_timer_(control_deadline_handler_, CONTROL_DEADLINE_MS, 0);

@@ -1,7 +1,7 @@
 /*
  *  ezstream - source client for Icecast with external en-/decoder support
  *  Copyright (C) 2003 - 2006 Ed Zaleski <oddsock@oddsock.org>
- *  Copyright (C) 2007 - 2026 Moritz Grimm <mgrimm@mrsserver.net>
+ *  Copyright (C) 2007 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 2 as
@@ -93,11 +93,10 @@ run_worker_(const char *path, int cfg_fd)
 	const char		*errstr;
 	int			 ret;
 
+	log_set_verbosity(cfg_get_program_verbosity());
 	if (0 > confine_worker(path, cfg_get_program_config_file()) ||
 	    0 > parser_load(path, cfg_fd))
 		return (ez_shutdown_(1));
-
-	log_set_verbosity(cfg_get_program_verbosity());
 
 	if (0 > cfg_check(&errstr)) {
 		log_error("%s: %s", cfg_get_program_config_file(), errstr);

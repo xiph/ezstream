@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -47,6 +47,9 @@ int	process_start_shell(const char *, int, int, char *const [], pid_t *);
 int	process_rewatch(struct process *, const char *);
 void	process_unwatch(struct process *);
 int	process_group_exists(pid_t);
+
+void	process_log_start(const char *, pid_t, const char *, char *const []);
+void	process_log_watcher(const struct process *, const char *);
 
 int	process_is_watcher(int, char *[]);
 int	process_watch(void);

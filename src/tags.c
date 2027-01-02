@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -66,6 +66,8 @@ tags_start(const char *path, const char *filename, pid_t *pid)
 
 	ret = process_start_child(&child, path, argv, PROCESS_NO_INPUT);
 	error = errno;
+	if (0 == ret)
+		process_log_start("tags", child.pid, path, argv);
 	xfree(name);
 	errno = error;
 	if (0 > ret)

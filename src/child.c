@@ -94,6 +94,8 @@ child_start(struct child *c, const char *path, const char *name,
 	args[num] = NULL;
 	ret = process_start_child(&started, path, args, in);
 	error = errno;
+	if (0 == ret)
+		process_log_start(name, started.pid, path, args);
 	for (i = 0; i < num; i++)
 		xfree(args[i]);
 	if (0 > ret) {

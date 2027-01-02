@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -58,6 +58,9 @@ struct process_libc	 process_libc = {
 
 static char	 process_watcher_name[] = "ezstream: watcher";
 static char	 process_watcher_option[] = "-L";
+static char	*const process_watcher_argv[] = {
+	process_watcher_name, process_watcher_option, NULL
+};
 static char	 process_shell_name[] = "sh";
 static char	 process_shell_option[] = "-c";
 
@@ -83,6 +86,7 @@ static int	process_start_program_(struct process *, const char *,
 		    char *const [], const sigset_t *);
 static int	process_start_child_(struct process_child *, const char *,
 		    char *const [], int, const sigset_t *);
+static char *	process_command_(const char *, char *const []);
 
 static int
 process_executable_(const char *path)
@@ -188,17 +192,14 @@ process_fail_(int report)
 static void
 process_exec_watcher_(const char *path, const int lifeline[2], int report)
 {
-	char	*const argv[] = {
-		process_watcher_name, process_watcher_option, NULL
-	};
-	int	 fd;
+	int	fd;
 
 	(void)setsid();
 	(void)dup2(lifeline[0], STDIN_FILENO);
 	(void)dup2(report, STDOUT_FILENO);
 	for (fd = STDERR_FILENO + 1; fd < lifeline[0]; fd++)
 		(void)close(fd);
-	(void)execve(path, argv, environ);
+	(void)execve(path, process_watcher_argv, environ);
 	process_fail_(STDOUT_FILENO);
 }
 
@@ -520,6 +521,40 @@ process_unwatch(struct process *p)
 		return;
 	process_end_(p->watcher);
 	(void)close(p->lifeline);
+}
+
+static char *
+process_command_(const char *path, char *const argv[])
+{
+	char	*command = util_shellquote(path), *quoted;
+	size_t	 len = strlen(command), size, i;
+
+	for (i = 1; NULL != argv[i]; i++) {
+		quoted = util_shellquote(argv[i]);
+		size = strlen(quoted) + 2;
+		command = xreallocarray(command, len + size, sizeof(char));
+		(void)snprintf(&command[len], size, " %s", quoted);
+		len += size - 1;
+		xfree(quoted);
+	}
+
+	return (command);
+}
+
+void
+process_log_start(const char *role, pid_t pid, const char *path,
+    char *const argv[])
+{
+	char	*command = process_command_(path, argv);
+
+	log_debug("started %s process %ld: %s", role, (long)pid, command);
+	xfree(command);
+}
+
+void
+process_log_watcher(const struct process *p, const char *self)
+{
+	process_log_start("watcher", p->watcher, self, process_watcher_argv);
 }
 
 /* Members that may not be signalled exist, too. */

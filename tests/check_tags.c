@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <unistd.h>
 
 #include "log.h"
@@ -39,6 +40,7 @@
 #include "process.h"
 #include "streamer.h"
 #include "tags.h"
+#include "util.h"
 
 #include "hooks.h"
 
@@ -372,17 +374,40 @@ START_TEST(test_tags_start)
 }
 END_TEST
 
+START_TEST(test_tags_start_logged)
+{
+	char	 expected[4096];
+	char	*path = util_shellquote(self);
+	pid_t	 pid = 0;
+	int	 fd;
+
+	log_set_verbosity(3);
+	(void)fflush(NULL);
+	fd = tags_start(self, "it's", &pid);
+	ck_assert_int_ge(fd, 0);
+	(void)snprintf(expected, sizeof(expected),
+	    "started tags process %ld: %s '-T' 'it'\\''s'", (long)pid, path);
+	free(path);
+	ck_assert_str_eq(hooks_logged(), expected);
+	ck_assert_int_eq(hooks_logged_priority(), LOG_DEBUG);
+	ck_assert_int_eq(close(fd), 0);
+	ck_assert_int_eq(waitpid(pid, NULL, 0), pid);
+}
+END_TEST
+
 START_TEST(test_tags_start_fails)
 {
 	const int	fd = hooks_next_fd();
 	pid_t		pid = 7;
 
+	log_set_verbosity(3);
 	errno = 0;
 	ck_assert_int_eq(tags_start(BUILDDIR "/nonexistent", TRACK, &pid),
 	    -1);
 	ck_assert_int_eq(errno, ENOENT);
 	ck_assert_int_eq((int)pid, 7);
 	ck_assert_int_eq(hooks_next_fd(), fd);
+	ck_assert_ptr_eq(hooks_logged(), NULL);
 	expect_logged_("");
 }
 END_TEST
@@ -420,6 +445,7 @@ tags_suite(void)
 	tcase_add_test(tc_tags, test_tags_receive);
 	tcase_add_test(tc_tags, test_tags_receive_in_pieces);
 	tcase_add_test(tc_tags, test_tags_start);
+	tcase_add_test(tc_tags, test_tags_start_logged);
 	tcase_add_test(tc_tags, test_tags_start_fails);
 	tcase_add_test(tc_tags, test_tags_by_hand);
 	suite_add_tcase(s, tc_tags);
@@ -439,6 +465,7 @@ setup_checked(void)
 void
 teardown_checked(void)
 {
+	log_set_verbosity(0);
 	hooks_restore();
 	(void)unlink(LOG);
 	(void)unlink(TRACK);
