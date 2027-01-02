@@ -220,7 +220,6 @@ start_(struct child *c, const char *what, const char *const args[])
 	ck_assert_int_eq(write(in[1], "input", 5), 5);
 	(void)fflush(NULL);
 	ck_assert_int_eq(child_start(c, self, "test", "-t", args, in[0]), 0);
-	ck_assert_str_eq(c->name, "test");
 	ck_assert_int_eq(close(in[0]), 0);
 	ck_assert_int_eq(close(in[1]), 0);
 }
@@ -323,8 +322,7 @@ START_TEST(test_child_end)
 {
 	expect_end_("exit 0", 0, "");
 	expect_end_("exit 3", 3, "");
-	expect_end_("raise 9", 1,
-	    "parent: 3: test process ended by signal 9\n");
+	expect_end_("raise 9", -9, "");
 }
 END_TEST
 

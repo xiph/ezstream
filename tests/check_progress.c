@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -38,6 +38,7 @@
 #include "progress.h"
 #include "progress_private.h"
 #include "streamer.h"
+#include "xalloc.h"
 
 #include "hooks.h"
 
@@ -448,6 +449,65 @@ START_TEST(test_progress_invalid)
 	now_ms += 10000;
 	progress_check(&progress);
 	expect_logged_("4 still waiting for the next track\n");
+	ck_assert_ptr_eq(progress_last_input(&progress, STREAMER_STREAM),
+	    NULL);
+}
+END_TEST
+
+static void
+expect_last_input_(size_t who, const char *expected)
+{
+	char	*input = progress_last_input(&progress, who);
+
+	if (NULL == expected)
+		ck_assert_ptr_eq(input, NULL);
+	else {
+		ck_assert_ptr_ne(input, NULL);
+		ck_assert_str_eq(input, expected);
+	}
+	xfree(input);
+}
+
+START_TEST(test_progress_last_input)
+{
+	char	names[200];
+
+	expect_last_input_(STREAMER_STREAM, NULL);
+	tell_(STREAMER_STREAM, 0, "");
+	tell_(STREAMER_STREAM, 500, "the stream process");
+	expect_last_input_(STREAMER_STREAM, NULL);
+
+	tell_(STREAMER_STREAM, 0, "server x");
+	expect_last_input_(STREAMER_STREAM, "server x");
+	tell_(STREAMER_STREAM, 0, "server x");
+	expect_last_input_(STREAMER_STREAM, "server x");
+	tell_(STREAMER_STREAM, 0, "data from y");
+	expect_last_input_(STREAMER_STREAM, "data from y, server x");
+	tell_meanwhile_(STREAMER_STREAM, "server x");
+	expect_last_input_(STREAMER_STREAM, "server x, data from y");
+	tell_(STREAMER_STREAM, 500, "the stream process");
+	tell_(STREAMER_STREAM, 0, "server x");
+	tell_(STREAMER_STREAM, 0, "");
+	expect_last_input_(STREAMER_STREAM, "server x, data from y");
+	tell_(STREAMER_STREAM, 0, "data from z");
+	expect_last_input_(STREAMER_STREAM, "data from z, server x");
+
+	expect_last_input_(STREAMER_INTAKE, NULL);
+	memset(names, 'n', sizeof(names));
+	names[0] = 'm';
+	names[99] = names[sizeof(names) - 1] = '\0';
+	tell_(STREAMER_INTAKE, 0, &names[101]);
+	tell_(STREAMER_INTAKE, 0, names);
+	names[99] = ',';
+	names[100] = ' ';
+	expect_last_input_(STREAMER_INTAKE, names);
+
+	tell_(STREAMER_INTAKE, 0, "file e");
+	tell_(STREAMER_INTAKE, 0, "file f");
+	progress_note_end(&progress, STREAMER_INTAKE);
+	expect_last_input_(STREAMER_INTAKE, "file f, file e");
+	expect_last_input_(STREAMER_STREAM, "data from z, server x");
+	expect_logged_("");
 }
 END_TEST
 
@@ -487,6 +547,7 @@ progress_suite(void)
 	tcase_add_test(tc_progress, test_progress_nobody_but_the_intake);
 	tcase_add_test(tc_progress, test_progress_several);
 	tcase_add_test(tc_progress, test_progress_invalid);
+	tcase_add_test(tc_progress, test_progress_last_input);
 	tcase_add_test(tc_progress, test_progress_stop);
 	suite_add_tcase(s, tc_progress);
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -23,9 +23,8 @@
 #include <stdint.h>
 
 struct child {
-	const char	*name;
-	pid_t		 pid;
-	struct imsgbuf	 channel;
+	pid_t		pid;
+	struct imsgbuf	channel;
 };
 
 int	child_start(struct child *, const char *, const char *, const char *,

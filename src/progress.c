@@ -51,6 +51,7 @@ static void	progress_set_(struct progress_wait *, const char *,
 		    const struct timespec *);
 static void	progress_hold_(struct progress_wait *);
 static void	progress_go_on_(struct progress_wait *);
+static void	progress_note_input_(struct progress_wait *, const char *);
 static int	progress_is_silent_(const struct progress *);
 static void	progress_note_(struct progress *, size_t, const char *,
 		    uint32_t);
@@ -138,6 +139,16 @@ progress_go_on_(struct progress_wait *w)
 	w->held = NULL;
 }
 
+static void
+progress_note_input_(struct progress_wait *w, const char *what)
+{
+	if (NULL != w->last_input && 0 == strcmp(w->last_input, what))
+		return;
+	xfree(w->previous_input);
+	w->previous_input = w->last_input;
+	w->last_input = xstrdup(what);
+}
+
 static int
 progress_is_silent_(const struct progress *p)
 {
@@ -185,6 +196,8 @@ progress_receive(struct progress *p, size_t who, struct imsg *msg)
 	what = ibuf_data(&data);
 	if ('\0' != what[ibuf_size(&data) - 1])
 		return (-1);
+	if ('\0' != what[0] && 0 == imsg_get_id(msg))
+		progress_note_input_(&p->waits[who], what);
 	if (STREAMER_MEANWHILE == imsg_get_type(msg))
 		progress_hold_(&p->waits[who]);
 	if (STREAMER_INTAKE == who)
@@ -240,6 +253,25 @@ progress_check(struct progress *p)
 	}
 }
 
+char *
+progress_last_input(const struct progress *p, size_t who)
+{
+	const char	*const last = p->waits[who].last_input;
+	const char	*const previous = p->waits[who].previous_input;
+	char		*text;
+	size_t		 size;
+
+	if (NULL == last)
+		return (NULL);
+	if (NULL == previous)
+		return (xstrdup(last));
+	size = strlen(last) + strlen(previous) + sizeof(", ");
+	text = xmalloc(size);
+	(void)snprintf(text, size, "%s, %s", last, previous);
+
+	return (text);
+}
+
 void
 progress_stop(struct progress *p)
 {
@@ -248,6 +280,8 @@ progress_stop(struct progress *p)
 	for (i = 0; i < p->num; i++) {
 		xfree(p->waits[i].what);
 		xfree(p->waits[i].held);
+		xfree(p->waits[i].last_input);
+		xfree(p->waits[i].previous_input);
 	}
 	xfree(p->waits);
 	memset(p, 0, sizeof(*p));

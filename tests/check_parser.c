@@ -431,7 +431,8 @@ END_TEST
 START_TEST(test_parser_dies)
 {
 	const char	expected[] =
-			    "worker: 3: parser process ended by signal 9\n";
+			    "worker: 3: " CONFIG
+			    ": parser process ended by signal 9\n";
 
 	expect_("raise", EMPTY, -1, expected);
 	expect_("raise in between", EMPTY, -1, expected);

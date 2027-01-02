@@ -1086,14 +1086,17 @@ scenarios:
     run: {signals: "KILL to 'ezstream: stream' once data flows"}
     expect:
       exit: 1
-      log_contains: ["stream process ended by signal 9"]
+      log_contains: ["stream: default: process ended by signal 9; last input: "]
       log_absent: ["worker process"]
       processes_left: none
-      notes: "the pidfile is gone"
+      notes: "the pidfile is gone; the line names the server's URL and the file
+        that the data comes from"
     variants:
       - id: decoder-stalls
         config: "as shutdown/programs-running"
         files: {dec.sh: "sleeps 30 s, then prints the file"}
+        expect: {notes: "the line names the server's URL and the file of the
+          decoder or encoder"}
 
   - id: intake-dies
     title: ezstream ends with an error when its intake process dies
@@ -1103,13 +1106,15 @@ scenarios:
     run: {signals: "KILL to 'ezstream: intake' once data flows"}
     expect:
       exit: 1
-      log_contains: ["intake process ended by signal 9"]
+      log_contains: ["intake: default: process ended by signal 9; last input:
+        file {media:tone60.ogg}$"]
       log_absent: ["worker process"]
       processes_left: none
       notes: "the pidfile is gone"
     variants:
       - id: server-stops-reading
         config: "as shutdown/server-stops-reading"
+        expect: {notes: "the line names {media:noise.mkv}"}
         notes: "the stream process is stuck in libshout meanwhile"
 
   - id: worker-stopped
@@ -1228,7 +1233,7 @@ scenarios:
         run: {signals: KILL}
         expect:
           exit: 1
-          log_contains: ["parser process ended by signal 9"]
+          log_contains: ["{dir}/fifo.xml: parser process ended by signal 9$"]
           server: "no connection"
           processes_left: none
           notes: "the pidfile is gone"
@@ -2600,6 +2605,23 @@ scenarios:
           processes_left: none
           notes: "1 s after the second stream has given up, the decoder still
             runs, and the intake has only closed the encoder's pipe"
+      - id: stream-dies
+        title: A crash ends everything, and the log names the stream and its
+          input
+        refs: ["multi-output story 16, part 16c"]
+        config: "three MP3 streams with encoders, of which only the second one
+          uses the second server"
+        files: {list.m3u: "{media:noise3.mp3}\n{media:noise14.mp3}\n"}
+        run: {signals: "SEGV to the second stream's process, 1 s into the second
+          track"}
+        expect:
+          exit: 1
+          duration: "at most 1 s after the signal"
+          log_count: {"process ended by signal": 1,
+            "stream: two: process ended by signal 11; last input: ": 1}
+          processes_left: none
+          notes: "the line names http://127.0.0.1:{port2}/two and the decoder or
+            encoder of the second track"
 
   - id: several-intakes
     title: Streams with different intakes are independent of each other
@@ -2789,6 +2811,20 @@ scenarios:
         expect:
           exit: 0
           log_count: {"stream: two: reconnect failed: giving up": 1}
+          processes_left: none
+      - id: intake-dies
+        refs: ["multi-output story 16, part 16c"]
+        config: "the first intake plays {media:tone60.ogg}, and the other one has
+          <type>program</type><filename>{dir}/prog.sh</filename>"
+        files: {prog.sh: "sleeps for 30 s"}
+        run: {signals: "SEGV to the other intake's process, once its program
+          runs and the first server has data"}
+        expect:
+          exit: 1
+          duration: "at most 1 s after the signal"
+          log_count: {"process ended by signal": 1}
+          log_contains: ["intake: Other: process ended by signal 11; last input:
+            playlist program {dir}/prog.sh$"]
           processes_left: none
       - id: both-read-stdin
         config: "one intake has <type>stdin</type>, the other one

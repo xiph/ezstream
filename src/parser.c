@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -124,7 +124,7 @@ parser_load(const char *path, int cfg_fd)
 		cfg_get_program_config_file(), NULL
 	};
 	struct child	 parser;
-	int		 ret, complete;
+	int		 ret, complete, status = 0;
 
 	ret = child_start(&parser, path, "parser", PARSER_OPTION, args,
 	    cfg_fd);
@@ -136,7 +136,12 @@ parser_load(const char *path, int cfg_fd)
 	complete = parser_receive_(&parser);
 	if (0 > complete)
 		child_kill(&parser);
-	else if (0 != child_end(&parser))
+	else
+		status = child_end(&parser);
+	if (0 > status)
+		log_error("%s: parser process ended by signal %d",
+		    cfg_get_program_config_file(), -status);
+	if (0 != status)
 		return (-1);
 	if (1 == complete)
 		return (0);

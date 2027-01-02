@@ -114,6 +114,8 @@ static int		 streamer_ended[2];
 static void	streamer_child_ended_(int);
 static void	streamer_handle_children_(void (*)(int));
 static void	streamer_find_intake_(struct streamer_programme *);
+static const char *
+		streamer_intake_name_(const struct streamer_programme *);
 static void	streamer_find_encoders_(struct streamer_programme *);
 static void	streamer_prepare_(struct streamer_programme *,
 		    const struct programme *);
@@ -156,7 +158,9 @@ static int	streamer_note_finish_(struct streamer_programme *, size_t,
 static int	streamer_obey_(struct streamer_programme *, size_t,
 		    struct imsg *);
 static int	streamer_read_(struct streamer_programme *, size_t);
-static int	streamer_end_child_(struct child *, int);
+static void	streamer_log_fault_(const struct streamer_programme *, size_t,
+		    const char *);
+static int	streamer_end_child_(struct streamer_programme *, size_t, int);
 static void	streamer_pass_signal_on_(const struct streamer_worker *);
 static void	streamer_collect_(struct streamer_programme *);
 static void	streamer_collect_all_(struct streamer_worker *);
@@ -215,6 +219,13 @@ streamer_find_intake_(struct streamer_programme *p)
 	p->is_live = NULL != s && cfg_is_live(s);
 }
 
+static const char *
+streamer_intake_name_(const struct streamer_programme *p)
+{
+	return (NULL != p->intake ? cfg_intake_get_name(p->intake) :
+	    CFG_DEFAULT);
+}
+
 static void
 streamer_find_encoders_(struct streamer_programme *p)
 {
@@ -247,7 +258,7 @@ streamer_prepare_(struct streamer_programme *p, const struct programme *named)
 	p->num_programs = STREAMER_ENCODER + num;
 	p->programs = xcalloc(p->num_programs, sizeof(*p->programs));
 	p->environment = process_environment_create(STREAMER_VARIABLE,
-	    NULL != p->intake ? cfg_intake_get_name(p->intake) : CFG_DEFAULT);
+	    streamer_intake_name_(p));
 	progress_start(&p->progress, p->num_children);
 }
 
@@ -810,13 +821,37 @@ streamer_collect_all_(struct streamer_worker *w)
 		streamer_collect_(&w->programmes[i]);
 }
 
-static int
-streamer_end_child_(struct child *c, int is_valid)
+static void
+streamer_log_fault_(const struct streamer_programme *p, size_t who,
+    const char *fault)
 {
-	if (is_valid)
-		return (child_end(c));
-	child_kill(c);
-	log_error("%s process sent an invalid message", c->name);
+	const int	 is_intake = STREAMER_INTAKE == who;
+	char		*input = progress_last_input(&p->progress, who);
+
+	log_error("%s: %s: process %s%s%s", is_intake ? "intake" : "stream",
+	    is_intake ? streamer_intake_name_(p) :
+	    p->streams[who - STREAMER_STREAM], fault,
+	    NULL != input ? "; last input: " : "", NULL != input ? input : "");
+	xfree(input);
+}
+
+static int
+streamer_end_child_(struct streamer_programme *p, size_t who, int is_valid)
+{
+	struct child	*const c = &p->children[who];
+	char		 fault[32];
+	int		 status;
+
+	if (!is_valid) {
+		child_kill(c);
+		streamer_log_fault_(p, who, "sent an invalid message");
+		return (1);
+	}
+	status = child_end(c);
+	if (0 <= status)
+		return (status);
+	(void)snprintf(fault, sizeof(fault), "ended by signal %d", -status);
+	streamer_log_fault_(p, who, fault);
 
 	return (1);
 }
@@ -937,7 +972,7 @@ streamer_receive_(struct streamer_programme *p)
 		if (0 < ret)
 			continue;
 		progress_note_end(&p->progress, i);
-		status = streamer_end_child_(&p->children[i], 0 == ret);
+		status = streamer_end_child_(p, i, 0 == ret);
 		p->fds[i].fd = -1;
 		p->num_left--;
 	}

@@ -33,6 +33,9 @@ struct progress_wait {
 	char		*held;
 	long long	 held_ms;
 	int		 is_held_late;
+
+	char		*last_input;
+	char		*previous_input;
 };
 
 /* The last entry is the wait for the next track, while no process waits. */
@@ -50,6 +53,7 @@ int	progress_receive(struct progress *, size_t, struct imsg *);
 void	progress_note_end(struct progress *, size_t);
 int	progress_timeout(const struct progress *);
 void	progress_check(struct progress *);
+char *	progress_last_input(const struct progress *, size_t);
 void	progress_stop(struct progress *);
 
 #endif /* EZ_PROGRESS_H */

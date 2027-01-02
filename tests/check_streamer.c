@@ -81,7 +81,14 @@
 #define DECODING	"intake: 6: running command: cat '" TRACK "'\n"
 #define RUNNING 	DECODING "intake: 6: running command: "
 #define NOTE_INTAKE	"cat >/dev/null; printf %s $EZSTREAM_INTAKE"
-#define INVALID 	"worker: 3: intake process sent an invalid message\n"
+#define INTAKE(fault)	"worker: 3: intake: " CFG_DEFAULT ": process " \
+			    fault "\n"
+#define STREAM(name, fault) \
+			"worker: 3: stream: " name ": process " fault "\n"
+#define SIGNAL		"ended by signal 9"
+#define NO_MESSAGE	"sent an invalid message"
+#define INPUT		"; last input: file y, file x"
+#define INVALID 	INTAKE(NO_MESSAGE)
 #define NOT_DONE(name)	"worker: 4: stream: " name ": not done after 8" \
 			    " seconds; ending without it\n"
 #define OUTLASTED	NOT_DONE("default") "other intake: 3: outlasted it\n"
@@ -1024,6 +1031,11 @@ stand_in_(int argc, char *argv[])
 	query = &programs.kinds[STREAMER_QUERY];
 	if (0 == strcmp(what, "obey"))
 		return (obey_(requested));
+	if (0 == strncmp(what, "reads ", 6)) {
+		progress_report(&worker, 0, "file ", "x");
+		progress_report(&worker, 0, "file ", "y");
+		what = &what[6];
+	}
 	if (0 == strcmp(what, "peers")) {
 		if (STREAMER_INTAKE == requested)
 			report_peers_();
@@ -1458,6 +1470,8 @@ START_TEST(test_streamer_two_end)
 	expect_both_end_("exit 0", "exit 0", 0, "");
 	expect_both_end_("wait", "exit 4", 4, "");
 	expect_both_end_("exit 5", "wait", 5, "");
+	expect_both_end_("wait", "raise 9", 1,
+	    "worker: 3: intake: other: process " SIGNAL "\n");
 
 	streamer_libc.clock_gettime = clock_simulated_;
 	streamer_libc.poll = poll_simulated_;
@@ -1510,10 +1524,7 @@ END_TEST
 
 START_TEST(test_streamer_dies)
 {
-	const char	expected[] =
-			    "worker: 3: intake process ended by signal 9\n";
-	const char	streams[] =
-			    "worker: 3: stream process ended by signal 9\n";
+	const char	expected[] = INTAKE(SIGNAL);
 	const size_t	len = 1000000;
 	char		*format;
 
@@ -1528,9 +1539,20 @@ START_TEST(test_streamer_dies)
 	expect_end_("raise early", 1, expected);
 
 	stream_does_("raise 9");
-	expect_end_("wait", 1, streams);
+	expect_end_("wait", 1, STREAM(CFG_DEFAULT, SIGNAL));
 	stream_does_("raise early");
-	expect_end_("wait", 1, streams);
+	expect_end_("wait", 1, STREAM(CFG_DEFAULT, SIGNAL));
+}
+END_TEST
+
+START_TEST(test_streamer_dies_reading)
+{
+	expect_end_("reads raise 9", 1, INTAKE(SIGNAL INPUT));
+	expect_end_("reads exit 4", 4, "");
+
+	num_streams = 2;
+	ck_assert_int_eq(setenv(SECOND_ENV, "reads raise 9", 1), 0);
+	expect_end_("wait", 1, STREAM("second", SIGNAL INPUT));
 }
 END_TEST
 
@@ -1697,22 +1719,18 @@ START_TEST(test_streamer_invalid)
 {
 	expect_end_("noise", 1, INVALID);
 	stream_does_("noise");
-	expect_end_("wait", 1,
-	    "worker: 3: stream process sent an invalid message\n");
+	expect_end_("wait", 1, STREAM(CFG_DEFAULT, NO_MESSAGE));
 	configure_("cat");
 	stream_does_("request valid");
-	expect_end_("wait", 1,
-	    "worker: 3: stream process sent an invalid message\n");
+	expect_end_("wait", 1, STREAM(CFG_DEFAULT, NO_MESSAGE));
 	stream_does_("request waits");
-	expect_end_("wait", 1,
-	    "worker: 3: stream process sent an invalid message\n");
+	expect_end_("wait", 1, STREAM(CFG_DEFAULT, NO_MESSAGE));
 	stream_does_("");
 	expect_end_("request waits", 1, INVALID);
 
 	num_streams = 2;
 	ck_assert_int_eq(setenv(SECOND_ENV, "request valid", 1), 0);
-	expect_end_("wait", 1,
-	    "worker: 3: stream process sent an invalid message\n");
+	expect_end_("wait", 1, STREAM("second", NO_MESSAGE));
 }
 END_TEST
 
@@ -2536,22 +2554,20 @@ static const struct {
 	int		 who;
 	const char	*order;
 	int		 status;
-	const char	*logged;
+	const char	*fault;
 } ends[] = {
-	{ 0, "exit 0", 0, "" },
-	{ 1, "exit 0", 0, "" },
-	{ 2, "exit 0", 0, "" },
-	{ 0, "exit 4", 4, "" },
-	{ 0, "raise", 1, "worker: 3: intake process ended by signal 9\n" },
-	{ 0, "noise", 1, INVALID },
-	{ 1, "exit 5", 5, "" },
-	{ 1, "raise", 1, "worker: 3: stream process ended by signal 9\n" },
-	{ 1, "noise", 1,
-	    "worker: 3: stream process sent an invalid message\n" },
-	{ 2, "exit 6", 6, "" },
-	{ 2, "raise", 1, "worker: 3: stream process ended by signal 9\n" },
-	{ 2, "noise", 1,
-	    "worker: 3: stream process sent an invalid message\n" }
+	{ 0, "exit 0", 0, NULL },
+	{ 1, "exit 0", 0, NULL },
+	{ 2, "exit 0", 0, NULL },
+	{ 0, "exit 4", 4, NULL },
+	{ 0, "raise", 1, SIGNAL },
+	{ 0, "noise", 1, NO_MESSAGE },
+	{ 1, "exit 5", 5, NULL },
+	{ 1, "raise", 1, SIGNAL },
+	{ 1, "noise", 1, NO_MESSAGE },
+	{ 2, "exit 6", 6, NULL },
+	{ 2, "raise", 1, SIGNAL },
+	{ 2, "noise", 1, NO_MESSAGE }
 };
 
 static const char *const	waits[NUM_PROCESSES] = {
@@ -2598,6 +2614,7 @@ static struct {
 	int		 num_signals;
 	int		 all_killed;
 	int		 failures[2];	/* in ends */
+	char		 logged[2][128];
 	int		 num_failures;
 
 	/* First ezstream's own processes, and then the programs. */
@@ -2765,6 +2782,30 @@ model_ask_(int owner, int kind, int is_tags)
 	model_wait_for_reply_();
 }
 
+static void
+model_expect_failure_(const struct model_programme *p, int end)
+{
+	const char	*const intakes[] = { CFG_DEFAULT, "other" };
+	const int	 who = ends[end].who;
+	const int	 number = (int)(p - model.programmes);
+	const int	 noise_hides_input = 0 < model.at_once &&
+			    0 == strcmp(ends[end].order, "noise");
+	const int	 has_input = model.is_waiting[p->first + who] &&
+			    !noise_hides_input;
+	char		*const line = model.logged[model.num_failures];
+
+	line[0] = '\0';
+	if (NULL != ends[end].fault)
+		(void)snprintf(line, sizeof(model.logged[0]),
+		    "worker: 3: %s: %s: process %s%s%s%s\n",
+		    0 == who ? "intake" : "stream",
+		    0 == who ? intakes[number] : stream_names[number + who - 1],
+		    ends[end].fault, has_input ? "; last input: " : "",
+		    has_input ? waits[p->first + who] : "",
+		    has_input ? ", server" : "");
+	model.failures[model.num_failures++] = end;
+}
+
 /* The numbers of these events are in the order of what ends. */
 static void
 model_end_process_(const struct model_programme *p, int end)
@@ -2780,7 +2821,7 @@ model_end_process_(const struct model_programme *p, int end)
 		model_wait_(model.pids[who]);
 	model.is_alive[who] = 0;
 	if (0 != ends[end].status)
-		model.failures[model.num_failures++] = end;
+		model_expect_failure_(p, end);
 }
 
 /* A program that is just being started has it open, too. */
@@ -3161,7 +3202,7 @@ model_is_right_(int ret, const char *logged)
 		return (1);
 	for (i = 0; i < model.num_failures; i++) {
 		if (ends[model.failures[i]].status == ret &&
-		    0 == strcmp(ends[model.failures[i]].logged, logged))
+		    0 == strcmp(model.logged[i], logged))
 			return (1);
 	}
 
@@ -3528,6 +3569,7 @@ add_others_(TCase *tc_streamer)
 	tcase_add_test(tc_streamer, test_streamer_signals);
 	tcase_add_test(tc_streamer, test_streamer_signal_lost);
 	tcase_add_test(tc_streamer, test_streamer_dies);
+	tcase_add_test(tc_streamer, test_streamer_dies_reading);
 	tcase_add_test(tc_streamer, test_streamer_status);
 	tcase_add_test(tc_streamer, test_streamer_poll_fails);
 	tcase_add_test(tc_streamer, test_streamer_finished);

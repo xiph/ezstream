@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026        Moritz Grimm <mgrimm@mrsserver.net>
+ * Copyright (C) 2026 - 2027 Moritz Grimm <mgrimm@mrsserver.net>
  *
  * Permission to use, copy, modify, and distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -102,7 +102,6 @@ child_start(struct child *c, const char *path, const char *name,
 		return (-1);
 	}
 
-	c->name = name;
 	c->pid = started.pid;
 	child_open(&c->channel, started.channel);
 
@@ -138,9 +137,8 @@ child_end(struct child *c)
 	/* Asked to end, e.g. by killall(1), before its parent is. */
 	if (SIGTERM == WTERMSIG(status) || SIGINT == WTERMSIG(status))
 		(void)raise(WTERMSIG(status));
-	log_error("%s process ended by signal %d", c->name, WTERMSIG(status));
 
-	return (1);
+	return (-WTERMSIG(status));
 }
 
 void
