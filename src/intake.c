@@ -205,6 +205,7 @@ static int	intake_has_stream_(const struct intake *);
 static void	intake_skip_(struct intake_stream *);
 static void	intake_note_absence_(struct intake_stream *);
 static void	intake_note_failure_(struct intake_stream *);
+static void	intake_note_loss_(struct intake_stream *);
 static void	intake_take_signal_(struct intake *, int);
 static enum intake_result
 		intake_take_signals_(struct intake *);
@@ -217,6 +218,7 @@ static void	intake_note_playing_(struct intake *);
 static void	intake_stop_waiting_for_(struct intake *, size_t);
 static void	intake_end_hold_up_(struct intake *, size_t);
 static int	intake_note_answer_(struct intake *, size_t, struct imsg *);
+static void	intake_forget_stream_(struct intake *, size_t);
 static enum intake_result
 		intake_receive_(struct intake *, size_t);
 static enum intake_result
@@ -476,6 +478,15 @@ intake_note_failure_(struct intake_stream *stream)
 }
 
 static void
+intake_note_loss_(struct intake_stream *stream)
+{
+	stream->is_connected = 0;
+	stream->track.needs_raw_audio = 0;
+	stream->track.was_lost = 1;
+	stream->failed_since = 0;
+}
+
+static void
 intake_take_signal_(struct intake *s, int sig)
 {
 	size_t	i;
@@ -613,10 +624,7 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		s->track.has_failed = 1;
 		break;
 	case SENDER_LOST:
-		stream->is_connected = 0;
-		stream->track.needs_raw_audio = 0;
-		stream->track.was_lost = 1;
-		stream->failed_since = 0;
+		intake_note_loss_(stream);
 		intake_note_absence_(stream);
 		break;
 	default:
@@ -633,7 +641,24 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 	return (0);
 }
 
-/* A stream gives up only without a connection, so any other end is a fault. */
+static void
+intake_forget_stream_(struct intake *s, size_t i)
+{
+	struct intake_stream	*const stream = &s->streams[i];
+
+	stream->has_gone = 1;
+	intake_note_loss_(stream);
+	stream->has_track = 0;
+	intake_close_(&stream->track.encoder_input);
+	relay_drop(&s->relay, i);
+	if (stream->is_waited_for) {
+		stream->track.ends_at = INTAKE_END_UNKNOWN;
+		intake_stop_waiting_for_(s, i);
+	}
+	if (!intake_can_go_on_(s))
+		s->next_start = 0;
+}
+
 static enum intake_result
 intake_receive_(struct intake *s, size_t i)
 {
@@ -642,11 +667,13 @@ intake_receive_(struct intake *s, size_t i)
 	struct imsg		 msg;
 	int			 ret;
 
+	if (stream->has_gone)
+		return (INTAKE_OK);
 	ret = imsgbuf_read(channel);
 	if (0 == ret || (0 > ret && ECONNRESET == errno)) {
-		stream->has_gone = 1;
-		return (s->is_ending || (!stream->is_connected &&
-		    intake_has_stream_(s)) ? INTAKE_OK : INTAKE_PEER_GONE);
+		intake_forget_stream_(s, i);
+		return (s->is_ending || intake_has_stream_(s) ? INTAKE_OK :
+		    INTAKE_PEER_GONE);
 	}
 	while (0 < ret && 1 == imsgbuf_get(channel, &msg)) {
 		if (0 > intake_note_answer_(s, i, &msg))
@@ -1892,6 +1919,8 @@ intake_stream_(struct intake *s, const char *filename)
 	start = s->track.start = intake_start_time_(s);
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
+		if (stream->has_gone)
+			intake_close_(&stream->track.fd);
 		if (0 > stream->track.fd && !s->copies_stdin)
 			continue;
 		if (0 > intake_start_(s, stream, start)) {
@@ -1899,6 +1928,9 @@ intake_stream_(struct intake *s, const char *filename)
 			return (INTAKE_OK);
 		}
 	}
+	intake_note_playing_(s);
+	if (intake_is_over_(s))
+		return (INTAKE_OK);
 	intake_log_track_(s, filename);
 	s->track.has_started = 1;
 	s->track.began_at = intake_now_();
@@ -2358,8 +2390,7 @@ intake_walk_(struct intake *s)
 static int
 intake_has_rest_(const struct intake_stream *stream)
 {
-	return (intake_is_left_out_(stream) && !stream->is_skipped &&
-	    !stream->has_gone);
+	return (intake_is_left_out_(stream) && !stream->is_skipped);
 }
 
 static enum intake_result
