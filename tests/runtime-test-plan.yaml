@@ -2359,6 +2359,49 @@ scenarios:
           notes: "nobody can tell that the last piece is complete, so the second
             stream has been silent for more than 9 s"
           processes_left: none
+      - id: encoder-hangs-within-track
+        config: {format: "MP3, for both streams and encoders"}
+        files:
+          list.m3u: "{media:tone10.ogg}\n{media:tone4.ogg}\n"
+          dec.sh: "writes 14 s of silence with 192 kHz and 24 bit for the first
+            track, and 4 s for the second one"
+          enc.sh: "runs lame. The second stream's only gets 1 s of the first
+            track, then reads nothing more and sleeps for 60 s"
+        expect:
+          exit: 0
+          log_count: {"stream: two: encoder hangs or is too slow: .*/enc.sh two": 1,
+            "stream: two: waiting for the next track: its encoder has failed": 1,
+            "going on without it": 0,
+            "running command: .*/enc.sh two": 2}
+          server: "the first receives as much as in a control run at the same
+            time, without a pause of 3 s. The second one receives about 1 s of
+            the first track, and the second one in sync with the first server"
+          notes: "8 MiB of this raw audio last for 7.3 s, and an encoder may be
+            8 s late"
+          processes_left: none
+      - id: encoder-too-slow
+        config: "as encoder-hangs-within-track"
+        files:
+          list.m3u: "as in encoder-hangs-within-track"
+          dec.sh: "as in encoder-hangs-within-track"
+          enc.sh: "as in encoder-hangs-within-track, but the second stream's
+            reads the first track at a tenth of its speed"
+        expect: "as in encoder-hangs-within-track"
+      - id: encoder-hangs-alone
+        files:
+          list.m3u: "{media:tone10.ogg}\n{media:tone4.ogg}\n"
+          dec.sh: "as in longer-stream"
+          enc.sh: "writes the file that its input names. The first stream's
+            writes only 8000 bytes of the first one, and then sleeps for 60 s"
+        run: {second_server: "drops its connection after 8000 bytes"}
+        expect:
+          exit: 0
+          log_count: {"stream: two: waiting for the next track: no track has been played to its end yet": 1,
+            "stream: default: encoder hangs or is too slow: .*/enc.sh one": 1,
+            "cutting the rest of its track": 0}
+          server: "both receive exactly the second track on another connection,
+            in sync. It begins less than 18.5 s after the first one"
+          processes_left: none
       - id: all-kinds
         config:
           format: Matroska

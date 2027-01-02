@@ -485,8 +485,10 @@ read_due_(struct imsg *msg)
 {
 	long long	ms;
 
+	if (SENDER_SHORT == imsg_get_type(msg))
+		return;
 	if (SENDER_NOT_CONNECTED >= imsg_get_type(msg) ||
-	    SENDER_ON_TIME <= imsg_get_type(msg)) {
+	    SENDER_ON_TIME == imsg_get_type(msg)) {
 		ck_assert_uint_eq(imsg_get_len(msg), 0);
 		return;
 	}
@@ -497,17 +499,35 @@ read_due_(struct imsg *msg)
 }
 
 static void
+note_short_(struct imsg *msg)
+{
+	long long	ms;
+	long		left;
+
+	ck_assert_uint_eq(imsg_get_id(msg), 0);
+	ck_assert_int_eq(imsg_get_data(msg, &ms, sizeof(ms)), 0);
+	left = (long)(ms - 100000) - script_now();
+	if (0 == ms)
+		script_note("< short");
+	else if (0 > left)
+		script_note("< short since %ld", -left);
+	else
+		script_note("< short for %ld", left);
+}
+
+static void
 note_answer_(struct imsg *msg)
 {
 	const char	*answer = answers[imsg_get_type(msg)];
 
-	if (0 == imsg_get_id(msg))
+	if (SENDER_SHORT == imsg_get_type(msg))
+		note_short_(msg);
+	else if (0 == imsg_get_id(msg))
 		script_note("< %s", answer);
-	else if (SENDER_ENDED == imsg_get_type(msg))
+	else {
+		ck_assert_uint_eq(imsg_get_type(msg), SENDER_ENDED);
 		script_note("< %s, played", answer);
-	else
-		script_note("< %s for %u", answer,
-		    (unsigned int)imsg_get_id(msg));
+	}
 }
 
 static void
@@ -1139,9 +1159,9 @@ START_TEST(test_sender_on_time)
 	    "1000 send 4096 a\n1500 > skip\n1500 < ended\n"
 	    "1500 > hang-up\n1500 close\n1500 log 6: exiting\n");
 	expect_(without_audio, 0, CONNECTED "0 > live 4096\n"
-	    "0 send 4096 a\n1500 > ask\n1500 < short\n1500 > more 100\n"
-	    "1500 > ask\n1500 < short\n1500 > more 3996\n1500 > cut\n"
-	    "1500 send 4096 a\n"
+	    "0 send 4096 a\n1500 > ask\n1500 < short since 500\n"
+	    "1500 > more 100\n1500 > ask\n1500 < short since 500\n"
+	    "1500 > more 3996\n1500 > cut\n1500 send 4096 a\n"
 	    "1500 < ended\n1500 > hang-up\n1500 close\n"
 	    "1500 log 6: exiting\n");
 	expect_(early_without, 0, CONNECTED "0 > live 0\n100 > ask\n"

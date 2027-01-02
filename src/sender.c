@@ -831,12 +831,10 @@ sender_is_on_time_(struct pollfd *fds, int timeout)
 static void
 sender_answer_(struct sender *s, int timeout)
 {
-	const long long left = s->due - sender_now_();
-
 	s->is_asked = 0;
 	if (0 > timeout)
-		child_send(s->channel, SENDER_SHORT,
-		    0 < left ? (uint32_t)left : 0, -1, NULL, 0);
+		child_send(s->channel, SENDER_SHORT, 0, -1, &s->due,
+		    sizeof(s->due));
 	else
 		child_send(s->channel, SENDER_ON_TIME, 0, -1, NULL, 0);
 }

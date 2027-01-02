@@ -123,6 +123,8 @@ static struct {
 	int		 is_stuck;
 	int		 is_blocked;
 	int		 encoder_stops;
+	int		 is_dry;
+	long long	 dry_since;
 	long long	 due;
 	int		 raw_input;
 	int		 num_read;
@@ -175,6 +177,7 @@ static int			 raw_output;
 static int			 raw_burst;
 static char			 raw_letter;
 static int			 num_written;
+static int			 num_relayed;
 static size_t			 step_left;
 static int			 hides_raw_audio;
 static int			 leaves_job;
@@ -466,6 +469,8 @@ read_much_(int fd, void *buf, size_t len)
 {
 	const ssize_t	n = read(fd, buf, 1);
 
+	num_relayed += 1 == n;
+
 	return (1 == n ? (ssize_t)len : n);
 }
 
@@ -536,7 +541,7 @@ start_decoder_(void)
 	ck_assert_int_eq(pipe(fds), 0);
 	raw_output = fds[1];
 	raw_letter = 'z' == raw_letter ? 'a' : (char)(raw_letter + 1);
-	num_written = 0;
+	num_written = num_relayed = 0;
 	step_left = 0;
 	for (i = 0; i < num_streams; i++)
 		streams[i].num_read = 0;
@@ -795,11 +800,11 @@ answer_(size_t i, uint32_t type, size_t len)
 }
 
 static void
-answer_short_(size_t i, uint32_t ms)
+answer_short_(size_t i, long long due)
 {
 	streams[i].is_stuck = 0;
-	script_int_eq(imsg_compose(&streams[i].peer, SENDER_SHORT, ms, 0, -1,
-	    NULL, 0), 1);
+	script_int_eq(imsg_compose(&streams[i].peer, SENDER_SHORT, 0, 0, -1,
+	    &due, sizeof(due)), 1);
 	script_int_eq(imsgbuf_flush(&streams[i].peer), 0);
 }
 
@@ -896,9 +901,16 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strcmp(what, "on time"))
 		answer_(i, SENDER_ON_TIME, 0);
 	else if (0 == strcmp(what, "short"))
-		answer_short_(i, 0);
+		answer_short_(i, CLOCK_MS + script_now());
 	else if (0 == strncmp(what, "short for ", 10))
-		answer_short_(i, (uint32_t)atol(&what[10]));
+		answer_short_(i, CLOCK_MS + script_now() + atol(&what[10]));
+	else if (0 == strcmp(what, "short somehow"))
+		answer_(i, SENDER_SHORT, 0);
+	else if (0 == strcmp(what, "runs dry")) {
+		streams[i].is_dry = 1;
+		streams[i].dry_since = is_live ? 0 : CLOCK_MS + script_now();
+	} else if (0 == strcmp(what, "recovers"))
+		streams[i].is_dry = 0;
 	else if (0 == strcmp(what, "ended somehow"))
 		answer_(i, SENDER_ENDED, 0);
 	else if (0 == strcmp(what, "damaged"))
@@ -1098,7 +1110,10 @@ note_message_(size_t i, struct imsg *msg)
 		break;
 	case SENDER_ASK:
 		if ((is_live || 1 < num_streams) && !streams[i].is_stuck) {
-			answer_(i, SENDER_ON_TIME, 0);
+			if (streams[i].is_dry)
+				answer_short_(i, streams[i].dry_since);
+			else
+				answer_(i, SENDER_ON_TIME, 0);
 			break;
 		}
 		script_note("%s< ask", marks[i]);
@@ -1246,7 +1261,7 @@ open_stream_(size_t i, struct streamer_peer *peer)
 	streams[i].deaf = 0;
 	streams[i].num_filled = 0;
 	streams[i].is_stuck = streams[i].encoder_stops = 0;
-	streams[i].is_blocked = 0;
+	streams[i].is_blocked = streams[i].is_dry = 0;
 	streams[i].due = 0;
 	streams[i].raw_input = -1;
 	streams[i].num_encoders = 0;
@@ -3186,6 +3201,10 @@ START_TEST(test_intake_invalid)
 	steps[1].what = "ended somehow";
 	expect_(steps, 1, START TRACK(0, "   1/2   ", "a")
 	    "0 > ended somehow\n"
+	    "0 log 3: the stream process sent an invalid message\n");
+	steps[1].what = "short somehow";
+	expect_(steps, 1, START TRACK(0, "   1/2   ", "a")
+	    "0 > short somehow\n"
 	    "0 log 3: the stream process sent an invalid message\n");
 	steps[1].what = "damaged";
 	expect_(steps, 1, START TRACK(0, "   1/2   ", "a") "0 > damaged\n"
@@ -5938,6 +5957,307 @@ START_TEST(test_intake_kinds_late_next_to_another)
 }
 END_TEST
 
+#define HANGS(mark, name) \
+			" log 4: stream: " name ": encoder hangs or is too" \
+			    " slow: " mark "encoder\n"
+
+START_TEST(test_intake_streams_encoder_hangs)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "5000", "runs dry" },
+		{ "5000", "decoder writes" },
+		{ "skip 2", "2 ended empty" },
+		{ "9000", "recovers" },
+		{ "9000", "2 recovers" },
+		{ "9000", "2 encoder reads" },
+		{ "14000", "decoder closes" },
+		{ "15000", "ended at 15000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	each_track[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "5000", "runs dry" },
+		{ "skip 2", "2 ended empty" },
+		{ "14000", "decoder closes" },
+		{ "15000", "ended at 15000" },
+		{ "15000", "2 runs dry" },
+		{ "15010", "decoder writes" },
+		{ "30000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_much_raw_audio_();
+	write_list_("ab");
+	is_lasting = 1;
+	expect_(steps, 0, START2 LASTING2(0, "   1/2   ", "a", 0)
+	    "10 > 2 encoder stops\n10 > 2 runs dry\n"
+	    "20 > decoder writes\n" GETS(20, "a")
+	    "5000 > runs dry\n5000 > decoder writes\n"
+	    "8600" HANGS("2 ", "second") FED2(8600) "8600 2 < skip\n"
+	    "8600 > 2 ended empty\n8600" WAITS "its encoder has failed\n"
+	    GETS(8600, "a") "9000 > recovers\n9000 > 2 recovers\n"
+	    "9000 > 2 encoder reads\n14000 > decoder closes\n" FED(14000)
+	    "15000 > ended at 15000\n" RATE(15000, "1677722", "15.0")
+	    RETURNS2(15000, "   2/2   ", "b", 15000, "6.4")
+	    "15000 > hang-up\n" FED(15000) FED2(15000));
+
+	write_list_("abc");
+	run_through_(each_track);
+	expect_part_("\n8600" HANGS("2 ", "second"));
+	expect_part_("\n23500" HANGS("2 ", "second"));
+	ck_assert_int_eq(count_("hangs or is too slow"), 2);
+}
+END_TEST
+
+START_TEST(test_intake_streams_encoder_slow)
+{
+	const struct script_step	recovers[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "5000", "runs dry" },
+		{ "8450", "2 recovers" },
+		{ "8510", "2 runs dry" },
+		{ "20000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	less_late[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "5000", "runs dry" },
+		{ "8450", "2 runs dry" },
+		{ "20000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	exactly[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "20", "decoder writes" },
+		{ "100", "2 runs dry" },
+		{ "101", "runs dry" },
+		{ "20000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	not_held_up[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "30000", "2 encoder reads" },
+		{ "30000", "runs dry" },
+		{ "60000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_much_raw_audio_();
+	write_list_("a");
+	is_lasting = 1;
+	run_through_(recovers);
+	expect_part_("\n17100" HANGS("2 ", "second"));
+	ck_assert_int_eq(count_("hangs or is too slow"), 1);
+	run_through_(less_late);
+	expect_part_("\n17000" HANGS("2 ", "second"));
+	ck_assert_int_eq(count_("hangs or is too slow"), 1);
+	run_through_(exactly);
+	expect_part_("\n8600" HANGS("2 ", "second"));
+	run_through_(not_held_up);
+	expect_nowhere_("hangs or is too slow");
+	expect_nowhere_("2 < skip");
+}
+END_TEST
+
+START_TEST(test_intake_streams_encoder_or_server)
+{
+	const struct script_step	server[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "9450", "2 stuck" },
+		{ "9950", "runs dry" },
+		{ "12000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	encoder[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "9450", "2 stuck" },
+		{ "9850", "runs dry" },
+		{ "12000", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	both[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "10", "encoder stops" },
+		{ "10", "runs dry" },
+		{ "10", "2 encoder stops" },
+		{ "10", "2 runs dry" },
+		{ "20", "decoder writes" },
+		{ "5000", "3 runs dry" },
+		{ "12000", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	use_much_raw_audio_();
+	write_list_("a");
+	is_lasting = 1;
+	run_through_(server);
+	expect_part_("\n10000" LATE("second"));
+	expect_nowhere_("hangs or is too slow");
+	run_through_(encoder);
+	expect_part_("\n9900" HANGS("2 ", "second"));
+	expect_nowhere_("going on without it");
+
+	use_streams_(3);
+	run_through_(both);
+	expect_part_("\n8600" HANGS("", CFG_DEFAULT));
+	expect_part_("\n8600" HANGS("2 ", "second"));
+}
+END_TEST
+
+START_TEST(test_intake_streams_encoder_hangs_at_end)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "2 runs dry" },
+		{ "14000", "decoder closes" },
+		{ "15000", "ended at 15000" },
+		{ "skip 2", "2 ended empty" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(2);
+	write_list_("ab");
+	is_lasting = 1;
+	run_through_(steps);
+	expect_part_("\n23000" CUT("second"));
+	expect_nowhere_("hangs or is too slow");
+}
+END_TEST
+
+START_TEST(test_intake_streams_server_late_after_end)
+{
+	const struct script_step	steps[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "0", "3 connected" },
+		{ "1000", "3 lost" },
+		{ "2000", "3 connected" },
+		{ "2900", "decoder closes" },
+		{ "3000", "ended at 3000" },
+		{ "10750", "2 stuck" },
+		{ "10850", "lost" },
+		{ "skip 2", "2 ended empty" },
+		{ "12000", "2 hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_streams_(3);
+	write_list_("ab");
+	is_lasting = 1;
+	run_through_(steps);
+	expect_part_("\n10800 2 < ask\n10850 > lost\n11000" CUT("second"));
+	expect_nowhere_("hangs or is too slow");
+}
+END_TEST
+
+START_TEST(test_intake_kinds_encoder_hangs_alone)
+{
+	const struct script_step	hangs[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "8001", "2 connected" },
+		{ "11050", "runs dry" },
+		{ "skip", "ended empty" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+	const struct script_step	catches_up[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "8001", "2 connected" },
+		{ "11050", "runs dry" },
+		{ "60000", "ended at 60000" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_(_i ? "fc" : "rc");
+	is_lasting = _i;
+	write_list_("ab");
+	run_through_(hangs);
+	expect_part_("\n27200" HANGS("", CFG_DEFAULT));
+	expect_part_("\n27200 < skip\n");
+	expect_nowhere_(CUT(CFG_DEFAULT));
+	expect_part_("\n27200 2 < track [   2/2   ] ");
+
+	write_list_("a");
+	run_through_(catches_up);
+	expect_nowhere_("hangs or is too slow");
+	expect_nowhere_("< skip");
+
+	use_pick_("a", 0);
+	run_through_(catches_up);
+	expect_nowhere_("hangs or is too slow");
+	ck_assert_int_eq(count_(" pick\n"), 2);
+	use_pick_("ab", 0);
+	run_through_(hangs);
+	expect_part_("\n27200 pick\n27200" HANGS("", CFG_DEFAULT));
+}
+END_TEST
+
+START_TEST(test_intake_kinds_no_encoder_hangs)
+{
+	const struct script_step	copy[] = {
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "1000", "2 lost" },
+		{ "8001", "2 connected" },
+		{ "11050", "runs dry" },
+		{ "60000", "ended at 60000" },
+		{ "60000", "2 ended at 60000" },
+		{ "track 2", "hang-up" },
+		{ NULL, NULL }
+	};
+
+	use_kinds_("cr");
+	write_list_("ab");
+	run_through_(copy);
+	expect_nowhere_("hangs or is too slow");
+	expect_nowhere_("< skip");
+	expect_part_("\n60000 2 < track [   2/2   ] ");
+}
+END_TEST
+
 START_TEST(test_intake_kinds_no_decoder)
 {
 	const struct script_step	steps[] = {
@@ -7580,6 +7900,14 @@ START_TEST(test_intake_live_encoder_fails)
 		{ "30000", "hang-up" },
 		{ NULL, NULL }
 	};
+	const struct script_step	next_to_short[] = {
+		{ "0", "2 encoder fails" },
+		{ "0", "connected" },
+		{ "0", "2 connected" },
+		{ "10", "runs dry" },
+		{ "30000", "hang-up" },
+		{ NULL, NULL }
+	};
 
 	use_live_("ff");
 	hides_raw_audio = 1;
@@ -7612,6 +7940,10 @@ START_TEST(test_intake_live_encoder_fails)
 	expect_part_("\n16100 2 encode -\n");
 	expect_part_("\n24100" BACK("24.0"));
 	ck_assert_int_eq(count_(" 2 encode -\n"), 5);
+
+	run_through_(next_to_short);
+	expect_nowhere_(" log 4: stream: " CFG_DEFAULT);
+	expect_nowhere_(" < skip");
 }
 END_TEST
 
@@ -8252,6 +8584,8 @@ static struct {
 		long	 through_at;
 		int	 is_left_out;
 		long	 blocks_since;
+		long	 hangs_since;
+		long	 goes_on_at;
 		int	 must_skip;
 		long	 skip_at;
 		int	 has_crashed;
@@ -8318,8 +8652,12 @@ static const struct {
 	{ "2 encoder crashes", "2 ended", 1500 },
 	{ "busy", "free", 10000 },
 	{ "2 lost", "2 hang-up", 5000 },
-	{ "2 lost", "2 connected, worker slow", 1000 }
+	{ "2 lost", "2 connected, worker slow", 1000 },
+	{ "encoder hangs", "encoder goes on", 20000 },
+	{ "2 encoder hangs", "2 encoder goes on", 20000 }
 };
+
+#define NUM_EVENTS	((int)(sizeof(events) / sizeof(events[0])))
 
 static const struct {
 	const char	*type;
@@ -8342,16 +8680,17 @@ static const struct {
 	{ "playlist", LIST, 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0, 0, 1 },
-	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 0, 0, 2 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, NULL, "ff", 15, 9000, 0, 0, 0, 0, 3 },
-	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 1, 0, 0, 0, 3 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 1, 0, 0, 0, 2 },
 	{ "playlist", LIST, 1, NULL, "ff", 16, 0, 0, 1, 0, 0, 3 },
 	{ "playlist", LIST, 1, NULL, "cf", 16, 0, 0, 1, 0, 0, 1 },
 	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
-	{ "program", "/some/pick", 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 1 },
+	{ "program", "/some/pick", 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 3 },
 	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 4 },
 	{ "playlist", LIST, 1, NULL, "fc", 15, 0, 0, 0, 0, 0, 4 },
-	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200, 1 }
+	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200, 1 },
+	{ "playlist", LIST, 1, NULL, "ff", NUM_EVENTS, 0, 1, 0, 0, 0, 2 }
 };
 
 static const struct {
@@ -8515,6 +8854,13 @@ model_waited_ms_(size_t i)
 	return (0 > since ? -1 : script_now() - since);
 }
 
+static long
+model_hangs_ms_(size_t i)
+{
+	return (0 > model.streams[i].hangs_since || model.streams[i].is_busy ?
+	    0 : script_now() - model.streams[i].hangs_since);
+}
+
 static void
 model_note_held_up_(void)
 {
@@ -8524,7 +8870,7 @@ model_note_held_up_(void)
 	for (i = 0; i < num_streams; i++) {
 		num_playing += model_is_waited_for_(i);
 		num_busy += model_is_waited_for_(i) &&
-		    0 < model_late_ms_(i);
+		    (0 < model_late_ms_(i) || LAG_MS <= model_hangs_ms_(i));
 		num_waiting += model.streams[i].is_connected &&
 		    !model.streams[i].is_left_out && !model_is_waited_for_(i);
 	}
@@ -8535,13 +8881,16 @@ model_note_held_up_(void)
 }
 
 static long
+model_lagging_since_(long since)
+{
+	return (0 > since ? 0 : script_now() - since);
+}
+
+static long
 model_lagging_ms_(size_t i)
 {
-	if (model_is_fed_(i))
-		return (model_late_ms_(i));
-
-	return (0 > model.held_up_since ? 0 :
-	    script_now() - model.held_up_since);
+	return (model_is_fed_(i) ? model_late_ms_(i) :
+	    model_lagging_since_(model.held_up_since));
 }
 
 static void
@@ -8601,7 +8950,9 @@ model_note_blocking_(void)
 	for (other = 0; other < num_streams; other++)
 		is_short |= model.streams[other].has_input &&
 		    !model.streams[other].is_busy &&
-		    0 <= streams[other].raw_input;
+		    0 <= streams[other].raw_input &&
+		    (0 > model.streams[other].hangs_since ||
+		    streams[other].num_read == num_relayed);
 	for (i = 0; i < num_streams; i++) {
 		if (!is_short || !model_is_full_(i))
 			model.streams[i].blocks_since = -1;
@@ -8625,6 +8976,44 @@ model_leave_out_(const char *name)
 	model.streams[i].is_left_out = 1;
 	model.streams[i].must_play = 0;
 	model_note_next_();
+}
+
+static void
+model_give_up_encoder_(const char *name)
+{
+	size_t	i = 0;
+
+	while (0 != strcmp(name, stream_names[i]))
+		i++;
+	if (script_now() > model.streams[i].goes_on_at + ASK_MS + 2 &&
+	    (LAG_MS + SYNC_MS > model_hangs_ms_(i) ||
+	    (0 > model.streams[i].blocks_since &&
+	    LAG_MS > model_lagging_since_(model.held_up_since))))
+		model.mistake = "an encoder was given up that isn't late";
+	model.streams[i].is_away = 1;
+	model.streams[i].is_left_out = 1;
+	model.streams[i].must_play = 0;
+	model_note_next_();
+}
+
+static void
+model_check_hanging_(void)
+{
+	const long	grace = 2 * (ASK_MS + 2);
+	size_t		i;
+
+	for (i = 0; i < num_streams; i++) {
+		if (!model_is_waited_for_(i) || model.is_skipped ||
+		    LAG_MS + SYNC_MS + grace >= model_hangs_ms_(i) ||
+		    SYNC_MS + grace >=
+		    script_now() - model.streams[i].free_since)
+			continue;
+		if (grace < model_lagging_since_(model.streams[i].blocks_since))
+			model.mistake = "the others wait for an encoder";
+		else if (LAG_MS + grace <
+		    model_lagging_since_(model.held_up_since))
+			model.mistake = "the track waits for an encoder";
+	}
 }
 
 static void
@@ -8737,6 +9126,8 @@ model_log_(int priority, const char *fmt, va_list ap)
 		model_cut_(va_arg(ap, const char *));
 	if (0 == strcmp(fmt, "stream: %s: late; going on without it"))
 		model_leave_out_(va_arg(ap, const char *));
+	if (0 == strcmp(fmt, "stream: %s: encoder hangs or is too slow: %s"))
+		model_give_up_encoder_(va_arg(ap, const char *));
 	if (0 == strncmp(fmt, "HUP signal received", 19) ||
 	    (0 == strncmp(fmt, "USR1 signal received", 20) &&
 	    !cfg_intake_reads_stdin(intake))) {
@@ -8809,6 +9200,13 @@ model_note_next_(void)
 }
 
 static void
+model_stop_encoder_(size_t i)
+{
+	streams[i].encoder_stops = 0 <= model.streams[i].hangs_since ||
+	    (model.streams[i].is_busy && setups[pair_setup].has_much_audio);
+}
+
+static void
 model_end_track_(size_t i, uint32_t answer)
 {
 	const int	is_old = model.streams[i].is_left_out;
@@ -8818,6 +9216,8 @@ model_end_track_(size_t i, uint32_t answer)
 	model.streams[i].must_skip = 0;
 	model.streams[i].has_crashed = 0;
 	model.streams[i].is_left_out = 0;
+	model.streams[i].hangs_since = -1;
+	model_stop_encoder_(i);
 	if (SENDER_ENDED == answer && 1 < num_streams)
 		streams[i].due = CLOCK_MS + script_now() + 40 - 30 * (int)i;
 	if (setups[pair_setup].knows_rate && FIRST_MS == script_now())
@@ -8916,7 +9316,8 @@ model_act_as_stream_(size_t i, const char *what)
 		if (model.is_skipped)
 			model_note_waiting_();
 	} else if (0 == strcmp(what, "ended") || 0 == strcmp(what, "lost")) {
-		if (!model.streams[i].has_input || model.streams[i].is_busy)
+		if (!model.streams[i].has_input || model.streams[i].is_busy ||
+		    ('e' == what[0] && 0 <= model.streams[i].hangs_since))
 			return (1);
 		if ('l' == what[0]) {
 			model.streams[i].is_connected = 0;
@@ -8934,21 +9335,34 @@ model_act_as_stream_(size_t i, const char *what)
 			model.streams[i].busy_since = script_now();
 		model.streams[i].is_busy = 1;
 		stop_reading_(i);
-		streams[i].encoder_stops = setups[pair_setup].has_much_audio;
+		model_stop_encoder_(i);
 	} else if (0 == strcmp(what, "free")) {
 		model_check_late_(i);
 		model.streams[i].is_busy = 0;
 		model.streams[i].free_since = script_now();
 		read_again_(i);
-		streams[i].encoder_stops = 0;
+		model_stop_encoder_(i);
 		model.streams[i].skip_at = script_now();
 		model_look_();
 	} else if (0 == strcmp(what, "encoder crashes")) {
 		if (0 > streams[i].raw_input)
 			return (1);
 		model.streams[i].has_crashed = 1;
-		model.streams[i].num_before = num_written;
+		model.streams[i].num_before =
+		    0 > model.streams[i].hangs_since ? num_written :
+		    streams[i].num_read;
+		model.streams[i].hangs_since = -1;
+		model_stop_encoder_(i);
 		(void)act_as_stream_(i, "encoder closes");
+	} else if (0 == strcmp(what, "encoder hangs") ||
+	    0 == strcmp(what, "encoder goes on")) {
+		if (!model.streams[i].has_input || 0 > streams[i].raw_input)
+			return (1);
+		if (0 <= model.streams[i].hangs_since)
+			model.streams[i].goes_on_at = script_now();
+		model.streams[i].hangs_since = 'h' == what[8] ? script_now() :
+		    -1;
+		model_stop_encoder_(i);
 	} else
 		return (0);
 
@@ -9150,10 +9564,16 @@ model_look_at_stream_(size_t i)
 				    0);
 				model_take_title_(i, ibuf_data(&data),
 				    ibuf_size(&data));
-			} else if (SENDER_ASK == imsg_get_type(&msg))
-				answer_(i, setups[pair_setup].has_much_audio &&
-				    !model.streams[i].has_crashed ?
-				    SENDER_SHORT : SENDER_ON_TIME, 0);
+			} else if (SENDER_ASK == imsg_get_type(&msg) &&
+			    0 <= model.streams[i].hangs_since)
+				answer_short_(i, CLOCK_MS +
+				    model.streams[i].hangs_since);
+			else if (SENDER_ASK == imsg_get_type(&msg) &&
+			    setups[pair_setup].has_much_audio &&
+			    !model.streams[i].has_crashed)
+				answer_short_(i, CLOCK_MS + script_now());
+			else if (SENDER_ASK == imsg_get_type(&msg))
+				answer_(i, SENDER_ON_TIME, 0);
 			else if (SENDER_SKIP == imsg_get_type(&msg)) {
 				if (script_now() != model.streams[i].skip_at &&
 				    !model.streams[i].is_left_out)
@@ -9187,6 +9607,7 @@ model_look_(void)
 	model_check_joins_();
 	model_check_picks_();
 	model_check_rest_();
+	model_check_hanging_();
 }
 
 static const struct script	 model_end = {
@@ -9261,6 +9682,7 @@ try_pair_(int num, int first, int second, long late_ms)
 	model.num_late_starts = num_late_starts;
 	model.stream_waits_since = model.next_picked_at = -1;
 	model.streams[0].blocks_since = model.streams[1].blocks_since = -1;
+	model.streams[0].hangs_since = model.streams[1].hangs_since = -1;
 	model.letter = '`';
 	model.num_queries = model.num_tracks = -1;
 	picks = "abcdefghij";
@@ -9302,6 +9724,8 @@ pair_matters_(int first, int second)
 	if (0 < setups[pair_setup].first_waits_at &&
 	    CFG_INTAKE_PROGRAM != cfg_intake_get_type(intake))
 		return (pair_has_("HUP", first, second));
+	if (NUM_EVENTS == setups[pair_setup].num_events)
+		return (pair_has_("hangs", first, second));
 
 	return ((is_busy || !setups[pair_setup].has_much_audio) &&
 	    (is_busy || pair_has_("lost", first, second) ||
@@ -9848,6 +10272,14 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_kinds_late_alone);
 	tcase_add_test(tc_intake, test_intake_kinds_slow_start);
 	tcase_add_test(tc_intake, test_intake_kinds_late_next_to_another);
+	tcase_add_test(tc_intake, test_intake_streams_encoder_hangs);
+	tcase_add_test(tc_intake, test_intake_streams_encoder_slow);
+	tcase_add_test(tc_intake, test_intake_streams_encoder_or_server);
+	tcase_add_test(tc_intake, test_intake_streams_encoder_hangs_at_end);
+	tcase_add_test(tc_intake, test_intake_streams_server_late_after_end);
+	tcase_add_loop_test(tc_intake, test_intake_kinds_encoder_hangs_alone,
+	    0, 2);
+	tcase_add_test(tc_intake, test_intake_kinds_no_encoder_hangs);
 	tcase_add_test(tc_intake, test_intake_kinds_no_decoder);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails);
 	tcase_add_test(tc_intake, test_intake_kinds_encoder_fails_once);

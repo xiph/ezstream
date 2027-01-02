@@ -41,8 +41,8 @@ struct imsgbuf;
  * the rest of a frame. With an ID of 0, it keeps its connection.
  *
  * SENDER_ASK is answered once: with SENDER_ON_TIME as soon as no audio is
- * overdue, or with SENDER_SHORT if there is none to send. The ID of
- * SENDER_SHORT tells in how many ms the next piece is due.
+ * overdue, or with SENDER_SHORT if there is none to send. SENDER_SHORT says
+ * when the next piece is due, like the answers to SENDER_TRACK.
  */
 enum sender_msg {
 	SENDER_TRACK,

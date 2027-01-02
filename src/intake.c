@@ -129,6 +129,7 @@ struct intake_stream {
 	int		 is_waited_for;
 	int		 is_skipped;
 	long long	 asked_at;
+	long long	 encoder_late_since;
 	int		 needs_title;
 
 	long long	 away_since;
@@ -215,6 +216,7 @@ static unsigned long long
 static void	intake_extend_lead_(struct intake *, size_t);
 static void	intake_note_playing_(struct intake *);
 static void	intake_stop_waiting_for_(struct intake *, size_t);
+static void	intake_note_short_(struct intake_stream *, long long);
 static void	intake_end_hold_up_(struct intake *, size_t);
 static int	intake_note_answer_(struct intake *, size_t, struct imsg *);
 static enum intake_result
@@ -230,7 +232,9 @@ static enum intake_result
 static long long
 		intake_waits_since_(const struct intake *);
 static int	intake_ms_until_question_(const struct intake *);
+static void	intake_leave_out_(struct intake *, size_t);
 static void	intake_go_on_without_(struct intake *, size_t);
+static void	intake_give_up_encoder_(struct intake *, size_t);
 static int	intake_is_program_(const struct intake *);
 static int	intake_is_followed_(const struct intake *);
 static int	intake_can_look_(const struct intake *);
@@ -563,19 +567,35 @@ intake_stop_waiting_for_(struct intake *s, size_t i)
 }
 
 static void
+intake_note_short_(struct intake_stream *stream, long long due)
+{
+	const long long now = intake_now_();
+
+	stream->asked_at = 0;
+	if (NULL == stream->encoder || 0 == due ||
+	    now - STREAMER_LAG_S * 1000 < due)
+		stream->encoder_late_since = 0;
+	else if (0 == stream->encoder_late_since)
+		stream->encoder_late_since = now;
+}
+
+static void
 intake_end_hold_up_(struct intake *s, size_t i)
 {
-	const long long 	 since = intake_now_() - INTAKE_SYNC_MS;
-	struct intake_stream	*stream;
-	size_t			 by;
+	const long long 		 since = intake_now_() - INTAKE_SYNC_MS;
+	const struct intake_stream	*stream;
+	size_t				 by;
 
 	for (by = 0; by < s->num_streams; by++) {
 		stream = &s->streams[by];
-		if (0 == stream->asked_at || since < stream->asked_at ||
-		    !relay_is_held_up(&s->relay, i, by))
+		if (!relay_is_held_up(&s->relay, i, by))
 			continue;
-		intake_go_on_without_(s, by);
-		intake_skip_(stream);
+		if (0 != stream->asked_at && since >= stream->asked_at) {
+			intake_go_on_without_(s, by);
+			intake_skip_(&s->streams[by]);
+		} else if (0 != stream->encoder_late_since &&
+		    since >= stream->encoder_late_since)
+			intake_give_up_encoder_(s, by);
 	}
 }
 
@@ -593,11 +613,13 @@ intake_note_answer_(struct intake *s, size_t i, struct imsg *msg)
 		intake_note_absence_(stream);
 		return (0);
 	case SENDER_ON_TIME:
-		stream->asked_at = 0;
+		stream->asked_at = stream->encoder_late_since = 0;
 		return (0);
 	case SENDER_SHORT:
-		stream->asked_at = 0;
-		if (INTAKE_NEED_MS > imsg_get_id(msg))
+		if (0 > imsg_get_data(msg, &due, sizeof(due)))
+			return (-1);
+		intake_note_short_(stream, due);
+		if (intake_now_() + INTAKE_NEED_MS > due)
 			intake_extend_lead_(s, i);
 		intake_end_hold_up_(s, i);
 		return (0);
@@ -818,6 +840,15 @@ intake_ms_until_question_(const struct intake *s)
 }
 
 static void
+intake_leave_out_(struct intake *s, size_t i)
+{
+	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
+	s->streams[i].track.ends_at = INTAKE_END_UNKNOWN;
+	intake_note_absence_(&s->streams[i]);
+	intake_stop_waiting_for_(s, i);
+}
+
+static void
 intake_go_on_without_(struct intake *s, size_t i)
 {
 	if (s->is_live)
@@ -826,10 +857,18 @@ intake_go_on_without_(struct intake *s, size_t i)
 	else
 		log_warning("stream: %s: late; going on without it",
 		    s->streams[i].name);
-	program_forget(&s->programs.kinds[STREAMER_ENCODER + i]);
-	s->streams[i].track.ends_at = INTAKE_END_UNKNOWN;
-	intake_note_absence_(&s->streams[i]);
-	intake_stop_waiting_for_(s, i);
+	intake_leave_out_(s, i);
+}
+
+static void
+intake_give_up_encoder_(struct intake *s, size_t i)
+{
+	log_warning("stream: %s: encoder hangs or is too slow: %s",
+	    s->streams[i].name,
+	    s->programs.kinds[STREAMER_ENCODER + i].command);
+	s->streams[i].track.has_no_encoder = 1;
+	intake_leave_out_(s, i);
+	intake_skip_(&s->streams[i]);
 }
 
 static int
@@ -865,7 +904,8 @@ intake_is_held_up_(const struct intake *s)
 
 	for (i = 0; i < s->num_streams; i++) {
 		stream = &s->streams[i];
-		if (stream->is_waited_for && 0 == stream->asked_at)
+		if (stream->is_waited_for && 0 == stream->asked_at &&
+		    0 == stream->encoder_late_since)
 			return (0);
 		num_late += stream->is_waited_for;
 		num_waiting += stream->is_connected && !stream->has_track;
@@ -921,6 +961,9 @@ intake_question_(struct intake *s)
 		    (must_cut || intake_gets_raw_audio_(stream))) {
 			intake_go_on_without_(s, i);
 			intake_skip_(stream);
+		} else if (must_cut && since > s->last_question_at &&
+		    0 != stream->encoder_late_since) {
+			intake_give_up_encoder_(s, i);
 		} else if (must_cut && !stream->is_skipped) {
 			intake_cut_(s, i);
 		} else if (0 == stream->asked_at) {
@@ -1807,7 +1850,7 @@ intake_start_(struct intake *s, struct intake_stream *stream, long long start)
 	stream->has_track = 1;
 	stream->is_waited_for = 1;
 	stream->needs_title = 0;
-	stream->asked_at = 0;
+	stream->asked_at = stream->encoder_late_since = 0;
 	stream->is_skipped = 0;
 
 	return (0);
