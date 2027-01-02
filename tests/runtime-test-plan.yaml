@@ -2573,6 +2573,33 @@ scenarios:
           server: "the first one receives exactly both tracks. Its data begins
             at most 2 s after the log says that it is connected"
           processes_left: none
+      - id: stream-gives-up-next-to-copy
+        config: "as rejoin-next-to-copy, but the second server has
+          <reconnect_attempts>1</reconnect_attempts>"
+        files: {list.m3u:
+          "{media:tone10.ogg}\n{media:tone60.ogg}\n{media:tone4.ogg}\n"}
+        run: {second_server: "goes away 1 s into the second track",
+          signals: "USR1 once the decoder has been looked at"}
+        expect:
+          exit: 1
+          log_count: {"streaming: ": 3, "running command: oggdec": 2,
+            "stream: vorbis: reconnect failed: giving up": 1}
+          server: "the first receives all of the third track"
+          processes_left: none
+          notes: "at most 1 s after the second stream has given up, the decoder
+            has ended, and the intake has closed its pipe and the encoder's"
+      - id: stream-gives-up-next-to-encoder
+        config: "as stream-gives-up-next-to-copy, but the first stream has an
+          encoder, too"
+        files: "as in stream-gives-up-next-to-copy"
+        run: "as in stream-gives-up-next-to-copy"
+        expect:
+          exit: 1
+          log_count: {"streaming: ": 3, "running command: oggdec": 3}
+          server: "the first receives all of the third track"
+          processes_left: none
+          notes: "1 s after the second stream has given up, the decoder still
+            runs, and the intake has only closed the encoder's pipe"
 
   - id: several-intakes
     title: Streams with different intakes are independent of each other
