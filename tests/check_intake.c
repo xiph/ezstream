@@ -904,11 +904,8 @@ act_as_stream_(size_t i, const char *what)
 	else if (0 == strcmp(what, "damaged"))
 		ck_assert_int_eq((int)write(streams[i].peer.fd, no_size,
 		    sizeof(no_size)), (int)sizeof(no_size));
-	else if (0 == strcmp(what, "1 hang-up") ||
-	    (0 < i && 0 == strcmp(what, "hang-up")))
-		hang_up_one_(i);
 	else if (0 == strcmp(what, "hang-up"))
-		hang_up_();
+		hang_up_one_(i);
 	else if (0 == strcmp(what, "stuck"))
 		streams[i].is_stuck = 1;
 	else if (0 == strcmp(what, "blocked") || 0 == strcmp(what, "unblocked"))
@@ -3679,12 +3676,12 @@ START_TEST(test_intake_streams_start)
 	const struct script_step	three[] = {
 		{ "1000", "3 connected" },
 		{ "8000", "2 connected" },
-		{ "track 3", "hang-up" },
+		{ "track 3", "3 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	alone[] = {
 		{ "1000", "2 connected" },
-		{ "track 2", "hang-up" },
+		{ "track 2", "2 hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -3768,7 +3765,7 @@ START_TEST(test_intake_streams_lost)
 		{ "5000", "2 connected" },
 		{ "6000", "decoder closes" },
 		{ "7000", "ended at 7100" },
-		{ "track 2", "hang-up" },
+		{ "track 2", "2 hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -3785,7 +3782,7 @@ START_TEST(test_intake_streams_lost)
 	    "5000 > 2 connected\n5000" WAITS UNKNOWN
 	    "6000 > decoder closes\n" FED(6000) "7000 > ended at 7100\n"
 	    RETURNS2(7000, "   3/3   ", "c", 7100, "6.0")
-	    "7000 > hang-up\n" FED(7000) FED2(7000));
+	    "7000 > 2 hang-up\n" FED(7000) FED2(7000));
 }
 END_TEST
 
@@ -3800,7 +3797,7 @@ START_TEST(test_intake_streams_all_lost)
 		{ "5000", "sleeps" },
 		{ "8000", "2 connected" },
 		{ "track 2", "connected" },
-		{ "9000", "hang-up" },
+		{ "9000", "2 hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -3814,7 +3811,7 @@ START_TEST(test_intake_streams_all_lost)
 	    NAMED(8000, "b") FED2(8000)
 	    STARTS(8000, "2 ", "   2/2   ", "b", 8000)
 	    "8000 > connected\n8000 log 4: stream: " CFG_DEFAULT
-	    ": waiting for the next track: " UNKNOWN "9000 > hang-up\n");
+	    ": waiting for the next track: " UNKNOWN "9000 > 2 hang-up\n");
 }
 END_TEST
 
@@ -4449,7 +4446,7 @@ START_TEST(test_intake_streams_none_left)
 		{ "track", "nothing" },
 		{ "5000", "lost" },
 		{ "7000", "2 ended at 4000" },
-		{ "track 2", "hang-up" },
+		{ "track 2", "2 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	back[] = {
@@ -4928,7 +4925,7 @@ START_TEST(test_intake_streams_gone)
 		{ "0", "connected" },
 		{ "0", "2 connected" },
 		{ "1000", "lost" },
-		{ "2000", "1 hang-up" },
+		{ "2000", "hang-up" },
 		{ "4000", "2 ended at 4100" },
 		{ "track 2", "2 ended at 9100" },
 		{ NULL, NULL }
@@ -4996,7 +4993,7 @@ START_TEST(test_intake_streams_gone_at_start)
 	};
 	const struct script_step	first[] = {
 		{ "0", "not connected" },
-		{ "5000", "1 hang-up" },
+		{ "5000", "hang-up" },
 		{ "30000", "2 connected" },
 		{ "track 2", "2 ended at 31000" },
 		{ NULL, NULL }
@@ -5016,196 +5013,6 @@ START_TEST(test_intake_streams_gone_at_start)
 	run_through_(three);
 	expect_part_("\n5000 > 2 hang-up\n9000" MISSING("third")
 	    UNTAGGED(9000, "a"));
-}
-END_TEST
-
-START_TEST(test_intake_streams_crash)
-{
-	const struct script_step	steps[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "1000", "2 hang-up" },
-		{ "3000", "decoder closes" },
-		{ "4000", "ended at 4100" },
-		{ "8000", "decoder closes" },
-		{ "9000", "ended at 9100" },
-		{ NULL, NULL }
-	};
-	const struct script_step	first[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "1000", "1 hang-up" },
-		{ "4000", "2 ended at 4100" },
-		{ "track 2", "2 ended at 9100" },
-		{ NULL, NULL }
-	};
-	const struct script_step	through[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "3500", "2 ended at 4050" },
-		{ "3800", "2 hang-up" },
-		{ "4000", "ended at 4100" },
-		{ "track", "ended at 9100" },
-		{ NULL, NULL }
-	};
-	const struct script_step	none_left[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "1000", "1 hang-up" },
-		{ "2000", "2 hang-up" },
-		{ NULL, NULL }
-	};
-	const struct script_step	none_plays[] = {
-		{ "0", "connected" },
-		{ "10000", "ended at 10100" },
-		{ "11000", "2 connected" },
-		{ "12000", "1 hang-up" },
-		{ "track 2", "2 ended at 16000" },
-		{ NULL, NULL }
-	};
-
-	use_streams_(2);
-	write_list_("ab");
-	is_lasting = 1;
-	expect_(steps, 0, START2 LASTING2(0, "   1/2   ", "a", 0)
-	    "1000 > 2 hang-up\n" FED2(1000)
-	    "3000 > decoder closes\n" FED(3000) "4000 > ended at 4100\n"
-	    UNTAGGED(4000, "b") DECODE(4000, PREFIX "b")
-	    ENCODE(4000, PREFIX "b") GETS(4000, "b") NAMED(4000, "b")
-	    STARTS(4000, "", "   2/2   ", "b", 4100)
-	    "8000 > decoder closes\n" FED(8000) "9000 > ended at 9100\n");
-	ck_assert_int_eq(finished_status, 0);
-	run_through_(first);
-	expect_part_("\n1000 > 1 hang-up\n" FED(1000) "4000 > 2 ended");
-	expect_part_("\n4000 2 < track [   2/2   ] " PREFIX "b e at 4100\n");
-	ck_assert_int_eq(finished_status, 0);
-	run_through_(through);
-	expect_part_("\n4000 < track [   2/2   ] " PREFIX "b e at 4050\n");
-
-	run_through_(none_left);
-	expect_part_("\n1000 > 1 hang-up\n" FED(1000) "2000 > 2 hang-up\n"
-	    FED2(2000));
-	ck_assert_int_eq(finished_status, -1);
-	write_list_("abc");
-	run_through_(none_plays);
-	expect_part_("\n12000 > 1 hang-up\n" FED(12000) UNTAGGED(12000, "c"));
-	expect_part_("\n12000 2 < track [   3/3   ] " PREFIX
-	    "c e at 12000\n");
-	ck_assert_int_eq(finished_status, 0);
-}
-END_TEST
-
-START_TEST(test_intake_streams_crash_left_out)
-{
-	const struct script_step	steps[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "3950", "2 stuck" },
-		{ "4000", "ended at 4100" },
-		{ "7000", "2 hang-up" },
-		{ "9000", "ended at 9100" },
-		{ "track", "ended at 14100" },
-		{ NULL, NULL }
-	};
-	const struct script_step	rest[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "3950", "2 stuck" },
-		{ "4000", "ended at 4100" },
-		{ "7000", "2 hang-up" },
-		{ NULL, NULL }
-	};
-
-	use_streams_(2);
-	write_list_("abc");
-	run_through_(steps);
-	expect_part_("\n4500" LATE("second") RATE(4500, "1", "4.1")
-	    "4500 2 < skip\n" UNTAGGED(4500, "b"));
-	expect_part_("\n7000 > 2 hang-up\n9000 > ended at 9100\n"
-	    UNTAGGED(9000, "c"));
-	expect_part_("\n9000 < track [   3/3   ] " PREFIX "c e at 9100\n"
-	    "9000 > ended at 14100\n");
-	ck_assert_int_eq(count_("late; going on"), 1);
-	ck_assert_int_eq(count_("2 < skip"), 1);
-	ck_assert_int_eq(finished_status, 0);
-
-	write_list_("a");
-	run_through_(rest);
-	expect_part_("\n4500 < end\n7000 > 2 hang-up\n");
-	ck_assert_int_eq(script_now(), 7000);
-	ck_assert_int_eq(finished_status, 0);
-}
-END_TEST
-
-START_TEST(test_intake_streams_crash_before_start)
-{
-	const struct script_step	steps[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "100", "continues" },
-		{ "4000", "ended at 4100" },
-		{ "4000", "2 ended at 4100" },
-		{ "5000", "2 hang-up" },
-		{ "6000", "continues" },
-		{ "9000", "ended at 9100" },
-		{ NULL, NULL }
-	};
-	const struct script_step	alone[] = {
-		{ "0", "2 connected" },
-		{ "8100", "continues" },
-		{ "9000", "2 ended at 9100" },
-		{ "10000", "2 hang-up" },
-		{ "11000", "continues" },
-		{ "30000", "connected" },
-		{ "31000", "continues" },
-		{ "track", "ended at 35000" },
-		{ NULL, NULL }
-	};
-
-	use_streams_(2);
-	write_list_("ab");
-	is_lasting = 1;
-	stops_after = STREAMER_DECODER;
-	run_through_(steps);
-	expect_part_("\n6000 > continues\n6000 encode " PREFIX "b\n"
-	    GETS(6000, "b"));
-	expect_part_("\n" NAMED(6000, "b")
-	    STARTS(6000, "", "   2/2   ", "b", 4100));
-	ck_assert_int_eq(count_(" 2 encode "), 1);
-	stops_after = STREAMER_ENCODER;
-	run_through_(steps);
-	expect_part_("\n6000 > continues\n6000 2 encode ");
-	expect_part_("\n" FED2(6000));
-	expect_part_("\n" NAMED(6000, "b")
-	    STARTS(6000, "", "   2/2   ", "b", 4100));
-	ck_assert_int_eq(count_(" 2 < track "), 1);
-
-	write_list_("abc");
-	stops_after = STREAMER_DECODER;
-	run_through_(alone);
-	expect_part_("\n10000 > 2 hang-up\n11000 > continues\n11000 2 encode ");
-	expect_part_("\n30000 > connected\n" UNTAGGED(30000, "c"));
-	expect_part_("\n31000 < track [   3/3   ] " PREFIX
-	    "c e at 31000\n");
-	ck_assert_int_eq(count_("streaming: "), 2);
-}
-END_TEST
-
-START_TEST(test_intake_streams_crash_then_errors)
-{
-	const struct script_step	steps[] = {
-		{ "0", "connected" }, { "0", "2 connected" },
-		{ "0", "2 hang-up" },
-		EMPTY, EMPTY, EMPTY, EMPTY, EMPTY,
-		{ "track", "control ends" },
-		{ NULL, NULL }
-	};
-
-	use_("file", FILE_A, "no");
-	log_set_verbosity(1);
-	num_streams = 2;
-	ck_assert_int_eq(run_(steps), 0);
-	expect_starts_("0 0 0 1000 2000 3000 ");
 }
 END_TEST
 
@@ -7363,7 +7170,7 @@ START_TEST(test_intake_streams_join_ends)
 		{ "36000", "lost" },
 		{ "79000", "decoder closes" },
 		{ "80000", "2 ended at 79900" },
-		{ "track 2", "hang-up" },
+		{ "track 2", "2 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	two[] = {
@@ -7379,7 +7186,7 @@ START_TEST(test_intake_streams_join_ends)
 		{ "79000", "decoder closes" },
 		{ "80000", "3 ended at 80100" },
 		{ "80000", "2 ended at 79900" },
-		{ "track 3", "hang-up" },
+		{ "track 3", "3 hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -7428,7 +7235,7 @@ START_TEST(test_intake_streams_join_next_track)
 		{ "45000", "lost" },
 		{ "89000", "decoder closes" },
 		{ "90100", "2 ended at 90100" },
-		{ "track 2", "hang-up" },
+		{ "track 2", "2 hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -7936,6 +7743,7 @@ START_TEST(test_intake_live_encoders_write_nothing)
 		{ "15000", "2 encoder ends" },
 		{ "15000", "2 ended empty" },
 		{ "end 2", "hang-up" },
+		{ "0", "2 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	other_plays[] = {
@@ -7948,6 +7756,7 @@ START_TEST(test_intake_live_encoders_write_nothing)
 		{ "14000", "2 encoder ends" },
 		{ "14000", "2 ended empty" },
 		{ "30000", "hang-up" },
+		{ "30000", "2 hang-up" },
 		{ NULL, NULL }
 	};
 
@@ -8015,6 +7824,7 @@ START_TEST(test_intake_live_no_encoder_works_for_two)
 		{ "1000", "encoder fails" },
 		{ "6000", "2 ended empty" },
 		{ "end 2", "hang-up" },
+		{ "0", "2 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	other_away[] = {
@@ -8023,6 +7833,7 @@ START_TEST(test_intake_live_no_encoder_works_for_two)
 		{ "0", "2 connected" },
 		{ "3000", "2 lost" },
 		{ "60000", "hang-up" },
+		{ "60000", "2 hang-up" },
 		{ NULL, NULL }
 	};
 	const struct script_step	other_gone[] = {
@@ -8073,44 +7884,6 @@ START_TEST(test_intake_live_gone)
 	    "9000 encoder gets a\n");
 	ck_assert_int_eq(count_(" 2 encode -\n"), 1);
 	ck_assert_int_eq(finished_status, 0);
-}
-END_TEST
-
-START_TEST(test_intake_live_crash)
-{
-	const struct script_step	steps[] = {
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "3000", "2 hang-up" },
-		{ "4000", "decoder writes" },
-		{ "60000", "input ends" },
-		{ "60000", "decoder ends" },
-		{ "60000", "encoder ends" },
-		{ "60100", "ended empty" },
-		{ NULL, NULL }
-	};
-	const struct script_step	none_works[] = {
-		{ "0", "encoder fails" },
-		{ "0", "connected" },
-		{ "0", "2 connected" },
-		{ "5000", "2 encoder ends" },
-		{ "5000", "2 ended empty" },
-		{ "7000", "2 hang-up" },
-		{ "end", "hang-up" },
-		{ NULL, NULL }
-	};
-
-	use_live_("ff");
-	run_through_(steps);
-	expect_part_("\n3000 > 2 hang-up\n" FED2(3000)
-	    "4000 > decoder writes\n4000 encoder gets a\n");
-	ck_assert_int_eq(count_(" 2 encode -\n"), 1);
-	ck_assert_int_eq(finished_status, 0);
-
-	hides_raw_audio = 1;
-	ck_assert_int_eq(run_(none_works), GAVE_UP);
-	expect_part_("\n7000 > 2 hang-up\n");
-	expect_part_("\n10000" NONE_WORKS "10000 < end\n");
 }
 END_TEST
 
@@ -8388,7 +8161,7 @@ START_TEST(test_intake_streams_give_up)
 	const struct script_step	first[] = {
 		{ "0", "connected" },
 		{ "0", "2 connected" },
-		{ "end 2", "1 hang-up" },
+		{ "end 2", "hang-up" },
 		{ "2000", "2 hang-up" },
 		{ NULL, NULL }
 	};
@@ -8413,7 +8186,7 @@ START_TEST(test_intake_streams_give_up)
 	use_streams_(2);
 	write_list_("");
 	expect_(steps, GAVE_UP, NOTHING2 "0 > 2 hang-up\n2000 > hang-up\n");
-	expect_(first, GAVE_UP, NOTHING2 "0 > 1 hang-up\n2000 > 2 hang-up\n");
+	expect_(first, GAVE_UP, NOTHING2 "0 > hang-up\n2000 > 2 hang-up\n");
 	expect_(asked, GAVE_UP, NOTHING2 "0 > control ends\n");
 	write_list_("ab");
 	ck_assert_int_eq(run_(late), GAVE_UP);
@@ -8442,7 +8215,7 @@ START_TEST(test_intake_streams_end_unread)
 		{ "11000", "no list" },
 		{ "11000", "HUP" },
 		{ "12000", "ended at 12000" },
-		{ "end", "1 hang-up" },
+		{ "end", "hang-up" },
 		{ "15000", "2 hang-up" },
 		{ NULL, NULL }
 	};
@@ -8459,7 +8232,7 @@ START_TEST(test_intake_streams_end_unread)
 	ck_assert_int_eq(run_(gives_up), GAVE_UP);
 	ck_assert_uint_eq(most_waiting, 2);
 	ck_assert_ptr_ne(strstr(script_trace(), "No such file or directory\n"
-	    "12000 < end\n12000 > 1 hang-up\n15000 > 2 hang-up\n"), NULL);
+	    "12000 < end\n12000 > hang-up\n15000 > 2 hang-up\n"), NULL);
 }
 END_TEST
 
@@ -8545,7 +8318,6 @@ static const struct {
 	{ "2 encoder crashes", "2 ended", 1500 },
 	{ "busy", "free", 10000 },
 	{ "2 lost", "2 hang-up", 5000 },
-	{ "2 crashes", NULL, 0 },
 	{ "2 lost", "2 connected, worker slow", 1000 }
 };
 
@@ -8570,15 +8342,15 @@ static const struct {
 	{ "playlist", LIST, 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, "2", NULL, 8, 0, 0, 0, 0, 0, 1 },
 	{ "playlist", LIST, 1, NULL, "f", 9, 0, 0, 0, 0, 0, 1 },
-	{ "playlist", LIST, 1, NULL, "ff", 16, 0, 0, 0, 0, 0, 2 },
-	{ "playlist", LIST, 1, NULL, "ff", 16, 9000, 0, 0, 0, 0, 3 },
-	{ "playlist", LIST, 1, NULL, "ff", 16, 0, 1, 0, 0, 0, 3 },
-	{ "playlist", LIST, 1, NULL, "ff", 17, 0, 0, 1, 0, 0, 3 },
-	{ "playlist", LIST, 1, NULL, "cf", 17, 0, 0, 1, 0, 0, 1 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 0, 0, 2 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 9000, 0, 0, 0, 0, 3 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 1, 0, 0, 0, 3 },
+	{ "playlist", LIST, 1, NULL, "ff", 16, 0, 0, 1, 0, 0, 3 },
+	{ "playlist", LIST, 1, NULL, "cf", 16, 0, 0, 1, 0, 0, 1 },
 	{ "program", "/some/pick", 1, NULL, NULL, 8, 0, 0, 0, 0, 0, 1 },
-	{ "program", "/some/pick", 1, NULL, "ff", 16, 0, 0, 0, 4500, 0, 1 },
-	{ "playlist", LIST, 1, NULL, "ff", 16, 0, 0, 0, 4500, 0, 4 },
-	{ "playlist", LIST, 1, NULL, "fc", 16, 0, 0, 0, 0, 0, 4 },
+	{ "program", "/some/pick", 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 1 },
+	{ "playlist", LIST, 1, NULL, "ff", 15, 0, 0, 0, 4500, 0, 4 },
+	{ "playlist", LIST, 1, NULL, "fc", 15, 0, 0, 0, 0, 0, 4 },
 	{ "playlist", LIST, 0, NULL, NULL, 6, 0, 0, 0, 0, 1200, 1 }
 };
 
@@ -9115,25 +8887,6 @@ model_end_encoder_(size_t i)
 		model.num_early++;
 }
 
-static void
-model_crash_(size_t i)
-{
-	const int	was_playing = model.streams[i].has_input &&
-			    !model.streams[i].is_left_out;
-
-	memset(&model.streams[i], 0, sizeof(model.streams[i]));
-	model.streams[i].has_gone = model.all_connected = 1;
-	model.streams[i].num_encoders = streams[i].num_encoders;
-	model.streams[i].blocks_since = -1;
-	hang_up_one_(i);
-	if (was_playing)
-		model_note_next_();
-	if (!model.streams[0].is_connected || model.streams[0].is_left_out)
-		model.next = 0;
-	model.stream_waits_since = -1;
-	model_note_waiting_();
-}
-
 static int
 model_act_as_stream_(size_t i, const char *what)
 {
@@ -9144,10 +8897,6 @@ model_act_as_stream_(size_t i, const char *what)
 	}
 	if (model.streams[i].has_gone)
 		return (1);
-	if (0 == strcmp(what, "crashes")) {
-		model_crash_(i);
-		return (1);
-	}
 	if (0 < i && 0 == strcmp(what, "hang-up")) {
 		if (model.streams[i].is_connected)
 			return (1);
@@ -9295,8 +9044,7 @@ model_note_join_(size_t i)
 	    streams[i].num_encoders == model.streams[i].num_encoders)
 		return;
 	model.streams[i].num_encoders = streams[i].num_encoders;
-	if (model.streams[i].must_play || (model.streams[i].has_gone &&
-	    script_now() == model.worker_continues_at))
+	if (model.streams[i].must_play)
 		return;
 	if (!model.streams[i].is_away)
 		model.mistake = "a stream joins a track that it has had";
@@ -9661,7 +9409,6 @@ static const struct {
 	{ "lost", "connected", 5000 },
 	{ "2 lost", "2 connected", 5000 },
 	{ "2 lost", "2 hang-up", 5000 },
-	{ "2 crashes", NULL, 0 },
 	{ "busy", "free", 1500 },
 	{ "busy", "free", 10000 },
 	{ "2 busy", "2 free", 10000 },
@@ -9874,12 +9621,6 @@ live_act_as_stream_(size_t i, const char *what)
 {
 	if (live.streams[i].has_gone)
 		return (1);
-	if (0 == strcmp(what, "crashes")) {
-		memset(&live.streams[i], 0, sizeof(live.streams[i]));
-		live.streams[i].has_gone = 1;
-		hang_up_one_(i);
-		return (1);
-	}
 	if (0 < i && 0 == strcmp(what, "hang-up")) {
 		if (live.streams[i].is_connected)
 			return (1);
@@ -10137,10 +9878,6 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_streams_need_three);
 	tcase_add_test(tc_intake, test_intake_streams_gone);
 	tcase_add_test(tc_intake, test_intake_streams_gone_at_start);
-	tcase_add_test(tc_intake, test_intake_streams_crash);
-	tcase_add_test(tc_intake, test_intake_streams_crash_left_out);
-	tcase_add_test(tc_intake, test_intake_streams_crash_before_start);
-	tcase_add_test(tc_intake, test_intake_streams_crash_then_errors);
 	tcase_add_test(tc_intake, test_intake_streams_rest);
 	tcase_add_loop_test(tc_intake, test_intake_streams_rest_followed, 0,
 	    NUM_LAST_TRACKS);
@@ -10190,7 +9927,6 @@ add_others_(TCase *tc_intake)
 	tcase_add_test(tc_intake, test_intake_live_no_encoder_works);
 	tcase_add_test(tc_intake, test_intake_live_no_encoder_works_for_two);
 	tcase_add_test(tc_intake, test_intake_live_gone);
-	tcase_add_test(tc_intake, test_intake_live_crash);
 	tcase_add_test(tc_intake, test_intake_live_encoders_write_nothing);
 	tcase_add_test(tc_intake, test_intake_live_fails_then_full);
 	tcase_add_test(tc_intake, test_intake_live_ends_too_early);
